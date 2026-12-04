@@ -133,7 +133,8 @@ mark.hit.cur { background: #ff9d3b; }
   <li><b>Or the replay file itself.</b> The <code>.Vcr</code> the game saves after a race holds every car's position and every sector and lap crossing, and the player can rebuild the timing from that alone &#8212; for a race nobody recorded. It lacks tyre compounds, so the recording is used whenever there is one.</li>
   <li><b>SkrHudPlayer.exe</b> plays the timing back as a web page: a timing tower, a time-remaining panel, a battle bar for the watched car, and a track map. Loaded as a Browser Source in OBS, it sits over your game capture with a transparent background.</li>
 </ul>
-<p>The point of the exercise: you load the replay in rFactor 2, start SkrHudPlayer, and the overlay follows the replay by itself, including when you scrub backwards or jump about. There is nothing to sync.</p>
+<p>The point of the exercise: you load the replay in rFactor 2, start SkrHudPlayer, and the overlay follows the replay by itself, including when you scrub backwards or jump about. There is nothing to sync. rF2's plugins, shared memory and usual web endpoints all freeze while a replay plays, so the player reads the replay's live clock instead (no admin rights needed), and always knows the exact moment on screen.</p>
+<p>On top of that clock it can drive the replay itself, like a TV director: highlights of any length, a director's cut from a shot list, or a <b>live director</b> that follows a race still running about two minutes behind. Because it is behind, it knows what is coming: when two things happen at once it shows one whole and replays the other straight after, so nothing is missed.</p>
 
 <h2 id="how">2. How it works</h2>
 <div class="flow">

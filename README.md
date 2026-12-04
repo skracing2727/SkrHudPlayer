@@ -1,14 +1,16 @@
 # SkrHudPlayer
 
-**A broadcast timing overlay and replay director for rFactor 2.**
+**A broadcast timing overlay and live TV director for rFactor 2, in step with its own replay.**
 
-SkrHudPlayer shows a race's timing in step with rFactor 2's own replay, as an OBS Browser Source. It can also drive the replay itself, in three ways:
+rFactor 2's plugins, shared memory and usual web endpoints all freeze while a replay plays, so an overlay cannot follow one. SkrHudPlayer reads the replay's live clock instead, with no admin rights needed. Its timing tower, map, gaps and captions follow rF2's replay to the moment, as you play, pause, scrub or jump. It runs as an OBS Browser Source.
+
+On top of that clock it drives the replay itself, like a TV director:
 
 - highlights of any length;
 - a director's cut from a shot list;
 - a **live director** that follows a race still running, about two minutes behind.
 
-Because it runs behind the race, it already knows what is coming. When two things happen at once, it shows one whole, then goes back and shows the other as a replay. It also includes a page for the commentator that lists what is coming up.
+Because it runs behind the race, it already knows what is coming. When two things happen at once, it shows one whole, then goes back and shows the other as a replay, so nothing is missed. A page for the commentator lists what is coming up, and any event can be clicked to go on air.
 
 | | |
 |---|---|
