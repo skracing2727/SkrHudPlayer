@@ -51,6 +51,8 @@ namespace
     bool g_lockReady = false;
 
     double g_startET = -1.0;
+    // The start lights last written (see RecLights); -1: none yet.
+    int g_lightFrame = -1, g_lightReds = -1;
     // rF2 has said EndSession, but the session is not over for us: it keeps
     // sending scoring (the last cars crossing the line, the cool-down) and
     // writes the .Vcr only when it leaves the session. So the file stays
@@ -439,6 +441,7 @@ void Recorder::StartSession()
     g_afterEnd = false;
     g_knownCount = 0;
     g_startET = -1.0;
+    g_lightFrame = g_lightReds = -1;
     g_lastFrameET = -1.0;
     g_lastET = 0.0;
     g_frames = 0;
@@ -668,6 +671,21 @@ void Recorder::OnScoring(const ScoringInfoV01& info)
 
     ++g_frames;
     g_lastFrameET = info.mCurrentET;
+
+    // The start lights, when they change. Races only: other sessions have
+    // no start sequence worth a record.
+    if (fs.isRace && (info.mStartLight != g_lightFrame || info.mNumRedLights != g_lightReds))
+    {
+        g_lightFrame = info.mStartLight;
+        g_lightReds = info.mNumRedLights;
+        SkrRec::Lights lt;
+        memset(&lt, 0, sizeof(lt));
+        lt.et = info.mCurrentET;
+        lt.startLight = info.mStartLight;
+        lt.numRedLights = info.mNumRedLights;
+        lt.gamePhase = info.mGamePhase;
+        WriteRecord(SkrRec::RecLights, &lt, sizeof(lt));
+    }
 
     // Periodic flush. A crash should cost a few seconds, not the race --
     // but flushing every frame means touching the disk 5 times a second for

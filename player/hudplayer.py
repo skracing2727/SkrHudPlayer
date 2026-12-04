@@ -608,7 +608,7 @@ def race_label(entry):
 
 
 # Shown in the start-up window's title. Bump on every build: YY.MM.DD.n.
-VERSION = '2026.12.04.1'
+VERSION = '2026.12.04.2'
 
 
 OVERLAYS = (('skr', 'SKR HUD -- SkrHudPlayer\'s own tower, battle bar and map'),
@@ -792,7 +792,7 @@ def _live_job(path, decimate, want_map, have, battle=None):
     total = len(rec['frames'][::decimate] if decimate > 1 else rec['frames'])
     start = have if have <= total else 0
     pl = payload(rec, None, None, decimate, None, None, battle, start)
-    live = {k: pl[k] for k in ('frames', 'events', 'pitStops', 'flags', 'damage', 'damageTele', 'results',
+    live = {k: pl[k] for k in ('frames', 'events', 'pitStops', 'flags', 'lights', 'damage', 'damageTele', 'results',
                                'sectors', 'roster', 'tyres', 'meta', 'stints')}
     live['version'] = n
     # Only the battles of the battle settings in use (gap, for at least,
@@ -3187,6 +3187,47 @@ def flag_changes(frames):
     return out
 
 
+def start_lights(rec):
+    """The start lights panel's data, races only:
+    {'greens': [[et, kind, since], ...], 'reds': [[et, lit, of], ...]}.
+    greens: every time the race went green -- kind 'standing' or 'rolling'
+    for the start (standing when the field sat still in the second before
+    it), 'restart' after a full-course yellow or a stopped race; since is
+    when the phase before it began, so a countdown never starts earlier.
+    reds: rF2's own lights from the recorder (2026.12.04 on), lit of how
+    many, at each change; empty otherwise and the page keeps its own time."""
+    frames = rec['frames']
+    n = len(frames)
+    if not n or not frames[0].get('isRace'):
+        return None
+    cols = _cols(frames)
+    if cols is not None:
+        phase, ets = cols.phase.tolist(), cols.et.tolist()
+    else:
+        phase, ets = [f['gamePhase'] for f in frames], [f['et'] for f in frames]
+    greens, since, started = [], 0, False
+    for i in range(1, n):
+        if phase[i] == phase[i - 1]:
+            continue
+        if phase[i] == 5:
+            was = phase[i - 1]
+            if was in (6, 7) and started:
+                greens.append([round(ets[i], 2), 'restart', round(ets[since], 2)])
+            elif was < 5 and not started:
+                a, b = frames[max(0, i - 6)], frames[i - 1]
+                was_at = {c['id']: c['lapDist'] for c in a['cars']}
+                moved = sorted(abs(c['lapDist'] - was_at[c['id']]) for c in b['cars']
+                               if c['id'] in was_at and not c.get('inPits'))
+                still = not moved or moved[len(moved) // 2] < 2.0
+                greens.append([round(ets[i], 2), 'standing' if still else 'rolling',
+                               round(ets[since], 2)])
+            started = True
+        since = i
+    reds = [[round(x['et'], 2), min(x['frame'], x['reds']), x['reds']]
+            for x in rec.get('lights') or [] if x['reds'] and x['phase'] < 5]
+    return {'greens': greens, 'reds': reds}
+
+
 def sector_bounds(frames):
     """Where sectors 2 and 3 start, in metres of lap distance: the median
     lap distance of cars as their sector 1 (then 2) time first appears.
@@ -4628,6 +4669,7 @@ def payload(rec, mapdata, svg, decimate, logo_svg, logo, battle=None, skip=0):
         'stints': {str(k): v for k, v in stint_sets.items()},
         'pitStops': [list(s[:3]) + [_next_line(rec['frames'], s[0], s[2])] for s in stops],
         'flags': flag_changes(rec['frames']),
+        'lights': start_lights(rec),
         'damage': damage_changes(rec['frames']),
         # The recorder's own (telemetry) damage: {car: [[et, dent[8], flat,
         # off, flags]]} -- levels, not just broken bits. Live too.
@@ -4672,6 +4714,7 @@ INI_PANELS = [('standings', 'tower', 15.0),
               ('progress', 'progress_bar', 15.0),
               ('caption', 'caption', 15.0),
               ('flagbox', 'flag_box', 15.0),
+              ('lights', 'start_lights', 15.0),
               ('evlog', 'event_log', 15.0),
               ('dmgbox', 'damage_panel', 15.0),
               ('stintbox', 'tyre_sets_panel', 15.0),
@@ -4688,6 +4731,7 @@ INI_SHOW = [('showFl', 'show_fastest_lap'), ('showRem', 'show_time_left'),
             ('showCaption', 'show_event_caption'),
             ('showProgress', 'show_progress_bar'),
             ('showFlags', 'show_flag_box'),
+            ('showLights', 'show_start_lights'),
             ('showDamage', 'show_damage_panel'),
             ('showStints', 'show_tyre_sets'),
             ('tyreChange', 'report_tyre_changes'),

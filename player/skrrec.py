@@ -51,6 +51,9 @@ FCAR_IMPACT_SIZE = 8
 REC_ROSTER, REC_FRAME, REC_TYRE, REC_END, REC_DAMAGE = 1, 2, 3, 4, 5
 DAMAGE = '<di8s4B'          # et, id, dent[8], wheelFlat, wheelOff, flags, -
 DAMAGE_SIZE = 24
+REC_LIGHTS = 6
+LIGHTS = '<dBBB5x'          # et, mStartLight, mNumRedLights, gamePhase: 2026.12.04 on
+LIGHTS_SIZE = 16
 
 _checked = False
 
@@ -117,7 +120,8 @@ def read(path, memo=None):
                     more = f.read()
                     r = memo['rec']
                     used, end = _records(more, 0, r['roster'], r['tyres'], r['frames'],
-                                         r['unknown'], memo['strides'], r['damage'])
+                                         r['unknown'], memo['strides'], r['damage'],
+                                         r.setdefault('lights', []))
                     memo['pos'] += used
                     r['cleanEnd'] = r['cleanEnd'] or end
                     r['strides'] = sorted(memo['strides'])
@@ -144,9 +148,12 @@ def read(path, memo=None):
     roster, tyres, frames = {}, [], []
     unknown = {}
     strides = set()
-    damage = []
-    used, clean_end = _records(data, pos, roster, tyres, frames, unknown, strides, damage)
+    damage, lights = [], []
+    used, clean_end = _records(data, pos, roster, tyres, frames, unknown, strides, damage, lights)
     rec = {'header': header, 'roster': roster, 'tyres': tyres, 'damage': damage,
+           # rF2's start lights at each change: frame 0 dark, 1..reds that
+           # many reds lit, reds + 1 green. Empty before recorder 2026.12.04.
+           'lights': lights,
            'frames': frames, 'cleanEnd': clean_end, 'unknown': unknown,
            'strides': sorted(strides)}
     if memo is not None:
@@ -156,7 +163,7 @@ def read(path, memo=None):
     return rec
 
 
-def _records(data, pos, roster, tyres, frames, unknown, strides, damage=None):
+def _records(data, pos, roster, tyres, frames, unknown, strides, damage=None, lights=None):
     """Parses the records in data from pos, appending to the lists given.
     Returns (bytes used -- up to the end of the last whole record, clean end
     seen). A record cut short (still being written) is left for next time."""
@@ -252,6 +259,10 @@ def _records(data, pos, roster, tyres, frames, unknown, strides, damage=None):
             x = struct.unpack(DAMAGE, body[:DAMAGE_SIZE])
             damage.append({'et': x[0], 'id': x[1], 'dent': list(x[2]),
                            'flat': x[3], 'off': x[4], 'flags': x[5]})
+
+        elif rtype == REC_LIGHTS and lights is not None and len(body) >= LIGHTS_SIZE:
+            x = struct.unpack(LIGHTS, body[:LIGHTS_SIZE])
+            lights.append({'et': x[0], 'frame': x[1], 'reds': x[2], 'phase': x[3]})
 
         elif rtype == REC_END:
             clean_end = True

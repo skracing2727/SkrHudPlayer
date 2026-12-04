@@ -85,6 +85,13 @@ namespace SkrRec
         // parts, overheating. Changes a few times a race at most, so -- like
         // tyres -- an event, not a per-frame field.
         RecDamage = 5,
+
+        // The start lights changed (recorder 2026.12.04 on): rF2's start
+        // light frame and how many red lights the track's sequence has.
+        // Frame 0 is dark, 1..numRed that many reds lit, numRed + 1 green
+        // (TinyPedal reads it the same way). A handful per race, so an
+        // event. Older readers skip the type.
+        RecLights = 6,
     };
 
 #pragma pack(push, 1)
@@ -152,6 +159,15 @@ namespace SkrRec
         uint8_t  wheelOff;          // bit 0..3 = FL FR RL RR detached
         uint8_t  flags;             // bit 0 parts detached, bit 1 overheating
         uint8_t  reserved;
+    };
+
+    struct Lights
+    {
+        double   et;
+        uint8_t  startLight;        // mStartLight
+        uint8_t  numRedLights;      // mNumRedLights
+        uint8_t  gamePhase;
+        uint8_t  reserved[5];
     };
 
     // Mirrors RaceData::Session in the overlay, so playback is a field-for-
@@ -255,6 +271,7 @@ namespace SkrRec
     static_assert(sizeof(Roster) == 136, "Roster size changed");
     static_assert(sizeof(Tyre) == 56, "Tyre size changed");
     static_assert(sizeof(Damage) == 24, "Damage size changed");
+    static_assert(sizeof(Lights) == 16, "Lights size changed");
     static_assert(sizeof(FrameSession) == 48, "FrameSession size changed");
     // 108 in format v1, 116 from v2. A READER must take the stride from
     // the file rather than from this -- see the format rules above.

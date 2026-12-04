@@ -638,6 +638,22 @@
   @keyframes flagpulse { 50% { background: #ffe873; } }
   body.layout #flagbox { opacity: 0.6; pointer-events: auto; }
   body.layout #flagbox #flagText:empty::before { content: 'Yellow flag'; }
+  /* Start lights: five reds for a standing start, a countdown for a
+     rolling start or a restart, then green. See showLights. */
+  #lights { left: 44%; top: 140px; padding: 0.5em 0.7em; border-radius: 0.5em;
+            background: rgba(12,12,14,0.92); color: #fff; text-align: center;
+            font: 800 calc(var(--fsize, 15px) * 1.2) var(--font, sans-serif);
+            opacity: 0; transition: opacity 1s; pointer-events: none; }
+  #lights.on { opacity: 1; transition: opacity 0.3s; }
+  #ltRow { display: flex; gap: 0.45em; justify-content: center; }
+  #ltRow i { width: 1.8em; height: 1.8em; border-radius: 50%; background: #2a2a2e;
+             box-shadow: inset 0 0 0 0.12em #000; }
+  #lights.red i.lit { background: #ff1e1e; box-shadow: 0 0 0.7em #ff1e1e; }
+  #lights.green i.lit { background: #18e04a; box-shadow: 0 0 0.7em #18e04a; }
+  #ltText { margin-top: 0.35em; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+  #ltText:empty { display: none; }
+  #ltText.big { font-size: 2em; line-height: 1; }
+  body.layout #lights { opacity: 0.75; pointer-events: auto; }
   /* Damage: the focused car from above, damaged parts in red. */
   #dmgbox { right: 2%; top: 38%; padding: 0.5em 0.7em; border-radius: 4px; text-align: center;
             background: var(--panel, rgba(21,21,30,0.94)); color: #fff;
@@ -1293,6 +1309,7 @@
   <div class="card" id="cardSummary"><div class="clogo"></div><h1 id="sumHead"></h1><h2 class="csub" id="sumSub"></h2>
     <div id="sumCar"></div><div id="sumBody"></div><div class="pager" id="sumPager"></div></div>
   <div class="panel" id="flagbox" data-name="FLAGS"><span id="flagText"></span></div>
+  <div class="panel" id="lights" data-name="START LIGHTS"><div id="ltRow"><i></i><i></i><i></i><i></i><i></i></div><div id="ltText"></div></div>
   <div class="panel" id="stratbox" data-name="STRATEGY"><div id="sbTitle">Tyre strategy</div><div id="sbRows"></div></div>
   <div class="panel" id="wearbox" data-name="TYRE WEAR"><div id="wbTitle">Tyres &middot; Fuel</div><div id="wbRows"></div></div>
   <div class="panel" id="stintbox" data-name="TYRE SETS"><div id="stName"></div><div id="stBar"></div><div id="stNote"></div></div>
@@ -1566,6 +1583,8 @@ resize it. Panels cannot leave the frame."><input type="checkbox" id="layoutMode
   <output></output>
   <label for="showFlags" title="A yellow box while there is a yellow flag: FULL COURSE YELLOW, or the sector(s) with a local yellow. The map paints those sectors yellow too. Local yellows need recordings made with the recorder plugin of 30 Nov 2026 or later.">Yellow flag box</label>
   <input type="checkbox" id="showFlags" checked>
+  <label for="showLights" title="Start lights at the race start and at restarts. Standing start: five red lights come on one by one and go out at the start, then green. Rolling start and restarts after a full course yellow: "30 s to green" and "15 s to green" calls, then 5 4 3 2 1, then the lights flash green. The reds follow rF2's own lights in recordings made with the recorder plugin of 4 Dec 2026 or later; older ones light one a second up to the start.">Start lights</label>
+  <input type="checkbox" id="showLights" checked>
   <output></output>
   <label for="showEvLog" title="A panel listing the race so far up to the moment on screen, lap by lap, newest first: passes, battles, contacts, spins, pit stops -- the kinds ticked in the event list. Overlapping events about the same cars are one line.">Event log (by lap)</label>
   <input type="checkbox" id="showEvLog">
@@ -2081,7 +2100,7 @@ async function livePoll() {
     const before = EVENTS.length;
     EVENTS.length = 0;
     for (const e of j.events || []) EVENTS.push(e);
-    for (const k of ['pitStops', 'flags', 'results', 'sectors', 'roster', 'tyres', 'damage', 'damageTele', 'stints', 'wear', 'fuel'])
+    for (const k of ['pitStops', 'flags', 'lights', 'results', 'sectors', 'roster', 'tyres', 'damage', 'damageTele', 'stints', 'wear', 'fuel'])
       if (j[k] !== undefined) DATA[k] = j[k];
     // The map, re-traced from the cars' positions as more of the lap is
     // covered: redrawn only when it actually changed.
@@ -2490,6 +2509,65 @@ function flagAt(et) {
   return k < 0 ? [0, 0, 0] : fl[k];
 }
 let flagShown = null;
+// ----------------------------------------------------------- start lights
+// DATA.lights: {greens: [[et, kind, since]], reds: [[et, lit, of]]} (see
+// start_lights in hudplayer.py). What the panel shows is a function of the
+// moment alone, so scrubbing back over the start plays it again.
+//   standing: reds one by one (rF2's own when recorded, else one a second
+//             with the fifth a second before the start), out at the start,
+//             solid green 3 s, fade.
+//   rolling, restart: "30 s to green" then "15 s to green", each shown
+//             4 s and faded out, 5 4 3 2 1 large, then green flashing 2 s,
+//             solid 2 s, fade.
+const LT_LEAD = 30, LT_CALL = 4;
+function lightsAt(t) {
+  const L = DATA.lights;
+  if (!L || !L.greens) return null;
+  for (const [ge, kind, since] of L.greens) {
+    const dt = t - ge;
+    if (kind === 'standing') {
+      const recs = (L.reds || []).filter(r => r[0] < ge && r[0] > ge - 60 && r[1] > 0);
+      const from = recs.length ? Math.min(-7, recs[0][0] - ge - 1) : -7;
+      if (dt < from || dt >= 3) continue;
+      if (dt >= 0) return { cls: 'green', lit: 5, text: '' };
+      let lit;
+      if (recs.length) {
+        const r = recs.filter(r => r[0] <= t).pop();
+        lit = r ? (r[2] === 5 ? r[1] : Math.round(r[1] / r[2] * 5)) : 0;
+      } else lit = Math.max(0, Math.min(5, Math.floor(dt + 6)));
+      return { cls: 'red', lit, text: '' };
+    }
+    if (dt < Math.max(-LT_LEAD, since - ge) || dt >= 4) continue;
+    if (dt >= 0) return { cls: 'green', lit: dt < 2 && Math.floor(dt * 4) % 2 ? 0 : 5, text: 'Green' };
+    // Two calls, each up for LT_CALL seconds and then faded out, and the
+    // last five seconds counted large.
+    const s = Math.ceil(-dt);
+    if (s <= 5) return { cls: 'red', lit: 0, big: true, text: String(s) };
+    const call = [30, 15].find(c => dt >= -c && dt < -c + LT_CALL);
+    if (!call) continue;
+    return { cls: 'red', lit: 0, text: (kind === 'restart' ? 'Restart \u00b7 ' : '') + call + ' s to green' };
+  }
+  return null;
+}
+let lightsKey = null;
+function showLights(t) {
+  const box = document.getElementById('lights');
+  const layout = document.body.classList.contains('layout');
+  let st = prefs.showLights !== false ? lightsAt(t) : null;
+  if (!st && layout) st = { cls: 'red', lit: 3, text: '', sample: true };
+  const key = st ? st.cls + st.lit + st.text + (st.sample ? 's' : '') : '';
+  if (key === lightsKey) return;
+  lightsKey = key;
+  // Off: only the 'on' goes, so what was lit fades out as it was.
+  box.classList.toggle('on', !!st && !st.sample);
+  if (!st) return;
+  box.classList.toggle('red', st.cls === 'red');
+  box.classList.toggle('green', st.cls === 'green');
+  [...document.getElementById('ltRow').children].forEach((el, i) => el.classList.toggle('lit', i < st.lit));
+  const tx = document.getElementById('ltText');
+  tx.textContent = st.text;
+  tx.classList.toggle('big', !!st.big);
+}
 // The event log panel: events up to the moment on screen, by lap, newest
 // lap first, one line per incident (see incidentsOf), the newest prefs.evLogCount incidents. Rebuilt only when what it would show changes.
 let evlogKey = null;
@@ -3579,6 +3657,7 @@ function render() {
   const [et, endET, leaderLaps, cars] = fr;
   const sorted = cars.slice().sort((a, b) => a[IX.place] - b[IX.place]);
   try { showFlags(et); } catch (e) {}
+  try { showLights(t0 + pos); } catch (e) {}
   try { showDamage(et); } catch (e) {}
   try { showStints(et); } catch (e) {}
   try { showWear(et); } catch (e) {}
@@ -4241,7 +4320,7 @@ const prefs = Object.assign(
     gapRate: 'smooth',
     logoShow: true, logoSize: 150, logoX: 0.03, logoY: 0.62,
     showFl: true, showRem: true, showStandings: true, showFocus: true, showMap: true,
-    showTele: true, showTrace: true, showRadar: true, showCarStat: true, carStatWhen: 'always', showCaption: true, showProgress: false, showFlags: true, showDamage: true, showStints: true, showStrategy: true, tyreIcon: true, tyreChange: true, tyreWear: true, witty: false, wittyLang: 'random', showCards: true, showEvLog: false,
+    showTele: true, showTrace: true, showRadar: true, showCarStat: true, carStatWhen: 'always', showCaption: true, showProgress: false, showFlags: true, showLights: true, showDamage: true, showStints: true, showStrategy: true, tyreIcon: true, tyreChange: true, tyreWear: true, witty: false, wittyLang: 'random', showCards: true, showEvLog: false,
     raceTitle: '', endText: '',
     theme: 'modern',
     colPos: true, colNum: false, colDrv: true, colGap: true, colLast: true, colTyr: true, colDelta: true,
@@ -4489,7 +4568,7 @@ document.getElementById('theme').addEventListener('change', (e) => {
   render();
 });
 for (const key of ['showFl', 'showRem', 'showStandings', 'showFocus', 'showMap',
-                   'showTele', 'showTrace', 'showRadar', 'showCarStat', 'showCaption', 'showProgress', 'showFlags', 'showDamage', 'showCards',
+                   'showTele', 'showTrace', 'showRadar', 'showCarStat', 'showCaption', 'showProgress', 'showFlags', 'showLights', 'showDamage', 'showCards',
                    'showEvLog', 'showStints', 'tyreChange', 'tyreWear', 'showStrategy', 'witty', 'tyreIcon', 'focusNum'])
   bindPref(key, key, false);
 {
@@ -8543,7 +8622,7 @@ function showCarStat(et) {
 // right, top and bottom, which is fine for a first draw but cannot be
 // dragged, so the first thing this does is measure where the stylesheet put
 // each one and convert that to the one system.
-const PANELS = ['remaining', 'standings', 'map', 'focusbar', 'tele', 'trace', 'radar', 'carstat', 'progress', 'caption', 'flagbox', 'dmgbox', 'stintbox', 'wearbox', 'stratbox', 'evlog'];
+const PANELS = ['remaining', 'standings', 'map', 'focusbar', 'tele', 'trace', 'radar', 'carstat', 'progress', 'caption', 'flagbox', 'lights', 'dmgbox', 'stintbox', 'wearbox', 'stratbox', 'evlog'];
 
 // What each box is for, as a tooltip when the mouse rests on it -- most
 // useful in Move / resize, where the empty ones are placed blind otherwise.
@@ -8558,6 +8637,7 @@ const PANEL_HELP = {
   carstat: "CAR STATUS: the watched car's tyres (compound, set) and damage -- always, or only with an in-car camera (Panels).",
   progress: 'PROGRESS: how far through the race the replay is, as a bar with the time played and the total.',
   caption: 'CAPTION: the event being shown -- a pass, a battle, a pit stop, contact -- in words, with the optional witty line under it.',
+  lights: 'START LIGHTS: five reds for a standing start, a countdown to green for a rolling start or a restart, then green. Only on screen around those moments.',
   flagbox: 'FLAGS: the flag out now -- yellow, safety car, blue for the watched car -- while one is.',
   dmgbox: "DAMAGE: a car's damage as it happens, for a few seconds after a knock. Eight cells round the car: yellow light, red heavy. The centre cell is red when bodywork parts have come off (parts lost). Wheels: orange flat, black with a red edge gone.",
   stintbox: 'TYRE SETS: each set of tyres a car has run, as a bar per set coloured by compound, shown as it leaves the pits.',
@@ -8619,7 +8699,7 @@ function adoptPositions() {
 const PANEL_NAMES = { remaining: 'LEFT', standings: 'STANDINGS',
                       map: 'MAP', focusbar: 'FOCUS', tele: 'TELEMETRY',
                       trace: 'PEDALS', radar: 'RADAR', carstat: 'CAR STATUS',
-                      progress: 'PROGRESS', caption: 'CAPTION', flagbox: 'FLAGS',
+                      progress: 'PROGRESS', caption: 'CAPTION', flagbox: 'FLAGS', lights: 'START LIGHTS',
                       dmgbox: 'DAMAGE', stintbox: 'TYRE SETS', wearbox: 'TYRE WEAR',
                       stratbox: 'STRATEGY', evlog: 'EVENT LOG' };
 

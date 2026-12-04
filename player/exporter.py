@@ -1066,7 +1066,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = head + '}'
             else:
                 if _live_rest.get('v') is not lv:
-                    rest = {k: lv[k] for k in ('events', 'pitStops', 'flags', 'damage', 'damageTele',
+                    rest = {k: lv[k] for k in ('events', 'pitStops', 'flags', 'lights', 'damage', 'damageTele',
                                                'stints', 'results', 'sectors', 'roster', 'tyres', 'meta', 'map')
                             if k in lv}
                     _live_rest.update(v=lv, text=json.dumps(rest, separators=(',', ':'))[1:-1])
