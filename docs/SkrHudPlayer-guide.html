@@ -164,11 +164,10 @@ mark.hit.cur { background: #ff9d3b; }
 <table>
   <tr><th>File</th><th>What it is</th><th>Where it goes</th></tr>
   <tr><td><code>SkrHudPlayer.exe</code></td><td>The player. Self-contained, no install: the HUD page is inside it. No logo is included: load your own.</td><td>Anywhere, e.g. a folder on the desktop. It keeps its settings next to itself: <code>SkrHudPlayer.ini</code>, <code>cameras.json</code> and the <code>profiles</code> and <code>logo</code> folders.</td></tr>
-  <tr><td><code>SkrHudPlayer.ini</code></td><td>A ready-made layout and options. Optional: the player creates one on first use if it is missing.</td><td>Next to the exe.</td></tr>
+  <tr><td><code>jokes.json</code></td><td>Your own witty comments, with a starter set. Optional: edit it or delete it.</td><td>Next to the exe.</td></tr>
   <tr><td><code>SkrHudPlayer-guide.html</code></td><td>This guide. The same guide is on GitHub.</td><td>Keep with the exe.</td></tr>
   <tr><td><code>rF2 plugin\rF2SkrRecorder.dll</code></td><td>The recorder plugin.</td><td><code>rFactor 2\Bin64\Plugins\</code></td></tr>
   <tr><td><code>rF2 plugin\rF2SkrRecorder.ini</code></td><td>The recorder's settings. The defaults are right; it is included so they can be read.</td><td><code>rFactor 2\Bin64\Plugins\</code></td></tr>
-  <tr><td><code>rF2 overlay\Overlays\SRGP\</code></td><td>The SRGP set-up for rF2's own broadcast overlay, without a logo: add your own (see <a href="#branding">section 7</a>). Optional.</td><td><code>rFactor 2\Overlays\</code>, so it becomes <code>rFactor 2\Overlays\SRGP\</code></td></tr>
 </table>
 <p>SkrHudPlayer is used live, as an OBS Browser Source. It does not make video files: record or stream with OBS.</p>
 
@@ -176,8 +175,7 @@ mark.hit.cur { background: #ff9d3b; }
 <ol class="steps">
   <li>Copy <code>rF2SkrRecorder.dll</code> and <code>rF2SkrRecorder.ini</code> into <code>...\steamapps\common\rFactor 2\Bin64\Plugins\</code>.</li>
   <li>Start rFactor 2, go to <b>Settings &#8594; Gameplay &#8594; Plugins</b> (the plugin list in the UI), and enable <b>rF2SkrRecorder</b>. New plugins are off until enabled. Restart the game once.</li>
-  <li>Put <code>SkrHudPlayer.exe</code> (and the ini, if you want the supplied layout) in a folder of your own. Not inside Program Files.</li>
-  <li>Optional, for rF2's own broadcast overlay: copy the <code>Overlays</code> folder from <code>rF2 overlay</code> into the <code>rFactor 2</code> folder (next to <code>Bin64</code>). Then pick <b>SRGP</b> in the <b>Config</b> drop-down at the top left of rF2's control panel; it is remembered.</li>
+  <li>Put <code>SkrHudPlayer.exe</code> in a folder of your own. Not inside Program Files.</li>
 </ol>
 <div class="box"><b>Recorder version.</b> Use the <code>rF2SkrRecorder.dll</code> from this release (<span class="ver-rec">2026.12.01.5</span> or later). It records every car's position on track, which live mode uses to draw the map and spot battles and contacts while the race is still running, and each car's damage, for the Damage panel. Only install or replace the plugin with rFactor 2 closed.</div>
 <div class="box warn"><b>Test versions stop after 30 days.</b> A test build of SkrHudPlayer.exe stops starting 30 days after the date in its version (the version is in the title of its window: 2026.12.03.2 runs until 2 January 2027) and says <i>This test version ended on &#8230;, please download the latest version</i>. It is only checked when the player starts, never during a race. Running from source has no limit.</div>
@@ -387,7 +385,7 @@ mark.hit.cur { background: #ff9d3b; }
 </ul>
 
 <h3 id="branding">Logo, social media line and other branding</h3>
-<p>rF2's overlay takes its look from a <b>custom overlay folder</b>: rF2's own way of customising it, and it works with or without SkrHudPlayer. The SRGP one is already set up:</p>
+<p>rF2's overlay takes its look from a <b>custom overlay folder</b>: rF2's own way of customising it, and it works with or without SkrHudPlayer. The download does not include one. The examples below are from a folder called <code>SRGP</code>, made by hand with the files listed here:</p>
 <table>
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The folder</td><td><code>rFactor 2\Overlays\SRGP\</code> (in the Steam install, next to <code>Bin64</code>)</td></tr>
