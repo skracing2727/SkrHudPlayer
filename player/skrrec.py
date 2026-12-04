@@ -48,6 +48,9 @@ FCAR_IMPACT = '<ff'         # rF2's last impact: time, magnitude: 2026.12.01.1 o
 FCAR_IMPACT_SIZE = 8
 # Strides 144 and 152 add 12 more bytes, not read here.
 
+FCAR_YAW = '<f'             # heading (where the car points), radians: 2026.12.04.3 on
+FCAR_YAW_SIZE = 4
+
 REC_ROSTER, REC_FRAME, REC_TYRE, REC_END, REC_DAMAGE = 1, 2, 3, 4, 5
 DAMAGE = '<di8s4B'          # et, id, dent[8], wheelFlat, wheelOff, flags, -
 DAMAGE_SIZE = 24
@@ -223,6 +226,10 @@ def _records(data, pos, roster, tyres, frames, unknown, strides, damage=None, li
                 imp = None
                 if stride >= base + FCAR_EDGE_SIZE + FCAR_IMPACT_SIZE:
                     imp = struct.unpack_from(FCAR_IMPACT, body, off + base + FCAR_EDGE_SIZE)
+                yaw = None
+                yb = base + FCAR_EDGE_SIZE + FCAR_IMPACT_SIZE + 12   # past 12 blank bytes
+                if stride >= yb + FCAR_YAW_SIZE:
+                    yaw = struct.unpack_from(FCAR_YAW, body, off + yb)[0]
                 off += stride                 # the file's stride, not ours
                 cars.append({
                     'id': c[0], 'place': c[1], 'startPlace': c[2],
@@ -242,6 +249,9 @@ def _records(data, pos, roster, tyres, frames, unknown, strides, damage=None, li
                     # rF2's last impact (time, magnitude); a new time is a
                     # new hit. None in recordings from before 2026.12.01.
                     'impact': imp,
+                    # Where the car points, radians (rF2's own orientation);
+                    # None before recorder 2026.12.04.3.
+                    'yaw': yaw,
                 })
             frames.append({
                 'et': s[0], 'endET': s[1], 'maxLaps': s[2],

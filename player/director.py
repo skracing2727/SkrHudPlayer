@@ -50,7 +50,7 @@ import time
 # How long to stay on after each kind of moment, in seconds.
 AFTER = {'pass': 6.0, 'drop': 12.0, 'slow': 10.0, 'pit': 18.0, 'pen': 6.0,
          'fast': 3.0, 'inv': 4.0, 'dnf': 8.0, 'start': 25.0, 'finish': 12.0,
-         'fcy': 10.0, 'off': 6.0, 'battle': 20.0, 'contact': 8.0, 'wall': 8.0, 'damage': 8.0, 'restart': 15.0}
+         'fcy': 10.0, 'off': 6.0, 'battle': 20.0, 'contact': 8.0, 'wall': 8.0, 'damage': 8.0, 'restart': 15.0, 'touch': 6.0}
 # A fastest lap is logged as the car crosses the line, so start in time to
 # see the end of the lap rather than five seconds of it.
 # The start from 75 s before the green flag: the page's splash (15 s) and
@@ -139,7 +139,7 @@ CAMERAS = {'trackside': ('SCV_TRACKSIDE', False),
 # The page's filter groups, as event kinds.
 GROUPS = {'pass': ('pass',), 'drop': ('drop', 'slow'), 'pit': ('pit',),
           'pen': ('pen',), 'fast': ('fast',), 'inv': ('inv',), 'off': ('off',), 'battle': ('battle',),
-          'contact': ('contact', 'wall'), 'damage': ('damage',),
+          'contact': ('contact', 'wall'), 'touch': ('touch',), 'damage': ('damage',),
           'flag': ('start', 'finish', 'fcy', 'dnf', 'restart')}
 MERGE_GAP = 2.0       # moments this close become one highlight, no jump back
 MAX_HIGHLIGHT = 40.0  # ...up to this long: a busy first lap is several, not
@@ -568,6 +568,10 @@ def score(e, last_fast, late):
         return 8 + (10 if place <= 3 else 4 if place <= 6 else 0)
     if kind == 'contact':
         return 10 + (10 if place <= 3 else 5 if place <= 6 else 0)
+    if kind == 'touch':
+        # A possible touch: close racing, but it may not have happened --
+        # below every real incident, above a midfield pit stop.
+        return 3 + (5 if place <= 3 else 2 if place <= 6 else 0)
     if kind == 'slow':
         return 3 + min(v, 10) + (8 if place <= 3 else 0)
     if kind == 'fast':

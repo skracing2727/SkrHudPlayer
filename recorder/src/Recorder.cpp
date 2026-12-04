@@ -10,6 +10,7 @@
 #include <cstring>
 #include <ctime>
 #include <cstddef>
+#include <cmath>
 
 namespace
 {
@@ -648,6 +649,7 @@ void Recorder::OnScoring(const ScoringInfoV01& info)
         c.posX = static_cast<float>(v.mPos.x);
         c.posZ = static_cast<float>(v.mPos.z);
         c.trackEdge = static_cast<float>(v.mTrackEdge);
+        c.yaw = static_cast<float>(atan2(v.mOri[2].x, v.mOri[2].z));
         {
             Known* kk = FindOrAdd(v.mID);
             for (int w = 0; w < 4; ++w)

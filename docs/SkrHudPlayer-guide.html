@@ -108,9 +108,9 @@ mark.hit.cur { background: #ff9d3b; }
 <body>
 <main>
 
-<h1>SkrHudPlayer <span style="font-size:16px;color:var(--dim);font-weight:500">version <span class="ver-player">2026.12.04.2</span> &#183; recorder <span class="ver-rec">2026.12.04.1</span></span></h1>
+<h1>SkrHudPlayer <span style="font-size:16px;color:var(--dim);font-weight:500">version <span class="ver-player">2026.12.04.3</span> &#183; recorder <span class="ver-rec">2026.12.04.3</span></span></h1>
 <p class="lead">A broadcast-style timing overlay and replay director for rFactor 2, for use as an OBS Browser Source. It plays a recording of the race's timing in step with the game's own replay &#8212; for a finished race, or live, about two minutes behind a race still running.</p>
-<p class="lead" style="font-size:14px">This guide is for version <b><span class="ver-player">2026.12.04.2</span></b> (recorder <span class="ver-rec">2026.12.04.1</span>). The version is shown in the title of the window that opens when SkrHudPlayer starts.</p>
+<p class="lead" style="font-size:14px">This guide is for version <b><span class="ver-player">2026.12.04.3</span></b> (recorder <span class="ver-rec">2026.12.04.3</span>). The version is shown in the title of the window that opens when SkrHudPlayer starts.</p>
 
 <ul class="toc">
   <li><a href="#what">1. What it is</a></li>
@@ -177,7 +177,7 @@ mark.hit.cur { background: #ff9d3b; }
   <li>Start rFactor 2, go to <b>Settings &#8594; Gameplay &#8594; Plugins</b> (the plugin list in the UI), and enable <b>rF2SkrRecorder</b>. New plugins are off until enabled. Restart the game once.</li>
   <li>Put <code>SkrHudPlayer.exe</code> in a folder of your own. Not inside Program Files.</li>
 </ol>
-<div class="box"><b>Recorder version.</b> Use the <code>rF2SkrRecorder.dll</code> from this release (<span class="ver-rec">2026.12.04.1</span> or later). It records every car's position on track, which live mode uses to draw the map and spot battles and contacts while the race is still running, and each car's damage, for the Damage panel. Only install or replace the plugin with rFactor 2 closed.</div>
+<div class="box"><b>Recorder version.</b> Use the <code>rF2SkrRecorder.dll</code> from this release (<span class="ver-rec">2026.12.04.3</span> or later). It records every car's position on track, which live mode uses to draw the map and spot battles and contacts while the race is still running, and each car's damage, for the Damage panel. Only install or replace the plugin with rFactor 2 closed.</div>
 <div class="box warn"><b>Test versions stop after 30 days.</b> A test build of SkrHudPlayer.exe stops starting 30 days after the date in its version (the version is in the title of its window: 2026.12.03.2 runs until 2 January 2027) and says <i>This test version ended on &#8230;, please download the latest version</i>. It is only checked when the player starts, never during a race. Running from source has no limit.</div>
 <div class="box warn"><b>Realtime Splits.</b> rFactor 2 has a setting called Realtime Splits. With it <i>off</i>, the gaps the game reports only refresh at the timing lines, three times a lap, and the recording inherits that: the gaps step instead of moving. When you start SkrHudPlayer with the game closed it checks this setting and offers to turn it on. Say yes once.</div>
 
@@ -260,7 +260,7 @@ mark.hit.cur { background: #ff9d3b; }
 </ul>
 
 <h3 id="damage">Damage panel</h3>
-<p>Panels &#8594; <i>Damage panel</i> (on by default): when the car in focus is damaged, a small top view of it appears under the driver's name. Bodywork turns yellow for light damage and red for heavy, a flat tyre orange and a lost wheel black; a line under it says <i>parts lost</i> or <i>overheating</i>. It comes from the recording (recorder <span class="ver-rec">2026.12.04.1</span> or later, live too) or, for older recordings, from the race's replay file. Move it with Move / resize like the other panels. Its place and its tick box are saved in <code>SkrHudPlayer.ini</code> (<code>[damage_panel]</code> and <code>show_damage_panel</code>), so OBS shows it where you put it.</p>
+<p>Panels &#8594; <i>Damage panel</i> (on by default): when the car in focus is damaged, a small top view of it appears under the driver's name. Bodywork turns yellow for light damage and red for heavy, a flat tyre orange and a lost wheel black; a line under it says <i>parts lost</i> or <i>overheating</i>. It comes from the recording (recorder <span class="ver-rec">2026.12.04.3</span> or later, live too) or, for older recordings, from the race's replay file. Move it with Move / resize like the other panels. Its place and its tick box are saved in <code>SkrHudPlayer.ini</code> (<code>[damage_panel]</code> and <code>show_damage_panel</code>), so OBS shows it where you put it.</p>
 <p>The <b>Damage</b> tick box under Race events lists the same damage as events: a wheel, wing or bodywork damaged.</p>
 
 <h3 id="tyresets">Tyre sets panel</h3>
@@ -304,7 +304,7 @@ mark.hit.cur { background: #ff9d3b; }
 <div class="box ok"><b>The idea behind live mode.</b> In a live broadcast two things often happen at once: a pass for the lead while someone spins further back. Live TV can only show one and maybe mention the other. Because SkrHudPlayer runs about two minutes behind the race, every overlapping story is already known when it is shown, so nothing has to be missed: the director shows one story whole, then goes back in the replay and shows each of the others whole, marked REPLAY on screen, before catching up again. Live replays of overlapping events, with a commentator who knows what is coming.</div>
 
 <ol class="steps">
-  <li>Have the recorder plugin (<span class="ver-rec">2026.12.04.1</span> or later) enabled, and join or start the race. The recorder writes the race as it goes. In rF2's settings, <b>Record Replays</b> has to be on and <b>Record To Memory</b> off: the player reads the replay file as rF2 writes it, for walls hit, penalty reasons and the replay's size. Online qualifying is read too, and so is a replay file rF2 starts again under the same name.</li>
+  <li>Have the recorder plugin (<span class="ver-rec">2026.12.04.3</span> or later) enabled, and join or start the race. The recorder writes the race as it goes. In rF2's settings, <b>Record Replays</b> has to be on and <b>Record To Memory</b> off: the player reads the replay file as rF2 writes it, for walls hit, penalty reasons and the replay's size. Online qualifying is read too, and so is a replay file rF2 starts again under the same name.</li>
   <li>Start SkrHudPlayer, choose <b>Live race</b> in the start window and press <b>Start live</b>. The line under Live race should be green: <i>Ready: rFactor 2 is in &#8230; and the recorder is writing</i>. The player reads the recording every few seconds as it grows. The map is drawn from the cars' own positions in the recording once one car has done a clean lap; until then it uses the replay of an earlier session at the same track, if there is one.</li>
   <li>In rF2, open the session's replay (rF2 keeps recording the race while you watch it).</li>
   <li>On the HUD page, the controls start with a red <b>&#9679; LIVE</b> bar holding everything live mode needs: <b>Start live director</b>, the camera choice, the director's status (how far behind the race it is, what is on screen) and the replay file size (see <a href="#replaysize">section 11</a>). Buttons that only make sense for a finished race (Play, &#8722;10s &#8230; +10s, Highlights / Director's cut, Tick the best) are hidden.</li>
@@ -607,6 +607,7 @@ python skrctl.py pages                     the open pages: HUD, commentator, OBS
 python skrctl.py seek 12:31                jump (moves rF2 too while Follow is on)
 python skrctl.py play | pause | step -10
 python skrctl.py events contact            the event list, with numbers
+python skrctl.py incidents "Americas GP R1 1.skr" contact wall   a finished race's events, no player running (kept in work/racecache)
 python skrctl.py event 2040 [dbl]          click (park) or double-click (loop) an event
 python skrctl.py focus 22                  watch a car
 python skrctl.py follow on|off             director on|off

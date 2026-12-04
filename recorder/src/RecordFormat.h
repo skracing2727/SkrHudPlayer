@@ -256,6 +256,12 @@ namespace SkrRec
         // stay where readers expect them.
         uint8_t  unused1[4];
         float    unused2[2];
+        // --- added in recorder 2026.12.04.3 (stride 156) ---
+        // The car's heading on the ground plane, radians: atan2 of the x and
+        // z of scoring's mOri[2] (the car's own z axis). Where the car
+        // POINTS, not where it moves -- they differ in a slide or a spin.
+        // The player's touch test uses it for each car's box.
+        float    yaw;
     };
 
 #pragma pack(pop)
@@ -279,5 +285,6 @@ namespace SkrRec
     // 132 from recorder 26.11.30.4 (track edge, wheel surfaces).
     // 140 from recorder 2026.12.01.1 (last impact time and magnitude).
     // 144 and 152 from recorder 2026.12.01.3 and .5 (blank here).
-    static_assert(sizeof(FrameCar) == 152, "FrameCar size changed");
+    // 156 from recorder 2026.12.04.3 (heading).
+    static_assert(sizeof(FrameCar) == 156, "FrameCar size changed");
 }

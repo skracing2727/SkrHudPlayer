@@ -1449,6 +1449,7 @@ resize it. Panels cannot leave the frame."><input type="checkbox" id="layoutMode
     <label title="Two cars within 0.3 s of each other on the road for 8 s or more, whether or not a place changes"><input type="checkbox" data-ev="battle"> Battles</label>
     <label><input type="checkbox" data-ev="off"> Off track</label>
     <label title="Two cars close enough to touch AND a jolt at that moment: a sideways shove or one car slowing far harder than the other. Worked out from the cars' movement, plus rF2's own impacts from the race's replay when it is there (which also gives 'hits the wall'). Live, the movement alone, so a light brush can be missed."><input type="checkbox" data-ev="contact"> Contacts</label>
+    <label title="Two cars' bodies meeting, worked out from their positions alone: no jolt, no impact measured by rF2. The light rubs of a close fight -- and now and then two cars that only looked that close, so 'possible'. Recordings only. Low down when the best moments are picked for a length."><input type="checkbox" data-ev="touch"> Possible touches</label>
     <label><input type="checkbox" data-ev="pit"> Pit stops</label>
     <label><input type="checkbox" data-ev="pen"> Penalties</label>
     <label title="A wheel, wing or bodywork damaged, from the replay file (races opened with their .Vcr). Not available live."><input type="checkbox" data-ev="damage"> Damage</label>
@@ -2336,7 +2337,7 @@ let commPastKey = null;
 // battle) are one incident, shown as one row: the headline (the most telling
 // part: a pass over the fight that led to it) with the rest under it.
 const INC_GAP = 10, INC_SOLO = ['pit', 'start', 'fcy', 'restart', 'finish', 'fast', 'inv', 'pen'];
-const INC_RANK = { pass: 0, contact: 1, wall: 1, damage: 2, drop: 2, off: 3, slow: 4, dnf: 5, battle: 6 };
+const INC_RANK = { pass: 0, contact: 1, wall: 1, damage: 2, drop: 2, off: 3, slow: 4, dnf: 5, touch: 5.5, battle: 6 };
 function incidentsOf(list) {
   const sorted = list.slice().sort((a, b) => a[0] - b[0]);
   const groups = [];
@@ -4898,13 +4899,13 @@ function watchOnRoad(dir) {
 // playhead moves and the car becomes the focus.
 const EVENTS = DATA.events || [];
 const EV_GROUP = { pass: 'pass', drop: 'drop', slow: 'drop', pit: 'pit', pen: 'pen', fast: 'fast',
-                   inv: 'inv', off: 'off', battle: 'battle', contact: 'contact', wall: 'contact', damage: 'damage', start: 'flag', finish: 'flag', fcy: 'flag', restart: 'flag', dnf: 'flag', garage: 'pit' };
+                   inv: 'inv', off: 'off', battle: 'battle', contact: 'contact', wall: 'contact', touch: 'touch', damage: 'damage', start: 'flag', finish: 'flag', fcy: 'flag', restart: 'flag', dnf: 'flag', garage: 'pit' };
 const EV_TAG = { pass: 'Pass', drop: 'Spin / drop', slow: 'Time loss', pit: 'Pit stop', pen: 'Penalty',
                  fast: 'Fastest lap', inv: 'Invalid lap', start: 'Start', finish: 'Finish',
-                 fcy: 'Yellow', restart: 'Restart', dnf: 'Retired', off: 'Off track', battle: 'Battle', contact: 'Contact', wall: 'Hits the wall', damage: 'Damage', garage: 'Garage' };
+                 fcy: 'Yellow', restart: 'Restart', dnf: 'Retired', off: 'Off track', battle: 'Battle', contact: 'Contact', touch: 'Possible touch', wall: 'Hits the wall', damage: 'Damage', garage: 'Garage' };
 // Invalid laps start unticked: a race can have dozens, and they would bury
 // the passes.
-const EV_DEFAULT = { pass: true, battle: true, contact: true, damage: true, drop: true, off: true, pit: true, pen: true, fast: true,
+const EV_DEFAULT = { pass: true, battle: true, contact: true, touch: true, damage: true, drop: true, off: true, pit: true, pen: true, fast: true,
                      inv: false, flag: true };
 var EV_ROWS = null;           // [[index into EVENTS, row element], ...]
 // The events the highlights play, by index into EVENTS: ticked one at a
@@ -6717,6 +6718,8 @@ function evText(e) {
     case 'slow':   return A + ' loses ' + v.toFixed(1) + ' s, still P' + place;
     case 'off':    return A + ' goes off track';
     case 'wall':   return A + ' hits the wall';
+    case 'touch':  return v === 'side' ? A + ' and ' + B + ' side by side, possibly touching'
+                                       : A + ' right on the back of ' + B + ', possibly touching';
     case 'contact': return v === 'side' ? A + ' and ' + B + ' touch, side to side'
                                         : A + ' runs into the back of ' + B;
     case 'battle': return A + ' and ' + B + ' fight for P' + place + ' (' + Math.round(v) + ' s' +

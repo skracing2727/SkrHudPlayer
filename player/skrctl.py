@@ -6,6 +6,12 @@
                                            start the player on a race (no start window)
     python skrctl.py open <name|newest|live>   switch the running player to a race
     python skrctl.py page                  open the HUD page in the default browser
+    python skrctl.py incidents <name> [kind ...]
+                                           a finished race's events, no player needed:
+                                           read from the race cache, or read once and
+                                           cached. Kinds: contact wall drop off pass pit
+                                           pen damage ... (default: contact wall); 'all'
+                                           for everything but battles
     python skrctl.py quit                  stop the player
 
     pages                  the open pages: id, kind (hud, comm, obs), what they show
@@ -94,6 +100,52 @@ def races(text=''):
     return rows
 
 
+def find_race(target):
+    """A race's path from a name or part of one; a dict with a message
+    when it is not exactly one."""
+    if os.path.isfile(target):
+        return target
+    hits = races(target)
+    exact = [r for r in hits if r['name'].lower() == target.lower()]
+    recs = [r for r in (exact or hits) if r['kind'] == 'recording']
+    hits = exact or recs or hits
+    if not hits:
+        return {'ok': False, 'message': 'no race matches %r' % target}
+    if len(hits) > 1:
+        return {'ok': False, 'message': '%d races match' % len(hits), 'matches': hits[:10]}
+    import hudplayer as h
+    pool = list(h.recordings()) + list(h.replays())
+    return next(p for p in pool if os.path.basename(p) == hits[0]['name'])
+
+
+def incidents(target, kinds):
+    import contextlib
+    path = find_race(target)
+    if isinstance(path, dict):
+        return path
+    import hudplayer as h
+    with contextlib.redirect_stdout(sys.stderr):
+        s = h.race_summary(path)
+    names = s.get('roster') or {}
+    green = (s.get('results') or {}).get('green') or 0.0
+    kinds = set(kinds or ('contact', 'wall'))
+
+    def clock(t):
+        t = max(0.0, t)
+        return '%02d:%06.3f' % (t // 60, t % 60)
+
+    rows = []
+    for e in s.get('events') or []:
+        if e[1] == 'battle' or ('all' not in kinds and e[1] not in kinds):
+            continue
+        rows.append({'session': clock(e[0]), 'race': clock(e[0] - green), 'kind': e[1],
+                     'driver': names.get(str(e[2])),
+                     'other': names.get(str(e[3])) if e[3] is not None else None,
+                     'place': e[4], 'lap': e[5], 'detail': e[6] if len(e) > 6 else None})
+    return {'ok': True, 'race': s.get('race'), 'cached': s.get('cached'), 'version': s.get('version'),
+            'green': green, 'count': len(rows), 'events': rows}
+
+
 def launch(target, exe=False, page=False):
     if find_port():
         return {'ok': False, 'message': 'a player is already running -- use: skrctl open'}
@@ -161,6 +213,8 @@ def main(argv):
 
     if c == 'races':
         return out(races(rest[0] if rest else ''))
+    if c == 'incidents':
+        return out(incidents(rest[0], rest[1:]) if rest else {'ok': False, 'message': 'which race?'})
     if c == 'launch':
         return out(launch(rest[0] if rest else 'newest', '--exe' in flags, '--page' in flags))
     port = need_port()

@@ -608,7 +608,7 @@ def race_label(entry):
 
 
 # Shown in the start-up window's title. Bump on every build: YY.MM.DD.n.
-VERSION = '2026.12.04.2'
+VERSION = '2026.12.04.3'
 
 
 OVERLAYS = (('skr', 'SKR HUD -- SkrHudPlayer\'s own tower, battle bar and map'),
@@ -2231,6 +2231,89 @@ def replay_cached(kind, vcr, fn, extra=''):
     return v
 
 
+# ------------------------------------------------------------ race summary
+#
+# What a finished race came to -- its events, pit stops, flags, start lights
+# and results -- kept in work/racecache once the race has been read, so the
+# next question about it (skrctl incidents, a comparison with someone else's
+# list) is answered from the file, with no player started. Keyed on the race
+# file, its paired replay and the player's version: a new version reads the
+# race again, so better detection is never hidden behind an old file.
+SUMMARY_KEYS = ('events', 'pitStops', 'flags', 'lights', 'results')
+
+
+def _summary_file(path):
+    import hashlib
+    parts = []
+    vcr = None if path.lower().endswith('.vcr') else find_replay(path)
+    for p in (path, vcr):
+        if p:
+            st = os.stat(p)
+            parts.append('%s|%d|%d' % (os.path.abspath(p).lower(), st.st_size, int(st.st_mtime)))
+    key = '|'.join(parts + [VERSION])
+    d = os.path.join(HERE, 'work', 'racecache')
+    return key, os.path.join(d, hashlib.sha1(key.encode('utf-8', 'replace')).hexdigest() + '.json')
+
+
+def summary_save(path, pl, rec):
+    """Write the summary of a race just read. Never fatal."""
+    try:
+        key, p = _summary_file(path)
+        h = rec['header']
+        out = {'key': key, 'race': os.path.basename(path), 'version': VERSION,
+               'track': h.get('track'), 'session': h.get('sessionName'),
+               'roster': {str(k): v.get('driver') for k, v in rec['roster'].items()}}
+        out.update({k: pl.get(k) for k in SUMMARY_KEYS})
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + '.part', 'w', encoding='utf-8') as f:
+            json.dump(out, f, separators=(',', ':'))
+        os.replace(p + '.part', p)
+        return out
+    except Exception as e:
+        print('  ! could not save the race summary: %s' % e)
+        return None
+
+
+def race_summary(path):
+    """The summary of a finished race: from the cache, else read now (and
+    saved). path: a .skrrec, or a .Vcr for a race with no recording."""
+    global IMPACTS
+    key, p = _summary_file(path)
+    try:
+        with open(p, encoding='utf-8') as f:
+            out = json.load(f)
+        if out.get('key') == key:
+            out['cached'] = True
+            return out
+    except Exception:
+        pass
+
+    class _Quiet:
+        def stage(self, *a, **k): pass
+        def update(self, *a, **k): pass
+        def __getattr__(self, name): return lambda *a, **k: None
+
+    was = IMPACTS
+    try:
+        if path.lower().endswith('.vcr'):
+            rec = read_replay(path, _Quiet())
+            IMPACTS = replay_impacts(path, rec['roster'])
+        else:
+            rec = skrrec.read(path)
+            IMPACTS = None
+            vcr = find_replay(path)
+            if vcr:
+                IMPACTS = replay_impacts(vcr, rec['roster'])
+                if not rec.get('damage'):
+                    apply_replay_damage(rec['frames'])
+        pl = payload(rec, None, None, 1, None, None)
+    finally:
+        IMPACTS = was
+    out = summary_save(path, pl, rec) or {}
+    out['cached'] = False
+    return out
+
+
 def read_replay(vcr, progress):
     """Timing rebuilt from a .Vcr, as a recording-shaped dict, or SystemExit
     with a reason a person can act on."""
@@ -2667,9 +2750,13 @@ def recorder_impacts(frames):
                 hits.append((imp[0], c))
         for t, c in hits:
             other, best = None, IMPACT_NEAR
+            # Two cars with a hit at the same instant hit each other: only
+            # those are candidates then, however close a third car is (a
+            # concertina in a slow corner has three or four within reach).
+            same = [o for tt, o in hits if o is not c and abs(tt - t) < 0.005]
             if c.get('pos'):
                 x, z = c['pos']
-                for o in f['cars']:
+                for o in (same or f['cars']):
                     if o['id'] != c['id'] and o.get('pos'):
                         dd = ((o['pos'][0] - x) ** 2 + (o['pos'][1] - z) ** 2) ** 0.5
                         if dd < best:
@@ -2847,6 +2934,142 @@ def contacts(frames):
         out = _contacts_scan(frames, L, None, {})
     m.update(key=key, upto=frames[-1]['et'], out=out)
     return sorted(out)
+
+
+# Possible touches: two cars' bodies meeting, from their positions alone.
+# Each car is a TOUCH_LEN x TOUCH_WID rectangle on its world position,
+# pointing the way it is moving; positions are stepped TOUCH_SUB times
+# between frames, and the rectangles overlapping is a touch. No jolt is
+# asked for, so this catches the light rubs of a close fight that leave no
+# mark in rF2's own impacts -- and now and then two cars that only looked
+# that close: 'possible', never a contact. Sized on COTA R1 1 (3 Dec 2026)
+# against an organiser's incident list: 33 of its 35 incidents found, 3 of
+# ours not in it. Recordings only (a replay's rows carry no world position).
+TOUCH_LEN = 4.6
+TOUCH_WID = 1.95
+TOUCH_SUB = 4
+TOUCH_NEAR = 8.0              # m: centres further apart are not looked at
+TOUCH_JOIN = 3.0              # s: the same pair again this soon is the same one
+_touch_memo = {'key': None, 'upto': None, 'out': []}
+
+# Each class's real size, the radar's table (rF2SkrOverlay CarState.cpp:
+# published length x width of a representative car; GT4/TCR/formula are
+# class-typical). Matched on the car's class, then its name; first match
+# wins, none = TOUCH_LEN x TOUCH_WID. rF2 gives no per-car size.
+CAR_SIZES = (('GTE', 4.56, 2.04), ('GT3', 4.60, 2.00), ('GT4', 4.40, 1.90),
+             ('TCR', 4.30, 1.80), ('TOURING', 4.30, 1.80), ('BTCC', 4.30, 1.80),
+             ('TRUCK', 4.90, 2.00), ('NASCAR', 4.90, 2.00), ('DPI', 4.76, 1.90),
+             ('LMP', 4.74, 1.90), ('PROTOTYPE', 4.74, 1.90), ('INDYCAR', 5.08, 2.00),
+             ('IR18', 5.08, 2.00), ('FORMULA', 5.00, 1.80),
+             # BMW M2 (G87), GTC's car: 4580 x 1887 mm, published.
+             ('M2_G87', 4.58, 1.89), ('BMW_M2', 4.58, 1.89), ('BMW M2', 4.58, 1.89))
+# The test was tuned on M2 G87s (COTA R1 1) at 1.95 wide against a real
+# 1.89: position noise wants a little more. Every class gets the same.
+TOUCH_TRIM = -0.06
+CAR_DIMS = {}                 # car id -> (length, width), set per race
+
+
+def car_dims(roster):
+    """{id: (length, width)} for a race's roster, from CAR_SIZES."""
+    out = {}
+    for cid, r in (roster or {}).items():
+        for key in ('carClass', 'vehicle'):
+            s = (r.get(key) or '').upper()
+            hit = next((x for x in CAR_SIZES if x[0] in s), None)
+            if hit:
+                out[cid] = (hit[1], hit[2] - TOUCH_TRIM)
+                break
+    return out
+
+
+def _box_gap(pa, ha, pb, hb, da=None, db=None):
+    """The gap between two car rectangles (negative: they overlap), by the
+    separating axes: each car's own length and width directions. da, db:
+    each car's (length, width), else TOUCH_LEN x TOUCH_WID."""
+    dx, dz = pb[0] - pa[0], pb[1] - pa[1]
+    la, wa = da or (TOUCH_LEN, TOUCH_WID)
+    lb, wb = db or (TOUCH_LEN, TOUCH_WID)
+    la, wa, lb, wb = la / 2.0, wa / 2.0, lb / 2.0, wb / 2.0
+    best = -1e9
+    for ux, uz in (ha, (-ha[1], ha[0]), hb, (-hb[1], hb[0])):
+        ra = la * abs(ha[0] * ux + ha[1] * uz) + wa * abs(-ha[1] * ux + ha[0] * uz)
+        rb = lb * abs(hb[0] * ux + hb[1] * uz) + wb * abs(-hb[1] * ux + hb[0] * uz)
+        best = max(best, abs(dx * ux + dz * uz) - ra - rb)
+    return best
+
+
+def touches(frames):
+    """[(et, car behind, car ahead, place, lap, 'side'/'rear'), ...]."""
+    if not frames or _cols(frames) is not None:
+        return []
+    L = frames[0].get('trackLength') or 0
+    key = (frames[0]['et'], L)
+    m = _touch_memo
+    i0, keep, last = 1, [], {}
+    if m['key'] == key and m['upto'] is not None and frames[-1]['et'] >= m['upto']:
+        # Live: only the last CONTACT_REDO s and the new frames again.
+        cutoff = m['upto'] - CONTACT_REDO
+        keep = [o for o in m['out'] if o[0] < cutoff]
+        for o in keep:
+            last[frozenset((o[1], o[2]))] = o[0]
+        i0 = max(1, bisect.bisect_left(frame_ets(frames), cutoff - 5.0))
+    else:
+        cutoff = None
+    out, head = [], {}
+    for i in range(i0, len(frames)):
+        f0, f1 = frames[i - 1], frames[i]
+        dt = f1['et'] - f0['et']
+        if f1['gamePhase'] != 5 or not 0.05 < dt < 0.5:
+            continue
+        was = {c['id']: c for c in f0['cars']}
+        cs = []
+        for c in f1['cars']:
+            p = was.get(c['id'])
+            if (not p or c['inPits'] or p['inPits'] or c['finishStatus']
+                    or not c.get('pos') or not p.get('pos')):
+                continue
+            vx, vz = c['pos'][0] - p['pos'][0], c['pos'][1] - p['pos'][1]
+            sp = (vx * vx + vz * vz) ** 0.5
+            if c.get('yaw') is not None:
+                # rF2's own orientation (recorder 2026.12.04.3 on): where
+                # the car points, right in a slide or a spin. Sign does not
+                # matter -- a box turned half round is the same box.
+                head[c['id']] = (math.sin(c['yaw']), math.cos(c['yaw']))
+            elif sp / dt > 3.0:               # slower: keep the heading it had
+                head[c['id']] = (vx / sp, vz / sp)
+            if c['id'] in head:
+                cs.append((c, p['pos'], c['pos'], head[c['id']]))
+        if cutoff is not None and f1['et'] < cutoff:
+            continue                          # only here for the headings
+        for x in range(len(cs)):
+            for y in range(x + 1, len(cs)):
+                a, b = cs[x], cs[y]
+                if abs(a[2][0] - b[2][0]) > TOUCH_NEAR or abs(a[2][1] - b[2][1]) > TOUCH_NEAR:
+                    continue
+                pair = frozenset((a[0]['id'], b[0]['id']))
+                for k in range(1, TOUCH_SUB + 1):
+                    u = k / TOUCH_SUB
+                    pa = (a[1][0] + (a[2][0] - a[1][0]) * u, a[1][1] + (a[2][1] - a[1][1]) * u)
+                    pb = (b[1][0] + (b[2][0] - b[1][0]) * u, b[1][1] + (b[2][1] - b[1][1]) * u)
+                    if _box_gap(pa, a[3], pb, b[3], CAR_DIMS.get(a[0]['id']),
+                                CAR_DIMS.get(b[0]['id'])) >= 0.0:
+                        continue
+                    t = f0['et'] + dt * u
+                    if pair in last and t - last[pair] <= TOUCH_JOIN:
+                        last[pair] = t
+                        continue
+                    last[pair] = t
+                    ca, cb = a[0], b[0]
+                    if (ca['laps'] * L + ca['lapDist']) > (cb['laps'] * L + cb['lapDist']):
+                        ca, cb = cb, ca       # ca: the car behind
+                    # Side to side when the gap is across the cars, not along.
+                    dx, dz = pb[0] - pa[0], pb[1] - pa[1]
+                    along = abs(dx * a[3][0] + dz * a[3][1])
+                    how = 'rear' if along > TOUCH_LEN * 0.6 else 'side'
+                    out.append((round(t, 2), ca['id'], cb['id'], cb['place'], cb['laps'] + 1, how))
+    out = sorted(keep + out)
+    m.update(key=key, upto=frames[-1]['et'], out=out)
+    return out
 
 
 def _with_impacts(frames, found, impacts):
@@ -3628,7 +3851,14 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
         found = contacts(frames)
         # rF2's impacts: from the replay when the race is over and it was
         # read (IMPACTS), otherwise the recorder's own -- live, or no replay.
-        imps = IMPACTS if IMPACTS else recorder_impacts(frames)
+        # Both when there are both: the replay logs hits the recorder has no
+        # telemetry for, and the recorder has hits the replay never logs
+        # (COTA R1 1, 3 Dec 2026: one pair's hit at 433.28, the biggest of
+        # three in a row, was in the recording alone). Car-to-car only from
+        # the recorder then: its walls are a guess (nothing near), the
+        # replay's are rF2's own.
+        rimp = recorder_impacts(frames)
+        imps = (list(IMPACTS) + [x for x in rimp if x[2] is not None]) if IMPACTS else rimp
         if imps:
             found, walls = _with_impacts(frames, found, imps)
             # Wall hits: e[2] the car. Not in the pits, and not one already
@@ -3647,6 +3877,15 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
             if near_pits(a, et, span) or near_pits(b, et, span):
                 continue
             ev.append([et, 'contact', a, b, place, lap, how])
+        # Possible touches: not the ones already told as a contact.
+        told = [(e[0], frozenset((e[2], e[3]))) for e in ev if e[1] == 'contact']
+        for et, a, b, place, lap, how in touches(frames):
+            pair = frozenset((a, b))
+            if any(p == pair and abs(t - et) <= CONTACT_JOIN + 1.0 for t, p in told):
+                continue
+            if near_pits(a, et, 10.0) or near_pits(b, et, 10.0):
+                continue
+            ev.append([et, 'touch', a, b, place, lap, how])
 
     # Under a full-course yellow nobody may overtake: a place changing then
     # is a pit stop or a car slowing, already told by its own event.
@@ -4453,6 +4692,8 @@ def payload(rec, mapdata, svg, decimate, logo_svg, logo, battle=None, skip=0):
     every frame was a third of a refresh's work late in a long race."""
     h = rec['header']
     count_invalid_laps(rec['frames'])       # before thinning: it counts laps
+    global CAR_DIMS
+    CAR_DIMS = car_dims(rec.get('roster'))
     events = race_events(rec['frames'], battle)   # likewise: it needs every frame
     # Damage from the recorder's telemetry records (recorder 2026.12.01.2 on),
     # with the place and lap at that moment; racing only, not in the pits.
@@ -5622,6 +5863,8 @@ def main():
                      (director.BATTLE['gap'], director.BATTLE['min'], director.BATTLE['join'])
                      if live else None)
         pl['meta']['live'] = bool(live)
+        if not live:
+            summary_save(src_path, pl, rec)
         if live:
             # Live: only the battles of the battle settings in use (see
             # _live_job) -- the page refreshes them if the settings change.
