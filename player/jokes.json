@@ -1,0 +1,158 @@
+{
+  "_help": [
+    "Your own witty comments, mixed in with the built-in ones when 'Witty comments' is on.",
+    "Edit, save, then reload the HUD page. No rebuild needed. Keep it valid JSON: commas between items, no comma after the last.",
+    "Each joke goes under its moment and has an 'en' line, plus any of fr, es, it, de, pt for the second-language line. A language left out gets no second line for that joke.",
+    "Moments: start pass passLead drop slow off wall contact battle pit pitFresh pitKept pitPen pen penSpeed fast fcy restart finish damage dnf",
+    "Blanks filled in: {driver} {other} {place} {lost} (places) {lostS} (seconds) {stop} (pit seconds) {reason} (penalty). A joke whose blanks are empty at that moment is skipped.",
+    "Keys starting with _ are ignored, like this one."
+  ],
+  "start": [
+    {
+      "en": "Lights out! Estoril 1985: Senna's first win, in the pouring rain. Drier today, hopefully.",
+      "pt": "Luzes apagadas! Estoril 1985: a primeira vitória de Senna, debaixo de chuva. Hoje, esperemos, mais seco.",
+      "es": "¡Se apagan las luces! Estoril 1985: la primera victoria de Senna, bajo el diluvio. Hoy, ojalá, más seco.",
+      "fr": "Extinction des feux ! Estoril 1985 : première victoire de Senna, sous le déluge. Plus sec aujourd'hui, espérons.",
+      "it": "Spenti i semafori! Estoril 1985: prima vittoria di Senna, sotto il diluvio. Oggi, si spera, più asciutto.",
+      "de": "Lichter aus! Estoril 1985: Sennas erster Sieg, im strömenden Regen. Heute hoffentlich trockener."
+    }
+  ],
+  "pass": [
+    {
+      "en": "{driver} past {other}. Tiago Monteiro got a podium at Indianapolis 2005 with fewer moves than that.",
+      "pt": "{driver} passa {other}. O Tiago Monteiro chegou ao pódio em Indianápolis 2005 com menos manobras do que esta.",
+      "es": "{driver} adelanta a {other}. Tiago Monteiro hizo podio en Indianápolis 2005 con menos maniobras que esa.",
+      "fr": "{driver} passe {other}. Tiago Monteiro a fait un podium à Indianapolis en 2005 avec moins de manœuvres que ça.",
+      "it": "{driver} passa {other}. Tiago Monteiro salì sul podio a Indianapolis 2005 con meno manovre di così.",
+      "de": "{driver} an {other} vorbei. Tiago Monteiro kam 2005 in Indianapolis mit weniger Manövern aufs Podium."
+    },
+    {
+      "en": "{driver} up the inside of {other}. Portimão's rollercoaster says hello.",
+      "pt": "{driver} por dentro de {other}. A montanha-russa de Portimão manda cumprimentos.",
+      "es": "{driver} por dentro de {other}. La montaña rusa de Portimão saluda.",
+      "fr": "{driver} à l'intérieur de {other}. Les montagnes russes de Portimão vous saluent.",
+      "it": "{driver} all'interno di {other}. Le montagne russe di Portimão salutano.",
+      "de": "{driver} innen an {other} vorbei. Portimãos Achterbahn lässt grüßen."
+    }
+  ],
+  "passLead": [
+    {
+      "en": "{driver} takes the lead! António Félix da Costa won Macau twice doing exactly this.",
+      "pt": "{driver} passa para a frente! O António Félix da Costa ganhou Macau duas vezes assim mesmo.",
+      "es": "¡{driver} toma el liderato! António Félix da Costa ganó Macao dos veces justo así.",
+      "fr": "{driver} prend la tête ! António Félix da Costa a gagné Macao deux fois exactement comme ça.",
+      "it": "{driver} in testa! António Félix da Costa ha vinto Macao due volte proprio così.",
+      "de": "{driver} übernimmt die Führung! António Félix da Costa hat Macau zweimal genau so gewonnen."
+    }
+  ],
+  "drop": [
+    {
+      "en": "{driver} loses {lost} places. Pedro Lamy fought a whole Minardi season for one point.",
+      "pt": "{driver} perde {lost} lugares. O Pedro Lamy lutou uma época inteira de Minardi por um ponto.",
+      "es": "{driver} pierde {lost} posiciones. Pedro Lamy luchó una temporada entera de Minardi por un punto.",
+      "fr": "{driver} perd {lost} places. Pedro Lamy s'est battu toute une saison en Minardi pour un point.",
+      "it": "{driver} perde {lost} posizioni. Pedro Lamy lottò un'intera stagione in Minardi per un punto.",
+      "de": "{driver} verliert {lost} Plätze. Pedro Lamy kämpfte eine ganze Minardi-Saison um einen Punkt."
+    }
+  ],
+  "slow": [
+    {
+      "en": "{driver} loses {lostS} s. Stopped for a bifana in the Algarve?",
+      "pt": "{driver} perde {lostS} s. Parou para uma bifana no Algarve?",
+      "es": "{driver} pierde {lostS} s. ¿Paró a por una bifana en el Algarve?",
+      "fr": "{driver} perd {lostS} s. Une pause bifana en Algarve ?",
+      "it": "{driver} perde {lostS} s. Sosta per una bifana in Algarve?",
+      "de": "{driver} verliert {lostS} s. Kurz auf eine Bifana an der Algarve?"
+    }
+  ],
+  "off": [
+    {
+      "en": "{driver} runs wide. Estoril's Parabólica Ayrton Senna forgives nobody.",
+      "pt": "{driver} sai largo. A Parabólica Ayrton Senna do Estoril não perdoa ninguém.",
+      "es": "{driver} se abre. La Parabólica Ayrton Senna de Estoril no perdona a nadie.",
+      "fr": "{driver} part large. La Parabólica Ayrton Senna d'Estoril ne pardonne à personne.",
+      "it": "{driver} va largo. La Parabólica Ayrton Senna dell'Estoril non perdona nessuno.",
+      "de": "{driver} kommt weit raus. Estorils Parabólica Ayrton Senna verzeiht niemandem."
+    }
+  ],
+  "wall": [
+    {
+      "en": "{driver} finds the barrier. Miguel Oliveira made Portimão look easy on two wheels.",
+      "pt": "{driver} encontra as barreiras. O Miguel Oliveira fez Portimão parecer fácil em duas rodas.",
+      "es": "{driver} encuentra las barreras. Miguel Oliveira hizo fácil Portimão sobre dos ruedas.",
+      "fr": "{driver} trouve les barrières. Miguel Oliveira rendait Portimão facile sur deux roues.",
+      "it": "{driver} trova le barriere. Miguel Oliveira rendeva facile Portimão su due ruote.",
+      "de": "{driver} findet die Leitplanke. Miguel Oliveira ließ Portimão auf zwei Rädern leicht aussehen."
+    }
+  ],
+  "contact": [
+    {
+      "en": "{driver} and {other} touch. Estoril '89: Mansell ignored a black flag and took Senna out. This is milder.",
+      "pt": "{driver} e {other} tocam-se. Estoril '89: o Mansell ignorou a bandeira preta e tirou o Senna. Isto é mais leve.",
+      "es": "{driver} y {other} se tocan. Estoril '89: Mansell ignoró la bandera negra y sacó a Senna. Esto es más suave.",
+      "fr": "{driver} et {other} se touchent. Estoril 89 : Mansell ignore le drapeau noir et sort Senna. Ici, c'est plus doux.",
+      "it": "{driver} e {other} si toccano. Estoril '89: Mansell ignorò la bandiera nera e buttò fuori Senna. Questo è più lieve.",
+      "de": "{driver} und {other} berühren sich. Estoril '89: Mansell ignorierte die schwarze Flagge und schoss Senna ab. Das hier ist harmloser."
+    }
+  ],
+  "battle": [
+    {
+      "en": "{driver} vs {other} for P{place}. Félix da Costa against the whole Formula E field energy.",
+      "pt": "{driver} contra {other} pelo P{place}. Energia de Félix da Costa contra a Fórmula E inteira.",
+      "es": "{driver} contra {other} por la P{place}. Energía de Félix da Costa contra toda la Fórmula E.",
+      "fr": "{driver} contre {other} pour la P{place}. Ambiance Félix da Costa contre tout le plateau de Formule E.",
+      "it": "{driver} contro {other} per la P{place}. Energia da Félix da Costa contro tutta la Formula E.",
+      "de": "{driver} gegen {other} um P{place}. Félix da Costa gegen das ganze Formel-E-Feld."
+    }
+  ],
+  "pit": [
+    {
+      "en": "{driver} in for {stop} s. Daytona winner Filipe Albuquerque would like a word about wasting time.",
+      "pt": "{driver} para {stop} s. O Filipe Albuquerque, vencedor em Daytona, quer falar sobre perder tempo.",
+      "es": "{driver} para {stop} s. Filipe Albuquerque, ganador en Daytona, quiere hablar de perder tiempo.",
+      "fr": "{driver} s'arrête {stop} s. Filipe Albuquerque, vainqueur à Daytona, aimerait parler de temps perdu.",
+      "it": "{driver} si ferma {stop} s. Filipe Albuquerque, vincitore a Daytona, vorrebbe parlare di tempo perso.",
+      "de": "{driver} steht {stop} s. Daytona-Sieger Filipe Albuquerque möchte kurz über Zeitverschwendung reden."
+    }
+  ],
+  "fast": [
+    {
+      "en": "Fastest lap for {driver}. Portimão 2020 saw Hamilton's record 92nd win. Nearly as historic.",
+      "pt": "Volta mais rápida para {driver}. Portimão 2020 viu a 92.ª vitória recorde de Hamilton. Quase tão histórico.",
+      "es": "Vuelta rápida para {driver}. Portimão 2020 vio la victoria 92 récord de Hamilton. Casi igual de histórico.",
+      "fr": "Meilleur tour pour {driver}. Portimão 2020 a vu la 92e victoire record d'Hamilton. Presque aussi historique.",
+      "it": "Giro veloce per {driver}. A Portimão 2020 la 92ª vittoria record di Hamilton. Quasi altrettanto storico.",
+      "de": "Schnellste Runde für {driver}. Portimão 2020 sah Hamiltons Rekordsieg Nummer 92. Fast genauso historisch."
+    }
+  ],
+  "fcy": [
+    {
+      "en": "Full course yellow. Time for a pastel de nata.",
+      "pt": "Amarela em toda a pista. Hora de um pastel de nata.",
+      "es": "Amarilla en todo el circuito. Hora de un pastel de nata.",
+      "fr": "Drapeau jaune intégral. L'heure d'un pastel de nata.",
+      "it": "Bandiera gialla su tutto il circuito. Ora di un pastel de nata.",
+      "de": "Gelb auf der ganzen Strecke. Zeit für ein Pastel de Nata."
+    }
+  ],
+  "restart": [
+    {
+      "en": "Green again! {driver} leads. Força, as they say in Lisbon.",
+      "pt": "Verde outra vez! {driver} lidera. Força!",
+      "es": "¡Verde otra vez! {driver} lidera. Força, como dicen en Lisboa.",
+      "fr": "Vert à nouveau ! {driver} mène. Força, comme on dit à Lisbonne.",
+      "it": "Di nuovo verde! {driver} in testa. Força, come dicono a Lisbona.",
+      "de": "Wieder grün! {driver} führt. Força, wie man in Lissabon sagt."
+    }
+  ],
+  "finish": [
+    {
+      "en": "{driver} wins! Somewhere in Portugal a bottle of vinho verde is being opened.",
+      "pt": "{driver} vence! Algures em Portugal, abre-se uma garrafa de vinho verde.",
+      "es": "¡{driver} gana! En algún lugar de Portugal se abre una botella de vinho verde.",
+      "fr": "{driver} gagne ! Quelque part au Portugal, on débouche un vinho verde.",
+      "it": "{driver} vince! Da qualche parte in Portogallo si stappa un vinho verde.",
+      "de": "{driver} gewinnt! Irgendwo in Portugal wird eine Flasche Vinho Verde geöffnet."
+    }
+  ]
+}

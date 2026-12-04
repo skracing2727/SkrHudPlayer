@@ -1,0 +1,36 @@
+# Builds
+player/build/SkrHudPlayer/
+player/dist/
+recorder/build/
+*.obj
+*.exp
+*.lib
+*.pdb
+*.dll
+*.exe
+__pycache__/
+*.pyc
+
+# Studio 397's proprietary SDK headers: never commit (see README.md)
+sdk/InternalsPlugin.hpp
+sdk/PluginObjects.hpp
+
+# Logos: no permission to publish them
+*_logo.*
+
+# Personal files the player writes beside itself: never commit
+SkrHudPlayer.ini
+rf2path.txt
+cameras.json
+profiles/
+logo/
+Exports/
+*.skrrec
+*.Vcr
+*.cut.json
+
+# Leftovers
+*.bak
+*.bak-*
+*.log
+*.zip

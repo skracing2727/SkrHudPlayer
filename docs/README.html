@@ -1,0 +1,1307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkrHudPlayer README</title>
+<style>
+  :root { --bg: #0f1014; --panel: #171920; --line: #2a2d38; --text: #e6e6ea; --dim: #9a9db0; --accent: #5b8fd0; --warn: #e25842; --ok: #46c878; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, Segoe UI, Roboto, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 44px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 24px 0 6px; color: var(--text); }
+  p, li { color: var(--text); }
+  .lead { color: var(--dim); font-size: 17px; margin-bottom: 24px; }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font-size: 14px; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; font-size: 14px; line-height: 1.45; }
+  pre code { background: none; border: 0; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 18px; font-size: 15px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 12px 16px; margin: 16px 0; }
+  .box.warn { border-left-color: var(--warn); }
+  .box.ok { border-left-color: var(--ok); }
+  .steps li { margin-bottom: 8px; }
+  figure { margin: 16px 0 22px; }
+  figure img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 6px; }
+  figcaption { color: var(--dim); font-size: 14px; margin-top: 6px; }
+  .toc { columns: 2; column-gap: 32px; list-style: none; padding: 0; margin: 0 0 8px; }
+  .toc li { margin: 2px 0; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px; align-items: center; margin: 16px 0; }
+  .flow .node { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; text-align: center; font-size: 14px; }
+  .flow .arrow { color: var(--dim); font-size: 22px; text-align: center; }
+  .flow .node b { display: block; font-size: 15px; margin-bottom: 2px; }
+  @media (max-width: 640px) { .toc { columns: 1; } .flow { grid-template-columns: 1fr; } .flow .arrow { transform: rotate(90deg); } }
+  .part { margin-top: 64px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .part h1 { font-size: 24px; margin: 0; }
+  .part p { margin: 4px 0 0; color: var(--dim); }
+  td code, li code { word-break: break-word; }
+  table { display: block; overflow-x: auto; }
+</style>
+<style id="dockit">
+:root { --panel2: #13141a; }
+[data-theme=light] { --bg: #eef0f4; --panel: #f5f6f9; --panel2: #ffffff; --line: #d6d9e1; --text: #1c1d23; --dim: #5b5f70; --accent: #2b67b0; --warn: #c8432f; --ok: #23955a; }
+[data-theme=light] .box { background: #f7f8fb; }
+html { scroll-behavior: smooth; }
+h1, h2, h3, .part { scroll-margin-top: 72px; }
+#tools { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 0; margin: 0 0 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
+#tools input { flex: 1 1 200px; min-width: 0; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 15px; }
+#tools input:focus { outline: none; border-color: var(--accent); }
+#tools button, #toTop { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 14px; cursor: pointer; }
+#tools button:hover, #toTop:hover { border-color: var(--accent); }
+#hits { color: var(--dim); font-size: 13px; flex-basis: 100%; }
+#hits:empty { display: none; }
+section.sec { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); margin: 12px 0; }
+section.sec > h2 { margin: 0; padding: 0; border: 0; font-size: 20px; display: flex; align-items: center; }
+section.sub > h3 { margin: 0; font-size: 16.5px; display: flex; align-items: center; }
+.tog { all: unset; box-sizing: border-box; flex: 1; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+section.sub > h3 > .tog { padding: 10px 4px; }
+.tog::before { content: ''; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: rotate(-45deg); transition: transform .15s; }
+.open > h2 > .tog::before, .open > h3 > .tog::before { transform: rotate(45deg); }
+.tog:hover::before { border-color: var(--accent); }
+.tog:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.anchor { opacity: 0; padding: 0 14px; color: var(--dim); font-weight: 400; font-size: 16px; }
+h2:hover > .anchor, h3:hover > .anchor, .anchor:focus { opacity: 1; }
+.sec-body { display: none; padding: 0 18px 16px 18px; }
+.sec.open > .sec-body { display: block; }
+.sec-body > :first-child { margin-top: 0; }
+section.sub { border-top: 1px solid var(--line); }
+.sub-body { display: none; padding: 0 0 12px 23px; }
+.sub.open > .sub-body { display: block; }
+.sub-body > :first-child { margin-top: 4px; }
+.nomatch, .side-hidden { display: none !important; }
+mark.hit { background: #e8c547; color: #111; border-radius: 2px; padding: 0 1px; }
+mark.hit.cur { background: #ff9d3b; }
+#side { position: fixed; top: 0; left: 0; bottom: 0; width: 270px; overflow-y: auto; padding: 18px 12px 40px; border-right: 1px solid var(--line); background: var(--bg); font-size: 14px; z-index: 20; }
+#side .ttl { font-weight: 700; font-size: 15px; margin: 2px 8px 2px; color: var(--text); }
+#side .ver { color: var(--dim); font-size: 12px; margin: 0 8px 12px; }
+#side ul { list-style: none; margin: 0; padding: 0; }
+#side a { display: block; padding: 4px 8px; border-radius: 5px; color: var(--dim); line-height: 1.35; }
+#side a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
+#side a.active { color: var(--text); background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
+#side li ul { display: none; margin: 2px 0 6px 12px; font-size: 13px; }
+#side li.cur > ul { display: block; }
+#side .grp { margin: 16px 8px 4px; color: var(--accent); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+#side .grp a { color: inherit; padding: 0; }
+#side .grp a:hover { background: none; }
+#scrim { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 15; }
+#toTop { position: fixed; right: 18px; bottom: 18px; z-index: 6; opacity: 0; pointer-events: none; transition: opacity .2s; }
+#toTop.show { opacity: 1; pointer-events: auto; }
+@media (min-width: 1101px) {
+  body.has-side main { margin-left: max(300px, calc((100vw - 860px) / 2)); }
+  #menuBtn { display: none; }
+}
+@media (max-width: 1100px) {
+  #side { transform: translateX(-100%); transition: transform .2s; box-shadow: 0 0 30px rgba(0,0,0,.5); }
+  body.side-open #side { transform: none; }
+  body.side-open #scrim { display: block; }
+}
+@media (max-width: 640px) { .sec-body { padding: 0 12px 14px; } .sub-body { padding-left: 10px; } table { display: block; overflow-x: auto; } }
+@media print {
+  #side, #tools, #toTop, #scrim, .anchor { display: none !important; }
+  body.has-side main { margin: 0 auto; }
+  .sec-body, .sub-body { display: block !important; }
+  .tog::before { display: none; }
+  section.sec { border: 0; background: none; }
+}
+</style>
+</head>
+<body data-sub="closed">
+<main>
+<h1>SkrHudPlayer <span style="font-size:16px;color:var(--dim);font-weight:500">version <span class="ver-player">2026.12.04.1</span> &#183; recorder <span class="ver-rec">2026.12.01.5</span></span></h1>
+<p class="lead">A broadcast timing overlay and replay director for rFactor 2. It plays the race's timing in step with the game's own replay, as an OBS Browser Source, and can drive the replay itself: highlights, a director's cut, or a live director about two minutes behind a race still running. With a commentator's page that knows what is coming next.</p>
+<p>This document describes <b>everything the code does</b>, part by part, for users and contributors. For step-by-step use (install, record, play back, OBS), see the user guide, <code>SkrHudPlayer-guide.html</code>.</p>
+<div class="box"><b>What is in the repository</b>
+<ul>
+  <li><b>The player</b>: <code>SkrHudPlayer.exe</code>, written in Python (<code>hudplayer.py</code> and the modules next to it). Serves the HUD on <code>http://127.0.0.1:8749</code>.</li>
+  <li><b>The page</b>: <code>hud_template.html</code>, one file with the HUD, the control page and the live director &amp; commentator page.</li>
+  <li><b>The recorder</b>: <code>rF2SkrRecorder.dll</code>, a C++ plugin for rFactor 2 that records each race to a <code>.skrrec</code> file.</li>
+</ul>
+This README describes player version <span class="ver-player">2026.12.04.1</span> and recorder version <span class="ver-rec">2026.12.01.5</span>. Licensed under the GNU General Public License v3.0 (GPL-3.0).</div>
+<h2 id="contents">Contents</h2>
+<ul class="toc-parts"><li><a href="#backend"><b>Part 1 &#8212; The player (SkrHudPlayer.exe)</b></a><ul><li><a href="#backend-features">Features</a></li><li><a href="#backend-endpoints">Endpoints</a></li><li><a href="#backend-files-formats">Files &amp; formats</a></li><li><a href="#backend-code-map">Code map</a></li></ul></li><li><a href="#page"><b>Part 2 &#8212; The HUD page, control page and live director &amp; commentator page</b></a><ul><li><a href="#page-the-hud-page-hud-template-html">The HUD page (hud_template.html)</a></li><li><a href="#page-url-parameters-and-page-modes">URL parameters and page modes</a></li><li><a href="#page-hud-panels">HUD panels</a></li><li><a href="#page-control-page">Control page</a></li><li><a href="#page-race-events">Race events</a></li><li><a href="#page-highlights-director-s-cut-and-live-director">Highlights, director's cut and live director</a></li><li><a href="#page-commentator-page">Live director &amp; commentator page</a></li><li><a href="#page-settings-and-saved-keys">Settings and saved keys</a></li><li><a href="#page-warnings-and-messages">Warnings and messages</a></li><li><a href="#page-server-endpoints-used">Server endpoints used</a></li><li><a href="#page-code-map">Code map</a></li></ul></li><li><a href="#recorder"><b>Part 3 &#8212; The recorder plugin (rF2SkrRecorder.dll)</b></a><ul><li><a href="#recorder-rf2skrrecorder">rF2SkrRecorder</a></li><li><a href="#recorder-what-it-records">What it records</a></li><li><a href="#recorder-the-skrrec-file-format">The .skrrec file format</a></li><li><a href="#recorder-settings-rf2skrrecorder-ini">Settings (rF2SkrRecorder.ini)</a></li><li><a href="#recorder-log-file">Log file</a></li><li><a href="#recorder-version">Version</a></li><li><a href="#recorder-building">Building</a></li><li><a href="#recorder-installing">Installing</a></li><li><a href="#recorder-tools">Tools</a></li><li><a href="#recorder-code-map">Code map</a></li></ul></li></ul>
+<div class="part" id="backend"><h1>Part 1 &#8212; The player (SkrHudPlayer.exe)</h1><p>Everything the Python program does: the start window, timing, the map, race events, highlights, the director's cut, the live director, the safety guard, the server and its files.</p></div>
+<h2 id="backend-features">Features</h2>
+
+<h3 id="backend-what-it-is">What it is</h3>
+<p>SkrHudPlayer reads one race and serves a broadcast HUD for it on <code>http://127.0.0.1:8749/</code>. The timing comes from one of two places:</p>
+<ul>
+<li>a <code>.skrrec</code> recording, written live by the rF2SkrRecorder plugin (this has tyre compounds and penalties);</li>
+<li>rF2's own <code>.Vcr</code> replay, decoded with no plugin at all (races only; no tyre compounds, but penalties, with their reason, and parts damage are read from the replay).</li>
+</ul>
+<p>Optionally, the race server's results file (<code>&lt;date&gt;R1.xml</code>), picked on the start window, gives compounds, the finish and penalty reasons (see <code>tyres.py</code>).</p>
+<p>The page follows rF2's replay clock, so the tower, map and event list move with the replay. The player can also drive rF2's replay (time, play/pause, car, camera) through rF2's REST API on port 5397. On top of that it builds highlight reels, plays director's cuts, runs a live director about two minutes behind a race in progress, renders transparent overlay videos, and can feed rF2's own broadcast overlay.</p>
+
+<h3 id="backend-start-up-window-race-picker">Start-up window (race picker)</h3>
+<p>With no file on the command line, a Tk window titled <code>SKR HUD Player &lt;VERSION&gt;</code> opens (<code>VERSION</code> in <code>hudplayer.py</code>, now <span class="ver-player">2026.12.04.1</span>). It has two modes:</p>
+<ul>
+<li><b>Live race</b> – follow the race running in rF2 now. Chosen by default if any recording was written to in the last 60 s. Every 3 s it asks rF2 (<code>/rest/watch/sessionInfo</code>, read only) and checks the newest recording, and shows one of: "Ready" (in a session and the recorder is writing), "nothing has been recorded for a minute – is the plugin on?", "running, not in a session yet" or "not running". The button reads <i>Start live</i>. It uses the newest recording, read as it grows.</li>
+<li><b>Finished race</b> – a table (<code>ttk.Treeview</code>, several rows selectable) of every race on disk. Each recording is listed with its paired replay; then every race replay no recording claimed is listed as "replay only". Columns, from <code>race_row()</code>: <b>Date</b> (the file's modified time), <b>Type</b> (<code>session_type()</code> of the recording's session name, or the code in the file name: Race, Qualifying, Practice, Warm-up, Other), <b>Track</b>, <b>Length</b> (the header's <code>durationSeconds</code>, capped at <code>frameCount</code> &times; 0.2 s, because the stamp is last clock minus first and counts a replay skipped through or time in the garage; none for a replay-only row, which would need a decompress), <b>Size</b> (recording + replay) and <b>Has</b> (<i>recording</i>, <i>recording + replay</i> or <i>replay only</i>). Newest first; clicking a heading sorts by it, again reverses (Date, Length and Size start descending; rows with no length always last). Filters, applied at once: Type, Track, Date (Any, Today, Last 7 days, Last 30 days, Older than 30 days), Has, and "Shorter than h / min" (0 = any; with a limit, rows with no length are hidden); a label says "n of m shown". Ctrl- and Shift-click select several, and Shift+Up/Down grows the selection from where it started; double-clicking a row opens it. <b>Delete selected…</b> (or the Delete key) asks, then sends the selected rows' recordings and replays to the Recycle Bin (<code>recycle()</code>: <code>SHFileOperationW</code> with <code>FOF_ALLOWUNDO</code>), one file at a time in a progress window with Stop. A replay still paired with an unselected row is kept. <code>bin_warning()</code> first checks each drive's bin (<code>SHQueryRecycleBinW</code> and the <code>BitBucket</code> registry key: <code>MaxCapacity</code>, <code>NukeOnDelete</code>) and asks again, No by default, when a file is over the bin's limit, the drive has no bin, or the bin would overflow and Windows would delete its oldest files. <b>Split replay…</b> (<code>split()</code>) cuts the selected row's replay, or a <code>.Vcr</code> picked in a dialog when the row has none, into pieces under <code>vcrsplit.DEFAULT_LIMIT_MB = 1900</code> MB uncompressed, with <code>vcrsplit.split_all</code>. Pieces are <code>&lt;name&gt; part N</code> next to the originals (<code>.Vcr</code> in Replays, <code>.skrrec</code> beside the recording); it refuses if any piece name, parts 1 to 9, already exists, and never changes the originals. The recordings split with it come from <code>split_recordings()</code>: the one of the same name, plus any of the same track and session type modified while the session ran (the recorder sometimes leaves one race in two files), never earlier pieces; they are merged and cut to the replay pieces' time spans. It refuses while rF2 is in a session (rF2 running and <code>/rest/watch/sessionInfo</code> giving a <code>trackName</code>; the message names the track and session), because at session end the recorder names its file after the newest replay. rF2 in its menus is fine; rF2 running but not answering is refused, since it cannot be told. The confirmation estimates the pieces: the length from the replay header, the uncompressed size from the gzip trailer (modulo 4 GiB, so 4 GiB is added until it is no smaller than the file), every piece but the last full. The work runs on a thread with a log window that cannot be closed until it ends; it then lists each piece's start, end and length and adds the new rows to the table. Recordings still being written (touched in the last 60 s) are left out. "Hide empty recordings (n)" hides recordings under 20 000 bytes that have no replay (on by default). Replays under <code>MIN_REPLAY = 500_000</code> bytes, and replays whose file name carries a non-race code (P, Q, WU), are not offered.</li>
+</ul>
+<p>For a finished race, <b>Timing from</b> picks <i>Recording</i> or <i>Replay file</i>. The recording is the default; the replay option is disabled when there is no race replay, and forced when there is no recording.</p>
+<p>Also for a finished race, an optional <b>Server results:</b> row: <i>Choose&hellip;</i> picks the race server's results file (<code>&lt;date&gt;R1.xml</code>), <i>Clear</i> drops it. It is never searched for, and not remembered. <code>tyres.check_server</code> checks it against the race: the same track, a start within 30 minutes (<code>MATCH_SECONDS = 1800</code>) of the recording's, and at least half the drivers by name. A file that fails is not used and the log says why ("a different track", "started n min apart", "only n of the drivers match").</p>
+<p>For both modes: <b>Overlay</b> (<code>skr</code> = SkrHudPlayer's HUD, <code>rf2</code> = rF2's own broadcast overlay, <code>both</code>) and <b>Open the pages in the browser</b>. These two choices are saved to the <code>[player]</code> section of the ini. With the second on, opening a race opens the HUD page and the live director &amp; commentator page (<code>/commentator</code>), plus rF2's pages with its overlay. Enter starts, Escape cancels.</p>
+<p>Without a GUI the picker falls back to the newest recording (but see the bug list).</p>
+
+<h3 id="backend-test-period">Test period and update notice</h3>
+<p>At startup only (<code>startup_checks</code>, before the picker), never while a race plays, and failing open:</p>
+<ul>
+<li><b>Test period</b>: a built exe stops starting <code>TEST_DAYS = 30</code> days after the date in its <code>VERSION</code> (2026.12.03.2 runs until 2 Jan 2027), with "This test version ended on &hellip; Please download the latest version." Running from source is not limited. <code>TEST_DAYS = 0</code> for a release with no end date.</li>
+<li><b>Update notice</b>: reads a hosted JSON file at <code>UPDATE_URL</code> (<code>{"latest", "message", "url", "block"}</code>, 3 s timeout). A newer <code>latest</code> shows a notice; a version listed in <code>block</code> will not start. <code>UPDATE_URL</code> is blank in this build, so no check is made. No internet or a bad file: the player starts as usual.</li>
+</ul>
+
+<h3 id="backend-progress-window">Progress window</h3>
+<p>The slow work (reading the replay, tracing the map, building the page) runs on a thread under a small "SKR Replay HUD" window with a progress bar. Closing the window cancels. Each stage also prints a line to the console.</p>
+
+<h3 id="backend-player-window">Player window</h3>
+<p>While the player serves, a window titled <code>SKR HUD Player &lt;VERSION&gt; -- &lt;race&gt;</code> stays open (<code>control_window</code>). Closing it, after a confirmation, stops the player and its live feed. It has:</p>
+<ul>
+<li>the log: everything printed (<code>LogTee</code>), each line stamped with the time and, live, the race time and lap. Every command the director sends to rF2 is in it. The last 5 000 lines are kept;</li>
+<li><b>Open HUD page</b>, <b>Open live director &amp; commentator page</b> and, with the rF2 overlay, <b>Open rF2 overlay</b> and <b>Open rF2 control panel</b>;</li>
+<li><b>Open another race…</b>: starts a fresh copy with the start window (with <code>SKR_REOPENED=1</code>, so no new browser tabs) and closes this one. The open pages, OBS's too, see the new run id in <code>/clock</code> and load the new race;</li>
+<li><b>Copy page links</b>: every page URL to the clipboard;</li>
+<li>the CPU and memory of the player and its worker process (needs psutil), also in the title.</li>
+</ul>
+<p>If the exe stops with an error, <code>fatal_window</code> shows the last 200 log lines.</p>
+
+<h3 id="backend-administrator-rights">Administrator rights</h3>
+<p>The packed exe (only when frozen, on Windows, without <code>--no-elevate</code>) restarts itself elevated through <code>ShellExecuteW(..., 'runas', ...)</code>, passing <code>--no-elevate</code> to the new copy. Saying No is allowed: the memory clock is then unavailable, and the websocket clock takes over (see "Following rF2's clock"). A run from source never asks.</p>
+
+<h3 id="backend-finding-rfactor-2">Finding rFactor 2</h3>
+<p>In this order, stopping at the first folder that contains <code>Bin64\rFactor2.exe</code>:</p>
+<ol>
+<li>a cached path in <code>rf2path.txt</code> beside the exe;</li>
+<li>the <code>SKR_RF2</code> environment variable;</li>
+<li>the usual Steam folders on drives C to Z (<code>Program Files (x86)\Steam</code>, <code>Program Files\Steam</code>, <code>SteamLibrary</code>, <code>Games\SteamLibrary</code>);</li>
+<li>every library listed in Steam's <code>libraryfolders.vdf</code>;</li>
+<li>a walk of each drive, at most 6 levels deep, skipping <code>$*</code>, Windows, System Volume Information, AppData, node_modules and .git.</li>
+</ol>
+<p>The result is written to <code>rf2path.txt</code>. From the install it uses <code>UserData\Log\SkrRecordings</code> (recordings) and <code>UserData\Replays</code> (replays). TinyPedal SVG maps are looked for in <code>&lt;drive&gt;:\Program Files (x86)\TinyPedal\trackmap</code>.</p>
+
+<h3 id="backend-pairing-a-recording-with-its-replay">Pairing a recording with its replay</h3>
+<p>The recorder renames its file to the replay's base name, so an exact <code>&lt;same name&gt;.Vcr</code> match is tried first. Otherwise the replay with the nearest write time wins, if it is within 240 s.</p>
+
+<h3 id="backend-realtime-splits-pre-flight">"Realtime Splits" pre-flight</h3>
+<p>At start-up (unless <code>--no-preflight</code>) the player reads <code>UserData\player\player.JSON</code>. If <code>"Realtime Splits"</code> is off, recordings will carry gaps that only refresh three times a lap. If rF2 is running it only explains (rF2 rewrites the file on exit). Otherwise it asks, and on Yes it:</p>
+<ul>
+<li>backs the file up as <code>player.JSON.bak-skrhudplayer-YYYYMMDD-HHMMSS</code>;</li>
+<li>changes only that one value to <code>true</code>, working on the bytes decoded as latin-1 so nothing else changes;</li>
+<li>refuses to write if the result is not valid JSON or the size changes by anything other than -1, 0, 1 or 3 bytes;</li>
+<li>writes through a temporary file and an atomic replace.</li>
+</ul>
+<p>When a recording is opened, <code>splits_mode()</code> looks at the sign of <code>behindLeader</code> after the green flag. More than 90 % negative means it was recorded with the setting off; under 10 % means on; anything between is "mixed". At least 50 samples are needed. The console explains what this means. Gaps are always shown as their absolute value, because some installs hand the plugin inverted signs.</p>
+
+<h3 id="backend-following-rf2-s-clock">Following rF2's clock</h3>
+<p>The HUD's playhead is rF2's replay position in session seconds. This is the same quantity the recording stores as each frame's <code>et</code>, so no offset is needed. <code>rf2clock.Clock.read()</code> tries two sources:</p>
+<ol>
+<li><b>Memory read</b>: a little-endian double at <code>rFactor2.exe + CLOCK_OFFSET</code> (<code>0x13B3348</code>). It picks the <code>rFactor2.exe</code> process with the largest working set (the others are Chromium children). It needs the same rights as rF2. A value outside 0 to 86 400 s is rejected as "offset may be stale". If rF2 is not running it looks again once a second. On ACCESS_DENIED (error 5) it only looks again after 120 s.</li>
+<li><b>Websocket</b>: <code>ws://127.0.0.1:5397/websocket/replaymetrics</code>, which rF2 pushes about 14 times a second and which needs no admin rights. <code>currentReplayPos</code> is carried forward at the measured rate so the HUD moves smoothly. A rate above 6 s/s is treated as a seek (rate 0). The feed counts as stale after 1 s without a message. It reconnects every second. It only starts when the memory read fails, or when telemetry is asked for.</li>
+</ol>
+<p>The same websocket message body is returned as "telemetry" (the camera car's gear, revs, speed, pedals and so on) when the page asks with <code>/clock?tele=1</code>.</p>
+<p><b>Which car is on camera</b>: a background thread fetches <code>/rest/watch/standings</code> every 0.25 s and takes the entry with <code>focus</code> (or <code>hasFocus</code>). It only polls while the clock has been asked for in the last 3 s. The answer counts as stale after 2 s.</p>
+
+<h3 id="backend-wrong-replay-guard">Wrong-replay guard</h3>
+<p><code>exporter.replay_match()</code> compares the replay rF2 has loaded against the race being served, using rF2's REST snapshot (<code>replayInfo</code>, <code>standings</code>, <code>sessionInfo</code>). It is re-checked when the loaded replay changes, otherwise at most every 5 s. A mismatch is any of:</p>
+<ul>
+<li>track names differ (ignored when either is blank; a replay whose track name came from the mod's Layout line is not checked on track);</li>
+<li>session category differs (TESTDAY, PRACTICE, QUALIFY, WARMUP, RACE; rF2 numbers 0, 1–4, 5–8, 9, 10–13);</li>
+<li>more drivers missing than <code>max(1, round(0.1 × drivers))</code>.</li>
+</ul>
+<p>"Cannot tell" (rF2 not running, nothing loaded) is reported as <code>null</code>, never as a mismatch.</p>
+
+<h3 id="backend-driving-rf2-s-replay-the-remote-and-the-safety-guard">Driving rF2's replay (the remote) and the safety guard</h3>
+<p>The page cannot call port 5397 itself, so it posts to <code>/rf2</code> and the player sends one of a fixed set of PUTs (see Endpoints). Before anything is sent, <code>rf2_ready()</code> must pass. It is re-evaluated at most every 2 s:</p>
+<ul>
+<li>rF2 must answer <code>sessionInfo</code> with a track name and <code>standings</code> with at least one car;</li>
+<li>it must have been settled for <code>RF2_SETTLE = 20.0</code> s: either the session clock is past 20 s, or rF2 has answered steadily for 20 s. (rF2 crashes in <code>Replays.setCameraControl</code> if a camera or focus command arrives while it is starting.)</li>
+<li><b>refused while someone is driving</b>: <code>inRealtime</code> true;</li>
+<li><b>refused online if you have a car in the race</b>: <code>gameMode == 'CLIENT'</code> and a standings entry is flagged <code>player</code> or matches <code>playerName</code>, even if you are in the garage;</li>
+<li><b>locked to the first session seen</b> (track, session, start time, server name). A different session is refused until the player is restarted.</li>
+</ul>
+<p>When a command is refused for "driving" or "different session", a running director is stopped with that reason.</p>
+
+<h3 id="backend-2-gb-replay-file-watch">2 GB replay-file watch</h3>
+<p>rF2 crashes reading a replay past 2 GiB, and the live director is the first thing to read near the end. <code>vcr_state()</code> (checked at most every 5 s) finds the newest <code>_vcr*.tmp</code> in the Replays folder that was touched in the last 60 s. It keeps up to 300 s of size history and works out the growth rate (after at least 20 s). Values:</p>
+<ul>
+<li><code>VCR_LIMIT = 2**31</code> bytes;</li>
+<li><code>warn</code> when 15 minutes (<code>VCR_WARN = 900</code> s) or less are left;</li>
+<li><code>over</code> when the size is within 30 s of growth (<code>VCR_STOP = 30</code>) of the limit. The director is then stopped with a message to stay on the live picture.</li>
+</ul>
+<p>The state goes out in every <code>/clock</code> reply as <code>vcr</code>.</p>
+
+<h3 id="backend-race-events">Race events</h3>
+<p><code>hudplayer.race_events()</code> works out the list of moments under the HUD from every frame (before any decimation). Each event is a list <code>[et, kind, car, other, place, lap, value, ...]</code>, sorted by time. Kinds:</p>
+<table>
+<tr><th>Kind</th><th>Rule</th></tr>
+<tr><td><code>start</code></td><td>Race only: game phase goes from below 5 to 5 or more.</td></tr>
+<tr><td><code>fcy</code></td><td>Phase becomes 6 (full-course yellow).</td></tr>
+<tr><td><code>restart</code></td><td>Phase 6 back to 5; car = current P1.</td></tr>
+<tr><td><code>pit</code></td><td>Car enters the pit lane at phase 5 or more while still running; value = stop number. Extra items are added later (see Pit stops).</td></tr>
+<tr><td><code>pen</code></td><td>Penalty count goes up; <code>e[7]</code> = the reason, when the replay gives one.</td></tr>
+<tr><td><code>finish</code></td><td>Race only: the first car whose finish status becomes 1.</td></tr>
+<tr><td><code>dnf</code></td><td>Finish status becomes 2 (DNF) or 3 (DQ).</td></tr>
+<tr><td><code>fast</code></td><td>New fastest lap so far; value = time. In a race, lap 1 is never listed.</td></tr>
+<tr><td><code>inv</code></td><td>A completed lap with no time (<code>lastLap &lt;= 0</code>), not touching the pit lane. Counted by <code>count_invalid_laps()</code>.</td></tr>
+<tr><td><code>pass</code></td><td>See below; value = when the cars drew alongside.</td></tr>
+<tr><td><code>drop</code></td><td>Three or more cars (<code>DROP_CARS = 3</code>) pass one car within <code>DROP_SPAN = 15.0</code> s; replaces those passes. value = places lost. Not within <code>PIT_MARGIN = 25.0</code> s of a pit visit.</td></tr>
+<tr><td><code>slow</code></td><td>A sudden time loss with no drop (see Time losses); value = seconds.</td></tr>
+<tr><td><code>off</code></td><td>Off track (see below); value = a size from 0 to 10 (wheel surfaces) or metres out (edge method).</td></tr>
+<tr><td><code>battle</code></td><td>Two cars close on the road (see below).</td></tr>
+<tr><td><code>contact</code></td><td>Two cars touching (see below); value <code>'side'</code> or <code>'rear'</code>.</td></tr>
+<tr><td><code>wall</code></td><td>rF2 logged a hit on a wall or object (see Damage and impacts). Not in the pit lane, and not at the same moment as an off by that car.</td></tr>
+<tr><td><code>damage</code></td><td>New damage at green, out of the pits; value = a list of what broke (see Damage and impacts).</td></tr>
+<tr><td><code>garage</code></td><td>A car put back in its garage: it jumps 50 m or more in one step and is then in the pits (<code>director.GARAGE_JUMP</code>). value = seconds there. Listed and logged, never shown by the director.</td></tr>
+</table>
+<p><b>Pass rules.</b> A candidate is any car that moved up past another at phase 5 or 6 in a race. It is kept only if:</p>
+<ul>
+<li>the other car was ahead <code>EVENT_BEFORE = 1.5</code> s earlier and is still behind <code>EVENT_HOLD = 3.0</code> s later;</li>
+<li>the same pair has not been counted in the last 4.5 s;</li>
+<li>the field has settled after the start: every running car is over the line (lap distance between 0 and half a lap), or 60 s after the green, whichever is first;</li>
+<li>neither car was in the pit lane within <code>PASS_PIT = 20.0</code> s;</li>
+<li>it is not during a full-course yellow (or within 5 s after one).</li>
+</ul>
+<p><b>Alongside time.</b> Going back up to <code>ALONGSIDE_LOOK = 10.0</code> s from the pass, the first frame where the passed car was more than <code>ALONGSIDE = 1.0</code> m ahead along the track; the frame after it is the "alongside" moment.</p>
+<p><b>Time losses</b> (<code>time_losses</code>). Each car is compared with itself: the median time-into-lap of its clean laps (green, no pits, not finished, lap 1 or later, at least 50 samples covering 5 % to 95 % of the lap) over <code>LOSS_BINS = 200</code> bins. At least 3 clean laps are needed. A loss is the delta rising by <code>LOSS_MIN = 3.0</code> s within <code>LOSS_SPAN = 20.0</code> s. It is reported from where the rise starts and sized by the peak in the next <code>LOSS_PEAK = 40.0</code> s. Jumps of more than the elapsed time plus 10 s within 1 s are dropped as line glitches. Losses within 25 s of a pit visit are ignored. A loss that matches a drop (from 5 s before to 30 s after) is added to the drop as an eighth item and moves it back to the loss.</p>
+<p><b>Off track</b> (<code>off_tracks</code>). With recorder 26.11.30.4 or later it uses rF2's wheel surfaces (<code>off_tracks_surface</code>): two or more wheels on grass, dirt or gravel (<code>OFF_SURFACES = (2, 3, 4)</code>) at green, for at least <code>OFF_MIN = 0.5</code> s. Offs closer than <code>OFF_JOIN = 3.0</code> s join up. The value is a size from 0 to 10: seconds off × 2, plus 3 if it reached gravel. In live mode only the last <code>OFF_REDO = 30.0</code> s and new frames are checked again. Older recordings and decoded replays use the edge method (<code>off_tracks_edges</code>): the track edges come from the whole field: per <code>OFF_BIN = 10.0</code> m of lap, the 0.5th and 99.5th percentile of lateral offset at green (only bins with at least 200 samples). A car more than <code>OFF_BEYOND = 1.5</code> m beyond an edge for at least <code>OFF_MIN = 0.5</code> s is off. Excursions closer than <code>OFF_JOIN = 3.0</code> s join up. Ignored within 25 s of a pit visit.</p>
+<p><b>Battles</b> (<code>battles</code>). The time gap on the road between neighbours in the order = distance gap ÷ the chaser's speed, from lap distance (not rF2's timing gaps). Only at green, neither car in the pits or finished, speed at least 10 m/s, gap under half a lap. A battle is the gap staying under the setting for at least a minimum time; a break shorter than the join time is the same battle. For a finished race every combination the page offers is worked out:</p>
+<ul>
+<li>gaps <code>0.1 … 1.0</code> s in 0.1 steps (default <code>0.3</code>);</li>
+<li>"for at least" <code>3, 5, 8, 12, 20, 30</code> s (default <code>8</code>);</li>
+<li>"apart less than" <code>5, 10, 20</code> s (default <code>10</code>).</li>
+</ul>
+<p>The event carries <code>e[6]</code> duration, <code>e[7]</code> closest gap, and <code>e[8]</code>, <code>e[9]</code>, <code>e[10]</code> the setting it belongs to. In live mode only the setting in use is computed.</p>
+<p><b>Contacts</b> (<code>contacts</code>). Two cars within <code>CONTACT_ALONG = 5.0</code> m along the track and <code>CONTACT_SIDE = 2.3</code> m across it, plus, within <code>CONTACT_WINDOW = 3</code> frames, one of: a sideways jerk of <code>CONTACT_LAT = 15.0</code> m/s² or more; one car decelerating <code>CONTACT_DECEL_DIFF = 10.0</code> m/s² harder than the other; or the cars overlapping (under 2.5 m along and 1.5 m across). The same pair within <code>CONTACT_JOIN = 3.0</code> s is the same contact. Under 3 m apart along the track is "side", otherwise "rear" (car = the one behind). Ignored within 10 s of either car's pit visit (0.5 s when rF2 logged the impact too). rF2's own impacts are merged in (see Damage and impacts). In live mode, earlier results are kept and only the last <code>CONTACT_REDO = 30.0</code> s plus new frames are scanned again.</p>
+
+<h3 id="backend-damage-and-impacts">Damage and impacts</h3>
+<p>rF2's own record of hits and damage is used when it is there. Without it, contacts come from the detector alone.</p>
+<ul>
+<li><b>Impacts from the replay</b> (<code>replay_impacts</code>): for a finished race with a paired <code>.Vcr</code>, rF2's impact events, with cars matched by driver name. The other party is a car or an object: 106 post, 107 sign, 112 immovable (<code>IMPACT_OBJECTS</code>). An object hit is a wall. In live mode, <code>live_replay_impacts</code> reads the replay rF2 is still writing (<code>_vcr*.tmp</code>) when its clock matches the recording, with the penalties in it. Its sanity check takes times from &minus;1 to 10<sup>6</sup> s and up to 1024 events a tick, and no longer checks the low 3 bits of an event's byte 3 (5 in races, 0 in practice, 2 in an online qualifying). A file shorter than what was already read is a new one (rF2 reuses the name) and is read from the start. Needs rF2's Record Replays on and Record To Memory off.</li>
+<li><b>Impacts from the recording</b> (<code>recorder_impacts</code>, recorder 2026.12.01.1 or later): each car's last-impact time; a new time is a new hit. The car hit is the nearest one within <code>IMPACT_NEAR = 5.5</code> m, else a wall. Used when there are no replay impacts.</li>
+<li><b>Merging</b> (<code>_with_impacts</code>): at green only. A contact either side found is kept; where both have it, rF2's time wins. Wall hits by one car within <code>WALL_JOIN = 3.0</code> s are one. A wall hit from 1.5 s before to 2.5 s after a contact of the same car is that contact.</li>
+<li><b>Damage from the recording</b> (<code>tele_damage_events</code>, type 5 records, recorder 2026.12.01.2 or later): a wheel off, a puncture, bodywork lost, heavy damage (a dent going to level 2) or light damage (a new level-1 dent). Steps on one car within <code>DAMAGE_JOIN = 3.0</code> s are one event. The page gets the records as <code>damageTele</code>.</li>
+<li><b>Damage from the replay</b>: the detachable-part bits (<code>DAMAGE_PARTS</code>: four wheels, front wing, rear wing, debris). A recording without damage records gets them from its paired replay (<code>apply_replay_damage</code>, not in live mode). A newly set bit at green gives a <code>damage</code> event such as "front wing broken". The page gets each change as <code>damage</code>.</li>
+</ul>
+<p>The director scores a wall hit 8 and damage 6 (each +10 in the top three, +4 in the top six); light damage alone scores 2 (+3 in the top three).</p>
+
+<h3 id="backend-pit-stops">Pit stops</h3>
+<ul>
+<li><b>Stationary time</b> (<code>pit_stops</code>): in the pit lane and moving under 0.5 m/s; the longest such run in one visit, if at least 1 s.</li>
+<li>Each <code>pit</code> event is matched to a stop that starts from 1 s before to 120 s after the lane entry. Extra items: <code>e[7]</code> stationary seconds, <code>e[8]</code> place after one full lap from the lane exit, <code>e[9]</code>/<code>e[10]</code> stationary from/to, <code>e[11]</code> lane exit time, <code>e[12]</code> time in the lane, <code>e[13]</code>/<code>e[14]</code> tyre compound before/after (from the recording's tyre records; the same compound if none was logged), <code>e[15]</code>&ndash;<code>e[17]</code> tyre change, old set and source (always null: this version reads no tyre wear), <code>e[18]</code> the stop served a penalty (the car's penalty count went down between the lane entry and a few seconds after the exit; the caption then reads "serves a penalty from P&hellip;"), <code>e[19]</code> fuel put in (always null: this version reads no fuel)</li>
+<li><b>Tyres at a stop</b> (<code>tyres.stops</code>): this version reads no tyre wear, so whether a stop fitted a fresh set of the same compound is not known; a compound change is (<code>e[13]</code>, <code>e[14]</code>)</li>
+<li><b>Tyre sets</b> (<code>tyres.stints</code>, page key <code>stints</code>): for each car, <code>[first lap, last lap, compound, how]</code>, where how is <code>start</code>, <code>fresh</code>, <code>partial</code> (drawn half shaded) or <code>change?</code> (a stop nobody can say about, taken as a change and drawn hatched). A stop that kept the tyres carries the same set on.</li>
+<li><b>Compounds from the server file</b> (<code>tyres.server_compounds</code>): when the recording has no compounds, the server's become tyre records for the TYR column, each at the moment the car finished the lap before</li>
+<li><b>Penalty reasons</b>: where the recording has none, from the server file's stream, else the replay's own record, for the same car within 5 s. The server's clock is its own, so for it the n-th penalty that car was given is matched by order.</li>
+<li>The page's <code>pitStops</code> list also gives when the car next crosses the line, so the tower can hold the stop time until then.</li>
+</ul>
+
+<h3 id="backend-other-data-the-page-gets">Other data the page gets</h3>
+<ul>
+<li><b>Flags</b> (<code>flag_changes</code>): every change of full-course yellow (phase 6) and of the local sector-yellow bit mask.</li>
+<li><b>Sector boundaries</b> (<code>sector_bounds</code>): the median lap distance where S1 and S2 times first appear; needs 5 samples of each.</li>
+<li><b>Results</b> (<code>race_results</code>): green time, flag time, and per car place, grid, winner's race time or gap (seconds, or <code>+n L</code>), best lap, pit count, penalties and whether it is out. Out (DNF on the results card) only when rF2's finish status says DNF or DQ; a car with no flag yet when the data ends is classified, not retired. A finish time uses rF2's <code>lapStartET</code> when that is within 2 s of the frame.</li>
+<li><b>Meta</b>: track, session, recorder, source (<code>replay</code> or <code>recording</code>), whether it is a race, max laps, track length, whether the race reached phase 8 (<code>finished</code>), and <code>live</code>.</li>
+</ul>
+<p>The page data is embedded into <code>hud_template.html</code> at the <code>/*__DATA__*/ null</code> marker. Over 60 MB, the console suggests <code>--decimate 2</code>.</p>
+
+<h3 id="backend-the-track-map">The track map</h3>
+<p>The map is a list of world (x, z) points with the lap distance of each. It is chosen in this order:</p>
+<ol>
+<li><b>From a replay being decoded</b> (timing from the <code>.Vcr</code>): <code>vcrdecode.outline()</code> bins every racing sample (after the green, within 12 m of the reference line) into 720 bins by lap distance and takes the median x and z of each. At least 720 samples and half the bins must be filled. Gaps are bridged and a 5-point smoothing is applied.</li>
+<li><b>Recording plus paired replay</b> (<code>vcrmap.build</code>):
+<ul>
+<li><i>Timed</i>: each recording frame's lap distances are paired with the replay positions at the same session time (replay ticks carry the session clock). Needs 500 pairs. Accepted if the fit (mean step between samples sorted by lap distance) is 25 m or less.</li>
+<li><i>Paired by frame count</i>: finds replay frames by shape (records of 70 bytes, position at +46), then searches for the frame offset and frame rate (4 to 50 fps, then refined until the error is under half a frame over the whole file). Also accepted at a fit of 25 m or less.</li>
+<li><i>Single-car trace</i> (fallback): the longest trajectory among slots whose id byte is right in at least 98 % of sampled frames, cleaned (repeats under 1 m, jumps over 50 m, and spikes up to 3 samples wide removed), cut to one lap where the car comes back closest to its start, resampled to 800 points and rescaled to rF2's track length. The start/finish offset is found by matching cars' lap distances to their projected positions; an agreement under 0.75 gives offset 0.</li>
+</ul></li>
+<li><b>From the recording's own positions</b> (<code>rec_map</code>, recorder 26.11.30.3 or later stores world x/z): one car's clean lap, the fastest. It must start under 200 m and out of the pits, have no pit visit, end with the lap counter going up by one, start under 100 m, end past track length − 150 m and have at least 50 points. A point every 2 m of forward progress; a jump over 150 m drops the lap. Points are stored as (x, −z).</li>
+<li><b>TinyPedal SVG</b> from the TinyPedal folder, for a decoded replay when no outline could be traced.</li>
+</ol>
+<p>In live mode the map comes from the recording's own positions; failing that, it borrows the map of up to 4 earlier recordings of the same track that have a replay.</p>
+
+<h3 id="backend-highlights-director">Highlights director</h3>
+<p>The director runs in the player, not the page (a background browser tab slows its timers). It drives rF2 only through the guarded remote and watches the clock. A reel is a list of shots; each shot has a start, an end and a list of cuts (time, car, camera). Event groups the page can tick: <code>pass</code>, <code>drop</code> (drop, slow), <code>pit</code>, <code>pen</code>, <code>fast</code>, <code>inv</code>, <code>off</code>, <code>battle</code>, <code>contact</code> (contact, wall), <code>damage</code>, <code>flag</code> (start, finish, fcy, dnf, restart).</p>
+<p><b>How long each moment is shown</b> (<code>AFTER</code>, seconds after it): pass 6, drop 12, slow 10, pit 18, pen 6, fast 3, inv 4, dnf 8, start 25, finish 12, fcy 10, off 6, battle 20, contact 8, wall 8, damage 8, restart 15. Lead-in is the page's <i>lead</i> (default 5 s), but at least 15 s for a fastest lap, 10 s for a restart, and for the start long enough for the splash and grid cards (<code>card_times</code>: 15 s splash + 20 s per 10-car grid page + 30 s, so 65 s for 10 cars and 85 s for 20). No clip is shorter than the shortest shot.</p>
+<ul>
+<li><b>Pit stop</b> with known times: only the rejoin, from moving off for <code>PIT_GOING = 15.0</code> s, and at least 5 s past the lane exit.</li>
+<li><b>Time lost going off</b>: a drop or slow with an off by the same car from 20 s before to 5 s after it (<code>LOSS_OFF_BEFORE = 20.0</code>) starts <i>lead</i> s before the off and lasts <code>LOSS_OFF_STAY = 10.0</code> s from it.</li>
+<li><b>Battle</b>: if it ends in a pass between the same pair (within the battle plus 5 s), up to and through the pass (last <code>MAX_HIGHLIGHT = 40.0</code> s of it); otherwise as long as the battle, at least 8 s, within the 40 s cap. Overlapping battles: only the one highest up the order is kept.</li>
+<li><b>Stories</b>: overlapping events about the same car join (within <code>MERGE_GAP = 2.0</code> s). The start, a yellow and a restart join whatever they overlap. Pit stops stand alone, except stops under the same full-course yellow, which form one story. Two things happening at once to different cars are two stories: the reel shows one, then goes back in time for the other. A run of moments is capped at 40 s.</li>
+<li><b>Finish</b> (page settings, defaults <code>every=True, before=5, after=3, rewind=True</code>; before/after clamped 0–30 s): every car taking the flag is shown from 5 s before its crossing to 3 s after. With rewind, each car gets its own shot, even one right behind another. Without it, it cuts to the next car as soon as the car on screen crosses, and cars within 0.3 s share one shot. Crossing times are rF2's own line time (<code>lapStartET</code>), not the 0.2 s frame. A reel with the finish ends with a shot for the results and end card, sized by <code>card_times</code>: 20 s per 10-car results page + 35 s (55 s for 10 cars, 75 s for 20). It stays on the winner until they pit, then on the highest-placed car still on track.</li>
+<li><b>Cards</b> (<code>_card_cams</code>): behind the grid card before the start and the results cards at the end, the camera is <code>trackside@alt</code> and moves from car to car every <code>CARD_CYCLE = 8.0</code> s: the grid in order, then the cars still on track. Not in <code>keep</code> mode.</li>
+</ul>
+<p><b>Camera modes</b>:</p>
+<ul>
+<li><code>replay</code> (default): trackside first; then each pass again from the attacker's cockpit, cutting to the passed car's cockpit when they are alongside.</li>
+<li><code>outside</code>: trackside only, apart from the battle onboards (below).</li>
+<li><code>keep</code>: never changes the camera type, only the car.</li>
+<li><code>directed</code>: one live shot per highlight, cameras picked by what is happening (see below).</li>
+</ul>
+<p>Cut rules: at least <code>SETTLE = 3.0</code> s (and the shortest shot) on a car before cutting away; never away from a moment until <code>SEEN = 2.0</code> s after it; a cut that would land after the moment is skipped. A cut to a car parked in its garage goes to the highest-placed car on track instead (<code>in_garage</code>, <code>on_track_car</code>).</p>
+<p><b>Battle onboards</b> (<code>_battle_onboards</code>, <code>BATTLE_ONBOARD = True</code>): in <code>replay</code> and <code>outside</code> mode, a battle shot cuts, after one shortest shot on trackside, to the forward camera of the car at the tail of the fight for one shortest shot, then back. Only where nothing else is cut in.</p>
+<p><b>Directed mode.</b> A battle group is every car joined by gaps under 1.0 s (<code>director.BATTLE_GAP</code>). In a battle it cycles trackside, a camera looking back from the front car, a camera looking forward from the tail car. Alone, trackside then forward. A pass: fill while closing, the attacker's cockpit if there is time, the passed car's cockpit when alongside, trackside 2.5 s after. The start: the leader, then P2, P4, P6, P9 on trackside. Shot lengths are the shortest shot (<code>MIN_SHOT</code>, default 10 s, page range 2–30) times 1.0, 1.4, 1.1, 1.6, 1.2, 1.8 in turn. The same camera is never used twice running, and trackside rotates through the allowed sets. A penalty within 15 s of the start is skipped. A pass, or a time loss of at least <code>REWIND_LOSS = 2.0</code> s, that the live shot had no time for is shown afterwards as a "Replay" shot.</p>
+<p><b>Cameras.</b> Named cameras: <code>trackside</code>, <code>cockpit</code>, <code>onboard</code>, <code>nose</code>, <code>swingman</code>, <code>carcam</code>, plus views <code>tv1</code>–<code>tv6</code> (cockpit stepped 1–6 times), <code>swing1</code>–<code>swing4</code>, <code>car1</code>–<code>car8</code> (ONBOARD000 stepped). Old names <code>onboard</code>, <code>swingman</code>, <code>carcamN</code> are aliases. <code>trackside@N</code> picks trackside group N (1–4); <code>trackside@alt</code> picks the set after the page's own. Classes nobody set up use cockpit, nose and tv1 as forward cameras.</p>
+<p><b>Best-of a given length</b> (<code>pick</code>): events are scored (start 1000, finish 500, pass for the lead 30, podium 20, top six 12, else 6, +4 if alongside for a second, +5 in the last 15 % of the race; drop <code>8 + 3×places</code>, +10 into the top three; and so on), then added best first while the reel still fits. The start and the finish always go in, whatever the length; next come the stops of cars running in the top <code>PIT_TOP = 5</code> (up to <code>PIT_KEEP = 4</code>), then the rest by score. With drivers picked, they take turns. The fit is measured by <code>reel_length</code> on the reel as played (<code>picked_reel</code>), the results-card outro included.</p>
+<p><b>Short start and finish</b> (<code>BOOKENDS</code>, <code>set_bookends</code>; the job's <code>bookends</code>, <code>short</code> or <code>full</code>): the start from <code>SHORT_LEAD = 10</code> s before the green flag (no grid cards) to <code>SHORT_START = 60</code> s after it, or the first lap if that ends sooner; the winner's last <code>SHORT_WIN = 20</code> s (or the finish <i>before</i> setting if longer); only the first <code>SHORT_PODIUM = 3</code> cars over the line; and no results-card outro.</p>
+<p><b>Playing.</b> Each shot: jump to its start, then PLAY (or SLOW for a slow shot, or STOP if paused), and wait until rF2's clock is within 1.5 s of it (5 s timeout). At each cut, camera first, then car. An on-car view (<code>tvN</code>, <code>swingN</code>, <code>carN</code>) is sent again from its base type and stepped on every cut, so it always lands on the same view. Every command sent is printed in the player window. The director stops if the clock is lost for more than 5 s, or jumps more than 4 s forward or 1.5 s back ("the replay was moved by hand"). At the end of the reel it pauses the replay; when stopped or taken over it leaves the replay alone. Pause, resume and "go to highlight n" are supported.</p>
+
+<p><b>The start</b> (<code>first_lap_end</code>, <code>first_lap_shot</code>), in every camera mode: the complete first lap as one highlight, from the grid cards to <code>FIRST_LAP_AFTER = 5.0</code> s after the leader completes lap 1, the camera on whoever is running P3 (<code>FIRST_LAP_PLACE</code>). A new P3 is cut to once it has held the place <code>FIRST_LAP_HOLD = 3.0</code> s and the last cut is at least <code>MIN_SHOT</code> old. Trackside, or P3's cockpit with the onboard view, none in <code>keep</code>. Picked events in that lap that involve the car on screen are dropped as already seen; the rest play after the lap, going back in time. Without the leader completing lap 1 in the data, the start is an ordinary moment.</p>
+<p><b>The finish</b> (<code>winner_before</code>): in every mode and finish setting the winner is seen from halfway round their last lap (<code>FINISH_LAP_PART = 0.5</code>), or from the finish <i>before</i> setting if that is longer or the lap time is unknown.</p>
+
+<p><b>Pit lane speeding</b> (a penalty whose reason has "speed" and "pit" in it) is always shown onboard, whatever the Cameras choice, even trackside only (<code>_pen_onboards</code>): the car's own forward camera from where the offence starts (<code>_start_for</code>: when it moved off its box, or, caught on the way in, the lane entry) to 3 s after the penalty, then back to what the shot had.</p>
+
+<h3 id="backend-director-s-cut">Director's cut</h3>
+<p>A hand-written (or Claude-written) shot list stored next to the race file as <code>&lt;same name&gt;.cut.json</code>. It is read again at every start, so it can be edited while the player runs. <code>directorcut.py</code> prints a summary for writing one (cars, a lap chart, battles, every event) and checks a cut with <code>--check</code> (see Files &amp; formats).</p>
+
+<h3 id="backend-live-director">Live director</h3>
+<p>For a race still running. The broadcast is rF2's replay of the session, kept behind the race:</p>
+<div class="box ok"><b>The idea behind live mode.</b> In a live broadcast two things often happen at once: a pass for the lead while someone spins further back. Live TV can only show one and maybe mention the other. Because SkrHudPlayer runs about two minutes behind the race, every overlapping story is already known when it is shown, so nothing has to be missed: the director shows one story whole, then goes back in the replay and shows each of the others whole, marked REPLAY on screen, before catching up again. Live replays of overlapping events, with a commentator who knows what is coming.</div>
+
+<ul>
+<li>rF2 not in a session yet, or only just (<code>exporter.rf2_ready</code>): the director stays on, its status phase <code>waiting</code> ("&#9203; ON &ndash; waiting for rFactor 2 to be in a session", no caption on the overlay), and tries again every <code>LIVE_WAIT = 2.0</code> s. The player checks rF2 from startup with GETs only. Driving, a different session, your own car online and the 2 GB limit still stop it;</li>
+<li><code>LIVE_TARGET = 120.0</code> s behind on start (a jump also takes the replay off its "LIVE" end, where it ignores commands);</li>
+<li><code>LIVE_MAX = 240.0</code> s: further behind than this, the backlog is dropped and it jumps to 120 s behind;</li>
+<li>a story may start <code>LIVE_REACH = 30.0</code> s before the replay position and <code>LIVE_AHEAD = 25.0</code> s after it;</li>
+<li>never closer to live than <code>LIVE_MIN_LAG = 95.0</code> s;</li>
+<li>a pit stop is only ready once the car has moved off and <code>PIT_GOING</code> plus <code>LIVE_SETTLE = 8.0</code> s have passed;</li>
+<li>with nothing to show, a new car every <code>LIVE_FILLER = 20.0</code> s (sooner if that car pits or retires): the chasing car of the highest-placed fight under 1.5 s, else the highest-placed car still on track. Mostly trackside; every other filler on a fight, and one in three on a lone car, uses the car's forward onboard (not in <code>keep</code> mode);</li>
+<li>in a quiet spell, a story skipped earlier is shown as "Earlier: …" (highest placed, then most recent), only since the director started and not older than <code>LIVE_BACKLOG = 600.0</code> s;</li>
+<li>more than 135 s behind with nothing waiting: jump forward to 120 s behind;</li>
+<li><b>going back</b> (<code>_live_go_back</code>, <code>LIVE_GO_BACK = True</code>): after each story, every story not yet shown whose moment fell between 2 s before its start and its end is played, each whole (with its whole incident) and marked REPLAY. It stops if that would leave the replay more than <code>LIVE_MAX</code> − 20 = 220 s behind the race. Then it jumps back to where the replay was and catches up;</li>
+<li>an earlier event asked for on the live director &amp; commentator page is played next, from the view picked there (<code>trackside</code>, <code>onboard</code> or <code>both</code>; <code>view_shots</code>), marked REPLAY. Then the replay goes back to 120 s behind.</li>
+</ul>
+<p>Stories are picked one at a time and played whole. Of those ready, the start or a yellow goes first, then the one highest up the order. Once chosen, the next story is kept to. <b>Incidents</b>: events whose cars overlap and that happen within <code>INCIDENT_GAP = 10.0</code> s (or during the same battle) are one incident, with at most <code>INCIDENT_CARS = 3</code> cars; pit, start, fcy, restart, finish, fast, inv and pen stay apart. The live director &amp; commentator page gets a plan of the next 150 s (show or skip, and seconds until on screen) and can ask for an earlier event to be replayed next. Settings changed on the page are taken up from the next story without a restart. The live feed re-reads the growing recording every 6 s in a separate worker process.</p>
+<p><b>Practice live.</b> Started on a finished race, the live director runs over its replay with a made-up race clock (<code>exporter.practice_time</code>). The clock starts 120 s ahead of the replay position and runs in real time, so each event "happens" as it would in a live race.</p>
+
+<h3 id="backend-video-export">Video export</h3>
+<div class="box warn"><b>Not available in the exe.</b> The code is still in <code>exporter.py</code>, but the exe cannot run it: playwright is not bundled (<code>build\SkrHudPlayer.spec</code> leaves it out), so a job ends with "playwright is not installed". The page has no export button any more. Use the overlay live in OBS instead. To render video, run from source with playwright, Edge and ffmpeg installed, and POST the job to <code>/render</code> yourself.</div>
+<p>A job posted to <code>/render</code> runs like this. The player opens headless Edge browsers through Playwright (<code>channel='msedge'</code>), calls <code>skrPrepareForExport()</code>, <code>skrApplyPrefs(prefs)</code> and <code>skrRenderAt(t)</code> on the page for every frame, takes a transparent PNG screenshot and pipes the frames, in order, into ffmpeg.</p>
+<ul>
+<li>Always 16:9: width = height × 16/9, rounded up to even. Default height 1440, 60 fps.</li>
+<li><b>ProRes 4444</b> (<code>.mov</code>, default): <code>prores_ks</code>, <code>yuva444p10le</code>, quality as <code>-qscale:v</code> (default 9).</li>
+<li><b>VP9</b> (<code>.webm</code>): <code>libvpx-vp9</code>, <code>yuva420p</code>, full-range BT.709, bitrate in Mb/s (default 60), <code>-cpu-used 5</code>, row-mt, 4 tile columns.</li>
+<li>Workers: <code>min(8, cores − 1)</code> browsers, at most 4 rendered frames buffered per worker.</li>
+<li>Stops with an error if no frame is written for 180 s. Can be cancelled.</li>
+<li>File name: <code>&lt;race&gt; from 00m42s to 03m10s 1440p.mov</code>, in the page's folder, <code>--out</code>, or <code>Exports</code> beside the exe.</li>
+<li>ffmpeg is found on PATH, then in <code>C:\ffmpeg\bin</code> or <code>C:\Program Files\ffmpeg\bin</code>. Its stderr goes to <code>&lt;output&gt;.log</code>, deleted on success.</li>
+</ul>
+
+<h3 id="backend-rf2-s-own-broadcast-overlay">rF2's own broadcast overlay</h3>
+<p>With overlay <code>rf2</code> or <code>both</code>, <code>overlayfeed.start()</code> serves on port 5398 (or the next free one, up to 20 tries). It proxies everything to rF2 on 5397 but answers the timing itself, from the open race at rF2's replay clock, so rF2's tower, control panel and battle boxes follow the replay. Each standings entry starts as a copy of rF2's own snapshot entry for that slot (re-read every 10 s), so names, numbers and liveries stay right. If the driver in that slot differs, a blank entry built from the roster is used. Worked out locally:</p>
+<ul>
+<li>world position, from the map by lap distance and lateral offset;</li>
+<li>speed, from how fast lap distance changes (centred over neighbouring frames; over 150 m/s counts as 0);</li>
+<li>pit state: ENTERING, STOPPED (under 0.5 m/s in the lane), EXITING;</li>
+<li>completed-lap history.</li>
+</ul>
+<p>When the clock cannot be read it holds the last value (the green flag at first). The console prints the control panel and overlay page URLs. rF2 must be running for the pages themselves.</p>
+
+<h3 id="backend-profiles-and-logo">Profiles and logo</h3>
+<ul>
+<li><b>Profiles</b>: named copies of the ini in a <code>profiles</code> folder beside it. Names: letters, numbers, spaces and <code>- _ . ( ) + &amp;</code>, up to 40 characters. Loading copies the profile over the ini and bumps a version that every open page polls and reloads on. Deleting moves the file to <code>profiles\deleted</code> with a time stamp. <code>profiles\current.txt</code> holds the current name.</li>
+<li><b>Logo</b>: a PNG, JPG, WebP, GIF or SVG (up to 20 MB) picked on the page is saved as <code>logo\custom.&lt;ext&gt;</code>. The previous one moves to <code>logo\old</code>. No logo is bundled. It does not replace a logo given with <code>--logo</code> or <code>--no-logo</code>. SVGs are inlined; other images are sent as data URIs.</li>
+</ul>
+
+<h3 id="backend-standalone-html">Standalone HTML</h3>
+<p>With <code>--no-serve</code> the page is written as one self-contained <code>.html</code> beside the race file (or beside the exe if that fails), with no export, remote or director.</p>
+
+<h3 id="backend-command-line-options">Command-line options</h3>
+<table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><i>(none)</i></td><td>Open the race picker.</td></tr>
+<tr><td><code>&lt;file.skrrec&gt;</code></td><td>Open that recording.</td></tr>
+<tr><td><code>&lt;file.Vcr&gt;</code></td><td>Open that replay, timing decoded from it.</td></tr>
+<tr><td><code>--newest</code></td><td>Use the newest recording, no picker.</td></tr>
+<tr><td><code>--live</code></td><td>Live mode on the newest recording (not in the module docstring).</td></tr>
+<tr><td><code>--list</code></td><td>Print the recordings on disk and exit (replays are not listed).</td></tr>
+<tr><td><code>--no-open</code></td><td>Do not open the browser. Also off when "Open the pages in the browser" is off in the ini.</td></tr>
+<tr><td><code>--out DIR</code></td><td>Where exports go (default <code>Exports</code> beside the exe).</td></tr>
+<tr><td><code>--no-serve</code></td><td>Write a standalone HTML instead of serving.</td></tr>
+<tr><td><code>--decimate N</code></td><td>Keep every Nth frame in the page (events still use every frame).</td></tr>
+<tr><td><code>--logo PATH</code></td><td>Use this logo.</td></tr>
+<tr><td><code>--no-logo</code></td><td>No logo.</td></tr>
+<tr><td><code>--overlay skr|rf2|both</code></td><td>Which overlay to serve. Any other value is ignored.</td></tr>
+<tr><td><code>--port N</code></td><td>HUD port (default 8749; the next of 20 is tried if taken). Not in the docstring.</td></tr>
+<tr><td><code>--no-elevate</code></td><td>Do not ask for admin rights (exe only).</td></tr>
+<tr><td><code>--no-preflight</code></td><td>Skip the Realtime Splits check. Not in the docstring.</td></tr>
+</table>
+<p>Environment: <code>SKR_RF2</code> (rF2 folder), <code>SKR_SLOW_LOG=1</code> (print HTTP requests that take over 0.5 s), <code>SKR_REOPENED=1</code> (set by "Open another race…": do not open the pages again).</p>
+
+<h2 id="backend-endpoints">Endpoints</h2>
+
+<h3 id="backend-hud-server-exporter-py-127-0-0-1-8749">HUD server (<code>exporter.py</code>, 127.0.0.1:8749)</h3>
+<p>The port is bound exclusively, so a second copy moves on to 8750 and so on. All replies send no-cache headers.</p>
+<table>
+<tr><th>Method</th><th>Path</th><th>What it does</th></tr>
+<tr><td>GET</td><td><code>/</code>, <code>/hud.html</code>, <code>/commentator</code>, any <code>/&lt;name&gt;.html</code></td><td>The page; <code>/commentator</code> opens it as the live director &amp; commentator page. The ini, read afresh, is injected at <code>/*__INI__*/ null</code>.</td></tr>
+<tr><td>GET</td><td><code>/clock</code></td><td><code>{et, error, match, focus, director, run, vcr}</code>: replay position, why it is missing, the wrong-replay check, the slot on camera, the director's status, the run id (new at each start; the pages reload when it changes) and the 2 GB watch (<code>{bytes, limit, rate, left, level}</code>). <code>?tele=1</code> adds <code>tele</code> (replaymetrics body). Requests whose Referer contains <code>/commentator</code> also get <code>plan</code> while the director runs.</td></tr>
+<tr><td>GET</td><td><code>/live?from=N&amp;v=V</code></td><td>Live mode: <code>{live, version, total, now, frames}</code> from frame N on; events, pit stops, flags, damage (replay and recorder), tyre sets (<code>stints</code>), results, sectors, roster, tyres, meta and map only when the version differs from V. <code>{"live":false}</code> when not live. <code>now</code> is rF2's session time.</td></tr>
+<tr><td>GET</td><td><code>/render/status</code></td><td>Export state: <code>{state, message, percent, cancel}</code>.</td></tr>
+<tr><td>GET</td><td><code>/render/where</code></td><td><code>{dir}</code>, the default export folder.</td></tr>
+<tr><td>GET</td><td><code>/cameras</code></td><td>Director camera set-up, track, car classes, camera list and defaults.</td></tr>
+<tr><td>GET</td><td><code>/profiles</code></td><td><code>{names, current, version}</code>.</td></tr>
+<tr><td>GET</td><td><code>/logo</code></td><td><code>{custom, svg, uri, version}</code>.</td></tr>
+<tr><td>POST</td><td><code>/render</code></td><td>Start an export: <code>from, to, height, fps, codec (prores|vp9), mbps, quality, prefs, outDir</code>. Refused if one is running. Not usable from the exe (see Video export).</td></tr>
+<tr><td>POST</td><td><code>/render/cancel</code></td><td>Cancel the export.</td></tr>
+<tr><td>POST</td><td><code>/rf2</code></td><td>Replay remote, guarded. <code>{op:'time', et}</code> → <code>PUT /rest/watch/replayTime/&lt;et&gt;</code>; <code>{op:'cmd', cmd}</code> → <code>replayCommand/VCRCOMMAND_&lt;cmd&gt;</code> (PLAY, STOP, SLOW, FORWARDSCAN, PLAYBACKWARDS, SLOWBACKWARDS, REVERSESCAN, BEGIN, END); <code>{op:'focus', slot}</code> → <code>focus/&lt;slot&gt;</code>; <code>{op:'step', dir}</code> → <code>focusForward</code>/<code>focusBackward</code>; <code>{op:'camera', type, group, advance}</code> → <code>focus/&lt;type&gt;/GROUP&lt;1-4&gt;/&lt;true|false&gt;</code> (SCV_COCKPIT, SCV_NOSECAM, SCV_SWINGMAN, SCV_TRACKSIDE, SCV_SPECTATOR, SCV_ONBOARD000–007).</td></tr>
+<tr><td>POST</td><td><code>/director</code></td><td><code>action</code>: <code>start</code> (highlights by groups/length, by picked indices, or <code>source:'cut'</code>; played from the shot at <code>from</code>), <code>plan</code> (count and running time of the picked events), <code>best</code> (indices that fit a <code>length</code>, optionally only <code>among</code> given indices and taking turns between <code>drivers</code>), <code>live</code> (on a finished race: practice live), <code>settings</code> (live), <code>lengths</code> (<code>[et, kind, car, seconds]</code> per event), <code>replay</code> (live: show the event <code>et, kind, car</code> next, from <code>view</code> trackside|onboard|both), <code>pause</code>, <code>resume</code>, <code>goto</code> (highlight n); anything else stops. Also takes <code>camera</code> mode, <code>lead</code>, <code>group</code>, <code>finish</code>, <code>minShot</code>, <code>battleGap/battleMin/battleJoin</code>, <code>bookends</code> (short|full).</td></tr>
+<tr><td>POST</td><td><code>/cameras</code></td><td>Save <code>{classes, tracks}</code> to <code>cameras.json</code>.</td></tr>
+<tr><td>POST</td><td><code>/profiles</code></td><td><code>{action: save|load|delete, name}</code>.</td></tr>
+<tr><td>POST</td><td><code>/logo</code></td><td><code>{action:'set', data:&lt;data URI&gt;}</code> or <code>{action:'default'}</code> (no logo).</td></tr>
+<tr><td>POST</td><td><code>/prefs</code></td><td>The page's whole prefs object; rewrites the ini.</td></tr>
+</table>
+<p>Anything else returns 404 <code>{}</code>.</p>
+
+<h3 id="backend-broadcast-overlay-feed-overlayfeed-py-127-0-0-1-5398">Broadcast overlay feed (<code>overlayfeed.py</code>, 127.0.0.1:5398)</h3>
+<table>
+<tr><th>Method</th><th>Path</th><th>What it does</th></tr>
+<tr><td>GET</td><td><code>/rest/watch/standings</code></td><td>One entry per car in rF2's shape, at the replay clock.</td></tr>
+<tr><td>GET</td><td><code>/rest/watch/sessionInfo</code></td><td>Clock, end time, max laps, phase, track length.</td></tr>
+<tr><td>GET</td><td><code>/rest/watch/standings/history</code></td><td>Completed laps per car.</td></tr>
+<tr><td>WS</td><td><code>/websocket/overlays</code>, <code>/websocket/controlpanel</code></td><td>Pushes <code>standings</code> and <code>sessionInfo</code> every 0.2 s, <code>standingsHistory</code> every 2 s.</td></tr>
+<tr><td>WS</td><td>any other</td><td>Tunnelled to rF2 untouched (e.g. <code>replaymetrics</code>).</td></tr>
+<tr><td>any</td><td>anything else</td><td>Proxied to rF2 on 5397; 502 if rF2 does not answer.</td></tr>
+</table>
+
+<h3 id="backend-rf2-endpoints-used">rF2 endpoints used</h3>
+<p>Read: <code>/rest/watch/sessionInfo</code>, <code>/rest/watch/standings</code>, <code>/rest/watch/replayInfo</code>, <code>ws /websocket/replaymetrics</code>. Written (PUT, through <code>/rf2</code> only): <code>replayTime</code>, <code>replayCommand</code>, <code>focus</code>.</p>
+
+<h2 id="backend-files-formats">Files &amp; formats</h2>
+
+<h3 id="backend-files-read-and-written">Files read and written</h3>
+<table>
+<tr><th>File</th><th>Where</th><th>Use</th></tr>
+<tr><td><code>SkrHudPlayer.ini</code></td><td>beside the exe</td><td>HUD layout and options; rewritten by the page.</td></tr>
+<tr><td><code>cameras.json</code></td><td>beside the exe</td><td>Director camera set-up.</td></tr>
+<tr><td><code>rf2path.txt</code></td><td>beside the exe</td><td>Cached rF2 folder.</td></tr>
+<tr><td><code>profiles\*.ini</code>, <code>current.txt</code>, <code>deleted\</code></td><td>beside the ini</td><td>Profiles.</td></tr>
+<tr><td><code>logo\custom.*</code>, <code>logo\old\</code></td><td>beside the ini</td><td>Custom logo.</td></tr>
+<tr><td><code>Exports\</code></td><td>beside the exe</td><td>Rendered videos (and a temporary <code>.log</code>).</td></tr>
+<tr><td><code>&lt;race&gt;.cut.json</code></td><td>beside the race file</td><td>Director's cut.</td></tr>
+<tr><td><code>player.JSON</code> (+ <code>.bak-skrhudplayer-*</code>)</td><td><code>UserData\player</code></td><td>Realtime Splits fix.</td></tr>
+<tr><td><code>*.skrrec</code></td><td><code>UserData\Log\SkrRecordings</code></td><td>Recordings (read).</td></tr>
+<tr><td><code>*.Vcr</code>, <code>_vcr*.tmp</code></td><td><code>UserData\Replays</code></td><td>Replays (read); size of the one being written.</td></tr>
+<tr><td><code>&lt;track&gt;.svg</code></td><td>TinyPedal <code>trackmap</code></td><td>Fallback map.</td></tr>
+<tr><td><code>hud_template.html</code></td><td>bundled</td><td>Page template.</td></tr>
+</table>
+
+<h3 id="backend-skrhudplayer-ini">SkrHudPlayer.ini</h3>
+<p>Positions and sizes are 1080p pixels, 0,0 top left. Only <code>;</code> starts a comment (so <code>#ff0000</code> colours survive). The file is rewritten whole and atomically on every change; the <code>[player]</code> section is kept.</p>
+<ul>
+<li><code>[hud]</code>: <code>version</code> (3), <code>theme</code> (default modern), <code>focus_names</code> (full|initial|code), <code>gap_update</code> (smooth|recorded|0.5|1|2), <code>transparent</code>, <code>decimals</code> (3), <code>rows</code> (18), <code>flash_seconds</code> (4), <code>show_fastest_lap</code>, <code>show_time_left</code>, <code>show_tower</code>, <code>show_focus</code>, <code>show_map</code>, <code>show_telemetry</code>, <code>show_pedal_trace</code>, <code>show_event_caption</code>, <code>show_progress_bar</code> (off by default, the rest on), <code>show_flag_box</code>, <code>show_damage_panel</code>, <code>show_tyre_sets</code>, <code>report_tyre_changes</code>, <code>witty_comments</code> (off by default), <code>witty_language</code> (random|fr|es|it|de|pt|none; default random, written after the show keys), <code>show_strategy_panel</code>, <code>show_broadcast_cards</code>, <code>show_event_log</code>, <code>columns</code> (pos, drv, gap, last, tyr, delta, pen, inv, stops), <code>box_color</code> and <code>box_transparency</code> (only when the override is on; defaults #14151a, 38), <code>text_color</code>, <code>name_color</code>, <code>highlight_color</code>, <code>gain_color</code>, <code>loss_color</code>, <code>fastest_lap_color</code> (blank = the style's own).</li>
+<li>Panels <code>[tower]</code>, <code>[time_left]</code>, <code>[focus]</code>, <code>[telemetry]</code>, <code>[pedal_trace]</code>, <code>[progress_bar]</code>, <code>[caption]</code>, <code>[flag_box]</code>, <code>[event_log]</code>, <code>[damage_panel]</code>, <code>[tyre_sets_panel]</code>, <code>[strategy_panel]</code>: <code>x</code>, <code>y</code>, <code>w</code>, <code>h</code> (blank = sized by content), <code>text</code> (type size in px). Version 1 files have their scale baked into the box on reading.</li>
+<li><code>[map]</code>: <code>x</code>, <code>y</code>, <code>w</code>, <code>h</code>, <code>size</code> (420), <code>dot_size</code> (65), <code>rotation</code> (−180 to 180), <code>mirror</code> (1), <code>labels</code> (positions|names|none; default positions; an old 0 or 1 is still read for the on/off switch), <code>colour_focus_only</code> (1), <code>label_size</code> (100, range 40–300), <code>track_color</code>.</li>
+<li><code>[broadcast]</code>: <code>title</code> (splash), <code>end_text</code> (end card); read raw.</li>
+<li><code>[logo]</code>: <code>show</code>, <code>x</code>, <code>y</code>, <code>size</code> (page units are 1280 per stage width).</li>
+<li><code>[player]</code>: <code>overlay</code> (skr|rf2|both), <code>open_browser</code> (1|0).</li>
+</ul>
+
+<h3 id="backend-cameras-json">cameras.json</h3>
+<pre>{"classes": {"&lt;car class&gt;": {"cockpit": "forward", "tv3": "back", ...}},
+ "tracks":  {"&lt;track name&gt;": [1, 2, 3, 4]}}</pre>
+<p>Per class, each camera name maps to <code>"forward"</code> or <code>"back"</code>. Per track, the trackside groups (1–4) worth using; default all four.</p>
+
+<h3 id="backend-director-s-cut-cut-json">Director's cut (<code>.cut.json</code>)</h3>
+<pre>{"title": "...",
+ "shots": [{"from": 105.8, "to": 116.8, "note": "Driver A takes P4", "slow": false,
+            "cuts": [{"at": 105.8, "camera": "trackside", "car": 9},
+                     {"at": 108.8, "camera": "cockpit", "car": "Tocino Veloz",
+                      "note": "..."}]}]}</pre>
+<ul>
+<li>Times are session seconds (the replay clock). <code>to</code> must be after <code>from</code>. A cut's <code>at</code> is clamped into the shot.</li>
+<li><code>car</code> is a slot number or a driver name (case-insensitive). <code>camera</code> must be a known camera name. Either may be left out to stay as it was.</li>
+<li><code>slow</code> plays at rF2's slow motion, 1/8 speed (a shot then takes 8× as long).</li>
+<li>Read with <code>utf-8-sig</code>; every problem is reported naming the shot.</li>
+<li><code>directorcut.py --check</code> also warns about shots outside the recording, a shot starting where the last ended (within 0.05 s), and a car not in the race, in the pit lane (unless on trackside) or out of the race at a cut. It prints the total running time.</li>
+<li><code>directorcut.py</code>'s own battle rule: within <code>1.0</code> s of the car ahead for at least <code>20.0</code> s, apart under <code>6.0</code> s still the same.</li>
+</ul>
+
+<h3 id="backend-skrrec-layout-as-skrrec-py-reads-it">.skrrec layout (as <code>skrrec.py</code> reads it)</h3>
+<p>Little-endian. Must match <code>rF2SkrOverlay/src/RecordFormat.h</code>.</p>
+<ul>
+<li><b>File header</b>, 248 bytes (<code>&lt;8sII64s64siidq16sIf56x</code>): magic <code>SKRREC\0\0</code>, version, header bytes, track (64), session name (64), session number, one unused int, start ET (double), start Unix time, recorder version (16), frame count, duration (float), 56 bytes padding. Frame count and duration are zero on v1/v2 files and on files cut short.</li>
+<li><b>Records</b> follow from <code>headerBytes</code>: an 8-byte header (type u32, length u32), then the body. A record cut short at the end is left for later (a file still being written or a game killed mid-write).</li>
+<li>Type 1 <b>roster</b>, 136 bytes: id, start place, driver (32), vehicle (64), class (32).</li>
+<li>Type 3 <b>tyre</b>, 56 bytes: ET, id, an unused int, front compound (20), rear compound (20). Logged only on a change.</li>
+<li>Type 2 <b>frame</b>: a 48-byte session part (ET, end ET, max laps, session, number of vehicles, number of cars in the record, track length, leader laps, isRace, game phase, yellow, sector-yellow bit mask), then the cars. <b>Stride rule</b>: car size = (record length − 48) ÷ cars, never hardcoded. v1 cars are 108 bytes; v2 adds <code>pathLateral</code> (double, 116); from recorder 26.11.30.3 two floats of world x, z follow (124); from 26.11.30.4 rF2's track edge (float) and the surface under each wheel (4 bytes, FL FR RL RR: 0 dry, 1 wet, 2 grass, 3 dirt, 4 gravel, 5 kerb, 255 none) (132); from 2026.12.01.1 the last impact's time and magnitude (two floats) (140); from 2026.12.01.3 and 2026.12.01.5, 12 more bytes, blank and not read (144, 152). Fields read per car: id, place, start place, laps, pits, penalties, inPits, isPlayer, finishStatus, lapDist, bestLap, lastLap, bestS1, bestS2 (S1+S2), curS1, curS2, lapStartET, behindNext, behindLeader, lapsBehindNext, lapsBehindLeader, lateral, pos, edge, surface, impact. A u8 and a u16 after finishStatus are not read (their meaning is not stated in this code). Frames with a stride under 108 are skipped.</li>
+<li>Type 4 <b>end</b>: a clean close.</li>
+<li>Type 5 <b>damage</b>, 24 bytes (<code>&lt;di8s4B</code>, recorder 2026.12.01.2 or later): ET, id, dent levels 0–2 at 8 points, flat-wheel bits, detached-wheel bits (FL FR RL RR), flags (bit 0 parts detached, bit 1 overheating), one spare byte. Written when a car's damage changes.</li>
+<li>Unknown types are counted.</li>
+</ul>
+<p>For a file still growing, <code>read(path, memo)</code> parses only the bytes added since the last call, if the header is unchanged.</p>
+
+<h3 id="backend-what-vcrdecode-extracts-from-a-vcr">What <code>vcrdecode</code> extracts from a .Vcr</h3>
+<p>The format was measured here; the penalty and damage events follow lordp's notes (<code>lordp.github.io/rFactor2-VCR-format</code>). A <code>.Vcr</code> is gzip. Decompressed:</p>
+<ul>
+<li>A text-ish header: <code>Mod Name</code>, <code>Layout</code>, <code>SafetyCar</code>, <code>RaceLaps</code>, <code>RaceTime</code>; then each driver (slot byte, name length, name, NUL, class as u16 length + text, then a 64-hex hash glued to the <code>.VEH</code> name). The safety car is dropped from the field.</li>
+<li>The event stream, found as the first offset (within 100 000 bytes after the roster) where 40 ticks parse cleanly. Ticks: f32 time, u16 count, then events of id, 9-bit length, type bytes, sub-tick (each 10 = 2.5 ms, each 1 = 0.2 ms), payload.</li>
+<li>Events used: car state (length 65, world x,y,z at +41, plus steering, throttle and brake bit-packed), sector/lap crossings (time into lap, ET, lap, line), pit-lane toggles, to-garage (retirement), session state every ~4 s (session bests, lap limit, end time, rF2's running order), session name, the recording PC's own inputs (to find the player's car), penalties given and served (with the reason as text), the car state's detachable-part bits (damage), and two records found here, not in the public notes: the car's pit state (0x21 stop asked for, 0x22 into the pit lane, 0x23 stop done, 0x20 back out).</li>
+</ul>
+<p>From that it rebuilds a recording-shaped dict at 5 Hz:</p>
+<ul>
+<li>a reference lap (the fastest clean S/F-to-S/F lap), resampled every 1 m, to project every car onto lap distance and lateral offset;</li>
+<li>green flag = earliest lap-0 start; finish = the leader's first S/F crossing at or after the end time (or on the lap limit), every other car on its next crossing;</li>
+<li>retirements from to-garage events; grid from the first running order;</li>
+<li>running order by race distance; gaps as "how long since the car ahead was exactly here", with classified gaps after the flag; a fallback of distance ÷ 40 m/s;</li>
+<li>lap and sector times carried forward from the crossings; pit state toggled per event, reset at the green (some pre-race exits are missing); in the race the stops come from the pit-state records where the replay has them (in at 0x22, out at the next 0x20), as the lane events can miss race stops altogether; a stop with no way out recorded ends after 40 s (<code>PIT_GUESS</code>);</li>
+<li>game phase 4 before the green, 5 during, 8 after the last finisher; no tyre compounds;</li>
+<li>penalties: each car's count from the given and served events, and the last reason as <code>penNote</code>;</li>
+<li>damage: the detachable-part bits (four wheels, front wing, rear wing, debris) as <code>damage</code>.</li>
+</ul>
+<p>Race replays only. The session is taken from the session name in the replay, or the file-name code (R1, Q1, P2, WU). The track name is taken from rF2's file name (<code>&lt;track&gt; R1 25.Vcr</code>), else the Layout line. <code>python vcrdecode.py REPLAY.Vcr --compare REC.skrrec</code> reports how closely places, laps and gaps match a recording.</p>
+
+<h2 id="backend-code-map">Code map</h2>
+
+<h3 id="backend-hudplayer-py"><code>hudplayer.py</code></h3>
+<p>Entry point and page builder. Finds rF2 (<code>find_rf2</code>, <code>rf2_dirs</code>), lists and pairs races (<code>races</code>, <code>find_replay</code>), shows the picker (<code>pick_race</code>) and the progress window (<code>with_progress</code>), asks for admin rights (<code>ensure_admin</code>) and fixes Realtime Splits (<code>preflight_realtime_splits</code>). Builds the map (<code>track_map</code>, <code>rec_map</code>, <code>live_map</code>) and all race analysis: <code>race_events</code>, <code>time_losses</code>, <code>battles</code>, <code>contacts</code>, <code>off_tracks</code>, <code>pit_stops</code>, <code>place_after_pit</code>, <code>flag_changes</code>, <code>sector_bounds</code>, <code>race_results</code>, <code>count_invalid_laps</code>, <code>splits_mode</code>. <code>off_tracks</code> picks <code>off_tracks_surface</code> or <code>off_tracks_edges</code>. Impacts and damage: <code>recorder_impacts</code>, <code>replay_impacts</code>, <code>live_replay_impacts</code>, <code>_with_impacts</code>, <code>tele_damage</code>, <code>tele_damage_events</code>, <code>damage_changes</code>, <code>apply_replay_damage</code>. <code>read_replay</code> decodes a <code>.Vcr</code> for its timing. <code>payload</code> packs everything for the page. <code>ini_load</code>/<code>ini_save</code>/<code>player_save</code> handle the ini. <code>live_feed</code>/<code>_live_job</code> re-read a growing recording in a worker process (<code>stop_workers</code> ends it). <code>main</code> parses options, wires up <code>exporter</code>, <code>director</code> and <code>overlayfeed</code>, and serves. <code>control_window</code> is the player window, <code>LogTee</code> keeps the log for it, and <code>fatal_window</code> shows why the exe stopped.</p>
+
+<h3 id="backend-exporter-py"><code>exporter.py</code></h3>
+<p>The HTTP server on 8749 (<code>Handler</code>, <code>serve</code>) and everything it fronts: the replay clock (<code>_clock</code>), the camera-car poll (<code>_focus_poll</code>, <code>focused_slot</code>), the wrong-replay check (<code>replay_match</code>, <code>_category</code>), the safety guard and remote (<code>rf2_ready</code>, <code>rf2_remote</code>), the 2 GB watch (<code>vcr_state</code>), live time (<code>live_time</code>) and practice live (<code>practice_time</code>), the run id (<code>RUN_ID</code>), the profiles (<code>profile_action</code>), logo (<code>custom_logo</code>, <code>logo_action</code>) and cameras (<code>load_cameras</code>) files, and video rendering (<code>render</code>, <code>_worker</code>, <code>find_ffmpeg</code>).</p>
+
+<h3 id="backend-director-py"><code>director.py</code></h3>
+<p>Turns events into reels and plays them. <code>_spans</code>, <code>_stories</code>, <code>_runs</code> and <code>highlights</code> group moments; <code>shots</code>/<code>_shots</code> and <code>directed</code> (with <code>_Plan</code>, <code>battle_group</code>, <code>_rewind</code>) place the cuts, with <code>_battle_onboards</code>, <code>_card_cams</code>/<code>card_times</code> (grid and results cards), <code>onboard_shots</code> and <code>view_shots</code> (a replay from a chosen view); <code>picked_reel</code>/<code>highlight_reel</code> build a reel, <code>first_shot</code> finds where to start it and <code>event_lengths</code> gives each event's time on screen; <code>score</code>, <code>pick</code> and <code>reel_length</code> fit a reel to a length; <code>read_cut</code>/<code>cut_reel</code> load a director's cut; <code>race_info</code>/<code>set_race</code> hold the order once a second, finishes, yellow spells and garage spells (<code>garage_spans</code>, <code>in_garage</code>); <code>on_track_car</code> and <code>track_cuts</code> keep the camera on a car that is on track. <code>Director</code> plays a reel on a thread (<code>_play</code>, <code>_goto</code>, <code>_wait</code>, pause, resume, goto), and <code>_logged</code> prints each command it sends. <code>start_live</code>/<code>_live_run</code>, <code>_live_go_back</code> (replays of overlapping stories), <code>_live_filler</code>, <code>incidents</code>/<code>_whole</code>, <code>_plan_ahead</code>, <code>replay_event</code> and <code>live_settings</code> are the live director (<code>start_live</code>, <code>replay_event</code> and <code>live_settings</code> are module functions attached to <code>Director</code>). One global instance, <code>DIRECTOR</code>.</p>
+
+<h3 id="backend-directorcut-py"><code>directorcut.py</code></h3>
+<p>A command-line helper, not part of the exe. <code>summary</code> prints a race for writing a cut (cars, lap chart, battles via its own <code>battles</code>, events via <code>event_text</code>); <code>check</code> validates and times the <code>.cut.json</code>. Usage: <code>python directorcut.py &lt;race.skrrec|replay.Vcr&gt; [--check]</code>.</p>
+
+<h3 id="backend-overlayfeed-py"><code>overlayfeed.py</code></h3>
+<p>Serves rF2's broadcast overlay on 5398 with timing from the open race. <code>Feed</code> computes history (<code>_laps</code>), speed and pit state (<code>_motion</code>), world position (<code>place</code>), and rF2-shaped <code>standings</code>, <code>session</code> and <code>standings_history</code>, using rF2's snapshot as templates (<code>templates</code>, <code>_entry</code>). <code>standings</code> flags the car on camera, from the HUD's <code>focused_slot</code>. <code>Clock</code> holds the last replay time. <code>Handler</code> answers the timing paths, pushes websocket updates (<code>_push</code>), tunnels other websockets (<code>_tunnel</code>) and proxies the rest (<code>_proxy</code>). <code>start()</code> launches it.</p>
+
+<h3 id="backend-rf2clock-py"><code>rf2clock.py</code></h3>
+<p>Reads rF2's replay position. <code>Clock</code> attaches to the game process and reads a double at <code>CLOCK_OFFSET</code> (<code>attach</code>, <code>_read_memory</code>), falling back to <code>_Metrics</code>, a minimal websocket client for <code>/websocket/replaymetrics</code>. <code>telemetry()</code> returns the last message body. Run it with <code>--watch</code> to print the clock four times a second.</p>
+
+<h3 id="backend-skrrec-py"><code>skrrec.py</code></h3>
+<p>The <code>.skrrec</code> reader: <code>read_header</code> (cheap, for listings), <code>read</code> (whole file, or incremental with a memo), <code>_records</code> (record parser applying the stride rule), <code>duration</code>. Checks its struct sizes against the constants on first use.</p>
+
+<h3 id="backend-vcrdecode-py"><code>vcrdecode.py</code></h3>
+<p>Rebuilds timing from a <code>.Vcr</code>: <code>load</code>, <code>parse_header</code>, <code>find_stream</code>, <code>read_stream</code>, <code>reference_lap</code>, <code>project</code> (with a grid-based nearest-point search, <code>_nearest</code>), <code>outline</code> (the map), <code>decode</code> (the frames, with penalties and damage), <code>compare</code> (validation). Needs numpy, loaded only when a replay is read.</p>
+
+<h3 id="backend-tyres-py"><code>tyres.py</code></h3>
+<p>Tyres at the pit stops and each car's sets: <code>_read</code> reads a server results file (per driver, per lap: compound and pit lap; plus finish status and penalties), <code>check_server</code> checks it is this race, <code>stops</code> fills each pit event's <code>e[15]</code>&ndash;<code>e[17]</code> with null (this version reads no tyre wear), <code>stints</code> builds the tyre sets the page draws, and <code>server_compounds</code> gives the server's compounds for a recording that has none.</p>
+
+<h3 id="backend-vcrmap-py"><code>vcrmap.py</code></h3>
+<p>Builds a track outline from a <code>.Vcr</code> for a recording. <code>build</code> tries <code>timed_map</code> (pairing by session time via vcrdecode), then <code>paired_map</code> (<code>find_frames</code>, <code>aligned_cars</code>, <code>align</code>, <code>_tightness</code>), then a single-car trace (<code>best_car</code>, <code>clean</code>, <code>one_lap</code>, <code>resample</code>, <code>find_offset</code>). <code>_outline</code> bins samples into 720 medians.</p>
+
+<h3 id="backend-vcrsplit-py-and-vcrformat-py"><code>vcrsplit.py</code> and <code>vcrformat.py</code></h3>
+<p>Split a replay, and its recordings, into pieces that each play on their own (copied from rF2SkrReplay; tested in rF2 on 30 November 2026, a 66-minute Lausitzring race in 3 pieces). <code>vcrformat.py</code> reads a <code>.Vcr</code>'s header (<code>parse_header</code>, <code>stream_start</code>), its ticks and trailer (ticks, events, start and end time), and writes one gzip-compressed with rF2's own bare 10-byte header (<code>gzip_like_rf2</code>, <code>write_vcr</code>). <code>split_vcr</code> streams the replay (never held in memory): each piece has the original header with its own trailer; pieces after the first open with a snapshot tick holding the latest event of every kind for every car and the session as of the cut, so every car is placed from the first frame; then every tick from the cut on, byte for byte, with the original race times kept. The limit is on the uncompressed size, which is what rF2 handles. <code>split_skrrec</code> writes each recording piece: the original header with its start time and length restamped, the full roster, every tyre record up to the piece's end, the frames inside the piece's time span, and an end record. Also a command line: <code>python vcrsplit.py race.Vcr --skrrec race.skrrec [--mb 1900] [--out folder] [--recout folder]</code>.</p>
+
+<h3 id="backend-docversions-py-and-docskin-py"><code>docversions.py</code> and <code>docskin.py</code></h3>
+<p>Doc tools, not part of the exe. <code>docversions.py</code> writes the player <code>VERSION</code> (from <code>hudplayer.py</code>) and the recorder's <code>SKRREC_VERSION</code> (from <code>rF2SkrRecorder/src/Version.h</code>) into every <code>ver-player</code> and <code>ver-rec</code> span in <code>README.html</code> and <code>dist/SkrHudPlayer-guide.html</code>. Run <code>python docversions.py</code> after every build. <code>docskin.py</code> writes the page layout (the <code>dockit</code> style and script: collapsible sections, sidebar, search, light/dark switch) into the same two files. Run <code>python docskin.py</code> after editing either doc.</p>
+
+<h3 id="backend-test-scripts">Test scripts</h3>
+<p><code>jumptest.py</code> and <code>livetest.py</code> are test scripts and are not part of the player.</p>
+
+<div class="part" id="page"><h1>Part 2 &#8212; The HUD page, control page and live director &amp; commentator page</h1><p>The one web page that is the OBS overlay, the control page and the live director &amp; commentator page: every panel, control, setting and shortcut.</p></div>
+<h2 id="page-the-hud-page-hud-template-html">The HUD page (hud_template.html)</h2>
+<p><code>hud_template.html</code> is one file holding all the HTML, CSS and JavaScript of the page the SkrHudPlayer server serves. The server fills in two placeholders when it serves it: <code>DATA</code> (the race: frames, roster, events, map, results, logo) and <code>INI</code> (the saved layout from <code>SkrHudPlayer.ini</code>, or <code>null</code>). The fonts (Titillium Web, Archivo Black, Orbitron, Press Start 2P) are built in as base64 so that OBS's browser shows them without fetching anything.</p>
+<p>The same page does three jobs:</p>
+<ul>
+<li><b>HUD</b>: the 16:9 stage with the panels. Use it as an OBS Browser Source with <code>?obs=1</code>.</li>
+<li><b>Control page</b>: the same page in a normal browser. Under the stage are the transport bar, the rF2 replay remote and the settings.</li>
+<li><b>Live director &amp; commentator page</b>: any URL ending in <code>/commentator</code>. It hides everything else and shows a list for the commentator.</li>
+</ul>
+
+<h2 id="page-url-parameters-and-page-modes">URL parameters and page modes</h2>
+<table>
+<tr><th>Parameter / condition</th><th>Effect</th></tr>
+<tr><td><code>?obs=1</code>, or running inside OBS (<code>window.obsstudio</code> exists)</td><td>Adds <code>body.obs</code>. The page itself is the frame: no letterbox, and the controls sit below the frame so the capture never sees them.</td></tr>
+<tr><td><code>?follow=0</code></td><td>Turns off <b>Follow rF2</b>, which is otherwise switched on at start-up when the page is served over http. Use it to scrub a recording on its own, with no rF2 running.</td></tr>
+<tr><td>Path ends in <code>/commentator</code></td><td>Live director &amp; commentator page (see below). The tab title becomes "Live Director &amp; Commentator".</td></tr>
+<tr><td>Opened from disk (<code>file:</code>)</td><td>No server. Follow rF2, profiles and logo loading are hidden. Settings live only in <code>localStorage</code>.</td></tr>
+<tr><td><code>DATA.meta.live</code> is true</td><td>Live mode. The page polls <code>/live</code>, adds the red LIVE bar, and offers only the live director.</td></tr>
+</table>
+
+<h2 id="page-hud-panels">HUD panels</h2>
+<p>Every panel can be switched on or off under <b>Settings, Panels</b>. When <b>Move / resize</b> is ticked, a hidden panel is still drawn, faded ("ghost"), so you can place it before you switch it on.</p>
+<table>
+<tr><th>Panel (id)</th><th>What it shows</th><th>Options</th></tr>
+<tr><td>Timing tower (<code>standings</code>)</td><td>Always from P1 down. Columns: P, DRV (three-letter code with a colour dot that matches the car's map dot), GAP to the leader (<code>+nL</code> when lapped), LAST lap (<code>OUT</code> for a retired or unclassified car), TYR (front compound initial, coloured S red, M yellow, H/D white, I green, W/R blue, IndyCar A (alternate) red, P (prime) off-white), +/- places against the grid, PEN (outstanding penalties), INV (laps with no time), PIT (stops so far, counted from the race's pit events). In the pit lane GAP shows <code>PIT</code>, then the stationary time counting up, then <code>STOP n.ns</code> until the car next crosses the line (or for 8 s). A row flashes green for a place gained and red for a place lost. Click a row to watch that car. The box set is the most it takes: on screen it shrinks to hug the table. With more cars than rows (and more than 10 rows), the top 10 stay put and the rows below go through the rest of the field a page at a time, every 10 s on the wall clock, so it turns over while paused too (<code>TOWER_TOP</code>, <code>TOWER_ROTATE</code>).</td><td>Rows 3 to 64 (default 18; the readout says "all N" when every car fits). Flash length 0 to 15 s (default 4; the last second is the fade; 0 turns it off). The flash is skipped when more than max(4, 35% of the field) change at once, as that is a retirement reshuffle, not overtakes. Flashes appear only while moving forward.</td></tr>
+<tr><td>Fastest lap (<code>hFl</code>, inside the tower)</td><td><code>FL CODE 1:23.456</code> for the best lap so far.</td><td>Show fastest lap.</td></tr>
+<tr><td>Time / laps left (<code>remaining</code>)</td><td>Lap race: laps remaining and "LAP n / max". Timed race: time remaining, "LAP n" and an estimate "~N TO GO" from the leader's last (or best) lap and lap distance.</td><td>Show time / laps left.</td></tr>
+<tr><td>Focus / battle bar (<code>focusbar</code>)</td><td>The watched car in the middle, the car ahead and the car behind on either side, the gaps between them and each car's position. A gap turns green if it grew and red if it shrank, sampled once per second of replay time.</td><td>Names: full, "F. Surname" or 3-letter code. The text fills the box, sized against the widest name in the race so it does not change size when the camera changes car.</td></tr>
+<tr><td>Track map (<code>map</code>)</td><td>The track outline with a dot for every car. The outline is traced from the .Vcr replay (<code>DATA.map</code>). In live mode it is traced from the cars' recorded positions and redrawn as more of the lap is covered. Otherwise it is taken from a TinyPedal SVG (<code>DATA.svg</code>). With neither it says so (see "Warnings"). Car positions are interpolated between recorded frames (about 5 per second), so the dots move smoothly. Yellow sectors are painted yellow. The pit lane is drawn too, with the roads in and out (from the replay's pit-lane runs, or the recording's positions when the map has none), and cars in the pits move along it.</td><td>Size 220 to 760 (default 420, the box's longer side), rotation -180 to 180 degrees, mirror (default on), labels: positions (the default: each car's place inside a bigger dot), names (the code beside the leader and the watched car) or none, colour only the watched car (default on), label size 40 to 300% (default 100), dot size 30 to 200% (default 65; ini <code>[map] dot_size</code>), track colour. Mirror and rotation change the coordinates, not a CSS transform, so labels stay upright. The box takes the shape of the rotated track unless you have resized it yourself.</td></tr>
+<tr><td>Telemetry (<code>tele</code>)</td><td>The car rF2's camera is on: gear (R/N/number), speed (km/h or mph), rev bar (scaled to the highest revs seen for that driver), rpm, steering, brake and throttle bars, and a G-meter (rim = 3.0 G). Only while following rF2; hidden when there is no data.</td><td>Show telemetry.</td></tr>
+<tr><td>Pedal trace (<code>trace</code>)</td><td>Throttle (green) and brake (red) of the camera car over the last 5 s, drawn 0.45 s behind the replay clock with a smooth monotone curve. Quarter lines and one-second ticks. Only while following rF2.</td><td>Show pedal trace. On first placement it sits under the telemetry box, the same width.</td></tr>
+<tr><td>Caption (<code>caption</code>)</td><td>While highlights or the director play: a line saying what is shown. In live mode it carries a "LIVE" tag, or "REPLAY" on a look back. At the finish the winner's line stays up, and under it the finishing order fills in as cars cross: P2, P3 and on, in place order, the latest 5, with the car that just crossed highlighted. With <i>Witty comments</i> on, about 4 captions in 10 are a joke instead (the event list keeps the plain text), with a second joke about the same moment in another language under it (<code>#capLang</code>: smaller, italic, tagged FR/ES/IT/DE/PT). Each language has its own lines, not translations, including nods to famous racing moments and drivers.</td><td>Event captions. Its width is a maximum; it stays centred on where it was placed.</td></tr>
+<tr><td>Flag box (<code>flagbox</code>)</td><td>"Full course yellow" or "Yellow flag – sector 1 &amp; 2". Sectors are split where the recording shows sector times (<code>DATA.sectors</code>), otherwise in thirds.</td><td>Yellow flag box. Local yellows need recordings from the recorder plugin of 30 Nov 2026 or later (from the tooltip).</td></tr>
+<tr><td>Damage (<code>dmgbox</code>)</td><td>The watched car from above, with its driver's name, while it is damaged. See "Damage panel".</td><td>Damage panel (default on).</td></tr>
+<tr><td>Tyre sets (<code>stintbox</code>)</td><td>For the watched car, from 1 s before to 9 s after it leaves the pits (<code>STINT_SHOW</code>): its name, then one bar per set of tyres used so far, coloured by compound (S or A red, M yellow, H/D white, P off-white, I green, W/R blue, unknown grey), sized by and labelled with the laps on it. The set just fitted is outlined and reads <i>NEW</i>, or <i>SAME &middot; n L</i> for a kept set. A set from a stop nobody can say about (<code>change?</code>) is hatched, a partial change half shaded. A line under it gives "new fronts only" (or rears, left, right) for a partial change. Live too.</td><td>Tyre sets panel (default on).</td></tr>
+<tr><td>Tyre strategy (<code>stratbox</code>)</td><td>After each round of stops (once every car still running has made its first stop, then its second, up to six), 5 s after the last of them (<code>STRAT_AFTER</code>), for 15 s (<code>STRAT_SHOW</code>): every car in place order on a full-width bar for the whole race (<code>raceLapsEstimate</code>: the lap limit in a lap race, else the most laps in the last frame of a finished recording, else, live, the leader's laps extrapolated over the session time), a block per set of tyres, coloured by compound and labelled with its lap count, and the laps still to run as an empty block (<code>.togo</code>). Hatched and half-shaded sets as in Tyre sets.</td><td>Tyre strategy after each round of stops (default on).</td></tr>
+<tr><td>Event log (<code>evlog</code>)</td><td>The race up to the moment on screen, grouped by lap, newest first, one line per incident (time since green, then the headline only). Uses the event kinds ticked in the event list. Clicking a line opens the same Both / Trackside / Onboard menu, and the live director shows it next (not in Move / resize).</td><td>Off by default. Incidents listed: 3, 5, 8, 10, 12, 15, 20 or 30 (default 8). The height set is a maximum; older rows drop off.</td></tr>
+<tr><td>Progress bar (<code>progress</code>)</td><td>Time played, a bar, and total length. While highlights play it uses the reel's clock; when following rF2 it uses rF2's replay clock (less than 3 s old); otherwise the recording.</td><td>Off by default.</td></tr>
+<tr><td>Logo (<code>logo</code>)</td><td>Your own image. Nothing shows until one is loaded.</td><td>Show logo; Load logo (PNG, JPG, WebP, GIF, SVG, sent to <code>/logo</code>); Default (no logo; yours is kept in <code>logo\old</code>). Size default 150 (units of a 1280-wide stage, range 16 to 1200), position default x 0.03, y 0.62.</td></tr>
+<tr><td>Cards (<code>cardSplash</code>, <code>cardGrid</code>, <code>cardResults</code>, <code>cardEnd</code>)</td><td>Splash with logo, title and "Race starts in" countdown until the grid comes up. Then the starting grid, 10 cars a page, 20 s a page, ending 30 s before the green flag (a 30-car grid is three pages, 60 s). After the last car takes the flag (plus 3 s), the results, 10 rows a page, 20 s a page. Then an end card ("Thanks for watching") that stays. Results and end card run on the wall clock once reached.</td><td>Show cards (default on). Race title (blank = track and session). End card line (blank = race title). Not shown in Move / resize.</td></tr>
+<tr><td>Warning banner (<code>warning</code>)</td><td>A red banner inside the frame. Not a panel; cannot be moved. See "Warnings".</td><td>None.</td></tr>
+</table>
+
+<h3 id="page-damage-panel">Damage panel</h3>
+<p>The <code>dmgbox</code> panel shows the watched car from above. It appears only when that car is damaged and <b>Damage panel</b> is ticked.</p>
+<ul>
+<li>Body: eight areas around the car and one in the middle. Grey is no damage, yellow light, red heavy.</li>
+<li>Wheels: orange for a flat tyre, black with a red edge for a wheel that has come off.</li>
+<li>A note under the car says "parts lost" or "overheating".</li>
+<li>Source: the recorder's Damage records (<code>DATA.damageTele</code>), from recorder 2026.12.01.2 on. Without them, the broken parts in the .Vcr replay (<code>DATA.damage</code>): wheels, front wing, rear wing and bodywork. Then a broken wheel is red, the wings colour the front and rear, and the note says "bodywork".</li>
+</ul>
+
+<h3 id="page-moving-and-resizing-panels">Moving and resizing panels</h3>
+<ul>
+<li>Tick <b>Move / resize</b>. A faint grid appears and each panel shows its name.</li>
+<li>Drag a panel to move it. It snaps to the centre or to the nearest stage edge within 0.006 of the stage; hold Shift to stop snapping. A centred panel's label says CENTRED.</li>
+<li>Drag a corner to resize both axes, or an edge grip for one axis. The opposite corner stays still.</li>
+<li>Shift + corner scales the whole panel (zoom 0.4 to 3.0). For the tower, time-left, battle bar and telemetry (the "fill" panels) it scales the box instead (0.2 to 4.0) and the text fits the box.</li>
+<li>Panels cannot leave the frame. Positions are stored as fractions of the stage, so the layout holds at any resolution. Text scales with the stage (<code>--uiscale</code> = stage width / 1280 x 2.5).</li>
+<li>The logo is dragged the same way; its corner grips resize it.</li>
+<li><b>Reset layout</b> clears all positions, puts the logo back to its default, saves and reloads.</li>
+</ul>
+
+<h2 id="page-control-page">Control page</h2>
+<h3 id="page-transport-bar">Transport bar</h3>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Scrub bar (0 to 1000)</td><td>Moves through the recording. When following rF2 it jumps rF2's replay, at most every 120 ms while dragging and once on release.</td></tr>
+<tr><td>Play / Pause, -10s, -1s, +1s, +10s</td><td>Play the recording at the chosen speed (0.25x, 0.5x, 1x, 2x, 4x). When following rF2 they drive rF2's replay instead, and the speed list is hidden.</td></tr>
+<tr><td>Clock</td><td>"played / left / total" of the recording.</td></tr>
+<tr><td>Follow rF2</td><td>The HUD follows rF2's replay time and camera car. On by default when served. Status shows "connecting", "live", or an error.</td></tr>
+<tr><td>Transparent (OBS)</td><td>Removes the black frame background. In a plain tab the frame shows a checkerboard; with <code>?obs=1</code> the whole page goes clear.</td></tr>
+<tr><td>Move / resize</td><td>Layout mode (see above).</td></tr>
+<tr><td>Map rotation</td><td>-180 to 180 degrees, 1 degree per step.</td></tr>
+<tr><td>Profile, Save as..., Delete</td><td>Named copies of the layout and options, kept by the server. Picking a profile reloads every open HUD page, the OBS one too. Delete moves it to <code>profiles\deleted</code>.</td></tr>
+<tr><td>Timing source</td><td>"timing: recording" (rF2SkrRecorder plugin) or "timing: replay file" (rebuilt from the .Vcr; no tyre compounds).</td></tr>
+</table>
+<h3 id="page-rf2-replay-remote">rF2 replay remote</h3>
+<p>Shown only while following rF2. Each button sends a command through the server's <code>/rf2</code>, one at a time in order.</p>
+<ul>
+<li>Replay: start, rewind 4x, play backwards, slow backwards 1/8, Pause, slow 1/8, play 1x, fast forward 4x, end. The button for the current speed is lit. The speed is measured from how far the clock moved in the last 0.45 s, snapped to rF2's speeds.</li>
+<li>Camera: On-board, Cockpit, Nose, Car cam, Swingman, Trackside, and a trackside set 1 to 4.</li>
+<li>Car behind / Car ahead: the next car on the road by lap distance, leaving out cars in the pits and retired cars.</li>
+</ul>
+<p>Any command from the page stops the highlights (Pause and Play only pause and resume them) and stops an event loop.</p>
+
+<h3 id="page-keyboard-shortcuts">Keyboard shortcuts</h3>
+<table>
+<tr><th>Key</th><th>Action</th></tr>
+<tr><td>Space</td><td>Play / pause</td></tr>
+<tr><td>Left / Right</td><td>-1 s / +1 s (with Shift: 10 s)</td></tr>
+<tr><td>Up / Down</td><td>Watch the car ahead / behind on the road</td></tr>
+<tr><td>Escape</td><td>Close the colour picker</td></tr>
+</table>
+<p>Keys are ignored while an input or select has focus.</p>
+
+<h2 id="page-race-events">Race events</h2>
+<p>Events come from the server as <code>[et, kind, car, other, place, lap, value, ...]</code>. The section is hidden when there are none. The heading shows "(shown of total)".</p>
+<h3 id="page-kinds-and-filters">Kinds and filters</h3>
+<table>
+<tr><th>Filter</th><th>Kinds</th></tr>
+<tr><td>Passes</td><td><code>pass</code></td></tr>
+<tr><td>Spins, drops and time losses</td><td><code>drop</code>, <code>slow</code></td></tr>
+<tr><td>Battles</td><td><code>battle</code></td></tr>
+<tr><td>Off track</td><td><code>off</code></td></tr>
+<tr><td>Contacts</td><td><code>contact</code>, <code>wall</code>. Worked out from the cars' movement, plus rF2's own impacts from the replay when there is one (which also gives "hits the wall"). Live, movement only, so light touches can be missed.</td></tr>
+<tr><td>Pit stops</td><td><code>pit</code>, <code>garage</code></td></tr>
+<tr><td>Penalties</td><td><code>pen</code></td></tr>
+<tr><td>Damage</td><td><code>damage</code>: a wheel, wing or bodywork damaged, from the replay file. Not available live.</td></tr>
+<tr><td>Fastest laps</td><td><code>fast</code></td></tr>
+<tr><td>Invalid laps (off by default)</td><td><code>inv</code></td></tr>
+<tr><td>Start, finish, yellows, retirements</td><td><code>start</code>, <code>finish</code>, <code>fcy</code>, <code>restart</code>, <code>dnf</code></td></tr>
+</table>
+<ul>
+<li><b>Drivers</b>: show only the picked drivers' events. Start, finish, yellows and restarts are always kept. Saved per race in <code>localStorage</code> (<code>skrhud.drivers.*</code>).</li>
+<li><b>Start n s before</b>: 3, 5, 10 or 15 (default 5). The lead-in for jumps, loops and the director.</li>
+<li><b>Finish: every car</b> (default on), <b>rewind for each car</b> (on), <b>from</b> 5 s before, <b>to</b> 3 s after the line (0 to 30).</li>
+<li><b>Shortest shot</b>: 2 to 30 s, default 10.</li>
+<li><b>Battle: within</b> 0.1 to 1.0 s (default 0.3), <b>for at least</b> 3, 5, 8, 12, 20, 30 s (default 8), <b>same battle if apart under</b> 5, 10, 20 s (default 10). Only battles worked out for exactly these values are listed.</li>
+</ul>
+<h3 id="page-the-list">The list</h3>
+<ul>
+<li>Each row: tick box, lap, time from the start of the recording, kind, description, and its length on screen in square brackets, for example <code>[12 s]</code> (from the director's <code>lengths</code>).</li>
+<li><b>Click</b>: go to the event (lead-in seconds early), paused, and watch that car. With Follow rF2 on, rF2 jumps and its camera goes to the car. When the live director is running, a click opens a small menu instead: Both (trackside, then onboard), Trackside or Onboard. The live director then shows the event next, from there.</li>
+<li><b>Double-click</b>: loop the event, from the lead-in to 8 s after, until anything else is done with the replay.</li>
+<li>The row the replay is on is marked; the row the director is playing is yellow and kept in view.</li>
+<li><b>Ticks</b> pick what the highlights play; saved per race (<code>skrhud.pick.*</code>). The last clicked event plays even if not ticked. With nothing saved, "best for 5 min" is ticked at start.</li>
+<li><b>Tick the best for</b> 3 min, 5 min, 10 min, a free length in minutes (<code>bestLen</code>, 1 to 180, then <b>min</b> or Enter), All, None. The server picks the best events that fit (<code>/director</code> action <code>best</code>); a story picked in part is ticked whole. Each pick but None also sets <b>Start &amp; finish</b> (<code>bookends</code>): short for 10 minutes or less, full for longer or All. It can be changed by hand afterwards; it goes with every director job.</li>
+<li>"Reel: n moments · m:ss" shows how long the ticked reel will take, from the server's plan.</li>
+</ul>
+<h3 id="page-incidents">Incidents</h3>
+<p><code>incidentsOf()</code> groups events into incidents, the same rule as <code>director.incidents()</code>: events that share a car, start within 10 s of the end of the group (battles count their length), and involve at most 3 cars together. Pit, start, yellow, restart, finish, fastest lap, invalid lap and penalty events always stand alone. The headline is chosen by rank: pass; contact or wall; damage or drop; off; slow; dnf; battle. Incidents are used by the event log and the live director &amp; commentator page.</p>
+<p><b>Stories</b> (<code>storyOf()</code>), in the event list: a chain of events sharing a car, each within <code>STORY_GAP = 10</code> s of the one before, at most <code>STORY_CARS = 3</code> cars, is one row with one tick for all of it. Battles and the solo kinds above stay apart. <code>storyText()</code> gives the first event in full, then each next one briefly ("takes it straight back", "they touch", "hits the wall"…), at most <code>STORY_SAY = 3</code> parts, then "…". While the highlights play a story, its caption is that text throughout, and a joke is about its worst moment (<code>storyWorst()</code>: wall, out, contact, damage, off, pass, drop, slow).</p>
+
+<h2 id="page-highlights-director-s-cut-and-live-director">Highlights, director's cut and live director</h2>
+<ul>
+<li><b>Source</b>: Highlights (the ticked events in race order), Director's cut (a <code>.cut.json</code> shot list next to the recording; hides the camera choice and best buttons), or Live director. In live mode the live director is the only source. On a finished race it is listed as "Live director (practice on this replay)": it treats the replay as a race still running, 2 minutes ahead of where the replay is, and directs it as it would live. This choice is not kept after a reload.</li>
+<li><b>Play / Stop</b>: needs Follow rF2 on ("Turn on Follow rF2 first"). Starts from the event marked in the list.</li>
+<li><b>Cameras</b>: "Outside, passes again from the cockpits" (default), "Outside only", "Leave the camera as it is", "Directed: cameras picked for the moment" (opens the director cameras box).</li>
+<li>Status shows "n of N: description", with "(again, from the cockpits)" on the second shot of a pass, then "Highlights finished" or "Director's cut finished". The live director shows "LIVE &#183; n s behind the race: description", or "&#10226; REPLAY &#183; LIVE" on a look back.</li>
+<li>While playing, a row of blocks under the scrub bar shows each highlight, filling as it plays, with "Highlight n of N · m:ss / m:ss". Click a block to go to it.</li>
+<li>Changes to the kinds, lead-in, camera or set are sent to a running live director (<code>settings</code>, 400 ms debounce), without a restart.</li>
+<li>If you take over by hand, the live director stops and the status says "LIVE DIRECTOR OFF – reason".</li>
+<li><b>Replay file line</b>: "Replay file 1.62 of 2.15 GB (75%) · about 22 min left", with a warning that rF2 crashes past the limit, or a stop sign at rF2's 2 GB limit.</li>
+</ul>
+<h3 id="page-live-bar">LIVE bar</h3>
+<p>In live mode a red "LIVE" pill sits above the scrub bar and the director row moves into it, with a large "Start live director" button. The page polls <code>/live</code> every 5 s and appends new frames, events, flags, pit stops, results, sectors, roster, tyres and map.</p>
+<h3 id="page-director-cameras-box">Director cameras box</h3>
+<p>For the car class rF2's camera is on (redrawn every 1 s if the class changes). Each camera view (cockpit, nose, TV cockpit n, swingman n, car onboard n) has a <b>Try</b> button that puts it live in rF2, and a choice: not used, forward, looking back. Forward is used on the car at the back of a fight, looking back on the car at the front. Below, trackside sets 1 to 4 can be ticked per track (at least one stays) and tried. Saved through <code>/cameras</code>.</p>
+
+<h2 id="page-commentator-page">Live director &amp; commentator page</h2>
+<ul>
+<li><b>Header</b>: "Live Director &amp; Commentator &#8211; " and the race title, "on screen" time and "race" time (both from the green flag), "n s behind the race", yellow flag status, the replay file line, and a Start / Stop live director button.</li>
+<li><b>On screen now</b>: what the live director shows, with "n s left" in the shot, or "LIVE DIRECTOR OFF".</li>
+<li><b>Next</b>: the next incident the director will put on screen, "in n s", or simply the next event if there is no plan.</li>
+<li><b>Coming up (next 2 minutes) and just shown</b>: incidents from 20 s before to 150 s after the replay position. Each says "in n s", "n s ago" or "not shown" (left out of the director's plan). Rows within 30 s are highlighted. Click, then pick Both, Trackside or Onboard, and the live director shows it next from there.</li>
+<li><b>Earlier, by lap</b> (sidebar): every earlier event, newest first, under lap headings. Click to show it next, with the same menu.</li>
+<li>Above the sidebar list, one button per kind of event hides or shows that kind. <b>Hide all</b> / <b>Show all</b> switch them all. Saved in <code>commHide</code>.</li>
+<li>Event kinds follow the main page's filter ticks; invalid laps are left out. Polls <code>/clock</code> every 1 s.</li>
+</ul>
+
+<h2 id="page-settings-and-saved-keys">Settings and saved keys</h2>
+<p>All settings are one object, <code>prefs</code>. Defaults come first, then <code>localStorage["skrHudPrefs"]</code>, then the ini (<code>INI</code>), which wins when served. Every change is saved to <code>localStorage</code> and POSTed whole to <code>/prefs</code> (250 ms debounce). The mapping from prefs keys to ini sections is done by <code>hudplayer.py</code>; the only ini name visible in this file is <code>[map] dot_size</code>.</p>
+<table>
+<tr><th>Section</th><th>Control</th><th>prefs key</th><th>Default</th></tr>
+<tr><td>Panels</td><td>Timing tower, Focus / delta bar, Time/laps left, Fastest lap, Track map, Telemetry, Pedal trace, Captions, Damage panel, Tyre sets panel, Tyre strategy, Witty comments, Joke second language, Flag box, Event log, Cards, Progress bar, Show logo</td><td><code>showStandings showFocus showRem showFl showMap showTele showTrace showCaption showDamage showStints showStrategy witty wittyLang showFlags showEvLog showCards showProgress logoShow</code></td><td>all on except <code>showEvLog</code>, <code>showProgress</code> and <code>witty</code></td></tr>
+<tr><td>Panels</td><td>Event log incidents, Race title, End card line</td><td><code>evLogCount raceTitle endText</code></td><td>8, blank, blank</td></tr>
+<tr><td>Timing tower</td><td>Rows, Position change colour</td><td><code>rows flashSecs</code></td><td>18, 4</td></tr>
+<tr><td>Timing tower</td><td>Decimals: tenths, hundredths, thousandths</td><td><code>decimals</code></td><td>3</td></tr>
+<tr><td>Timing tower</td><td>Gap update rate: Smooth, every recorded frame (5/s), 0.5 s, 1 s, 2 s</td><td><code>gapRate</code></td><td>smooth</td></tr>
+<tr><td>Columns</td><td>Position, Driver, Gap, Last lap, Tyre, +/-, Penalties, Invalid laps, Pit stops</td><td><code>colPos colDrv colGap colLast colTyr colDelta colPen colInv colStops</code></td><td>all on except <code>colInv</code></td></tr>
+<tr><td>Battle bar and style</td><td>Names; HUD style: Modern F1, Retro 2000s, Retro 90s, Retro 80s</td><td><code>focusNames theme</code></td><td>full, modern</td></tr>
+<tr><td>Colours</td><td>Box colour, Box transparency 0 to 100</td><td><code>panelColor panelAlpha panelCustom</code></td><td>#14151a, 38; ignored until touched</td></tr>
+<tr><td>Colours</td><td>Text, Name, Highlight, Gain, Loss, Fastest lap (each with reset)</td><td><code>textMain textNames textHighlight textGain textLoss textFastest</code></td><td>blank = the style's own</td></tr>
+<tr><td>Track map</td><td>Size, Mirror, Labels, Colour only watched car, Label size, Dot size, Track colour; rotation is in the transport bar</td><td><code>mapSize mapMirror mapLabelKind mapFocusOnly mapLabelSize mapDotSize mapTrack mapRot</code></td><td>420, on, positions, on, 100, 65, blank, 0</td></tr>
+<tr><td>Events</td><td>Filters, lead-in, finish, shortest shot, battle rules, source, cameras</td><td><code>evShow evLead finEvery finRewind finBefore finAfter minShot battleGap battleMin battleJoin dirSrc dirCam bookends</code></td><td>see Race events</td></tr>
+<tr><td>Live director &amp; commentator page</td><td>Kinds hidden in "Earlier, by lap"</td><td><code>commHide</code></td><td>none hidden</td></tr>
+<tr><td>Layout</td><td>Panel positions, logo, layout mode, transparency</td><td><code>pos logoX logoY logoSize layoutMode obsTransparent</code></td><td><code>{}</code>, 0.03, 0.62, 150, off, off</td></tr>
+</table>
+<h3 id="page-colour-picker">Colour picker</h3>
+<p>Only inside OBS, where the browser has no colour dialog: clicking a colour box opens a small picker with hue, saturation and lightness sliders, a hex field and 14 swatches. Elsewhere the browser's own dialog is used.</p>
+
+<h2 id="page-warnings-and-messages">Warnings and messages</h2>
+<table>
+<tr><th>Message</th><th>Cause</th></tr>
+<tr><td>Banner "Wrong recording — reason"</td><td><code>/clock</code> reports <code>match.ok === false</code>: the replay in rF2 is not the loaded recording.</td></tr>
+<tr><td>Banner "Timing frozen — recording stopped before the finish"</td><td>The replay is past the end of a recording that has <code>meta.finished === false</code>.</td></tr>
+<tr><td>Banner "Timing frozen — reason"</td><td>No good clock reading for 2 s (<code>CLOCK_LOST_MS</code>). The status text turns red after more than 3 misses.</td></tr>
+<tr><td>"HUD server not responding"</td><td>A fetch to the server failed.</td></tr>
+<tr><td>"⚠ LIVE DIRECTOR OFF – ..."</td><td>The live director stopped (by hand or with an error).</td></tr>
+<tr><td>Replay file warning</td><td>The .Vcr is near or at rF2's 2 GB limit.</td></tr>
+<tr><td>"No track map yet: it is drawn from where the cars drive, once they have covered a whole lap."</td><td>Live mode, before a whole lap has been traced.</td></tr>
+<tr><td>"No track map for this track: no replay file to draw it from, and no TinyPedal map saved for it."</td><td>No traced map and no SVG.</td></tr>
+</table>
+
+<h2 id="page-server-endpoints-used">Server endpoints used</h2>
+<table>
+<tr><th>Endpoint</th><th>Method</th><th>When</th></tr>
+<tr><td><code>/clock</code> or <code>/clock?tele=1</code></td><td>GET</td><td>Every 50 ms while following rF2 (<code>tele=1</code> when telemetry, pedal trace or progress bar is on). Every 1 s on the live director &amp; commentator page. Returns <code>et</code> (or <code>error</code>), <code>focus</code>, <code>match</code>, <code>tele</code>, <code>director</code>, <code>plan</code>, <code>vcr</code>, <code>run</code>. When <code>run</code> changes (the player was restarted with another race), the page reloads.</td></tr>
+<tr><td><code>/live?from=N&amp;v=V</code></td><td>GET</td><td>Every 5 s in live mode.</td></tr>
+<tr><td><code>/profiles</code></td><td>GET / POST</td><td>GET every 2 s (a new version reloads the page). POST <code>save</code>, <code>load</code>, <code>delete</code>.</td></tr>
+<tr><td><code>/prefs</code></td><td>POST</td><td>On every settings change (250 ms debounce).</td></tr>
+<tr><td><code>/rf2</code></td><td>POST</td><td>Replay remote: ops <code>cmd</code>, <code>time</code>, <code>camera</code>, <code>focus</code>.</td></tr>
+<tr><td><code>/director</code></td><td>POST</td><td>Actions <code>start</code>, <code>live</code>, <code>stop</code>, <code>pause</code>, <code>resume</code>, <code>goto</code>, <code>plan</code>, <code>best</code>, <code>lengths</code> (500 ms after load), <code>replay</code> (with a <code>view</code>: both, trackside or onboard), <code>settings</code>. Each job carries the finish, shortest shot, battle and start &amp; finish (<code>bookends</code>) settings.</td></tr>
+<tr><td><code>/cameras</code></td><td>GET / POST</td><td>When the director cameras box opens; on each change.</td></tr>
+<tr><td><code>/logo</code></td><td>GET / POST</td><td>GET once at load; POST <code>set</code> (data URL), or <code>default</code>.</td></tr>
+</table>
+
+<h2 id="page-code-map">Code map</h2>
+<table>
+<tr><th>Area (approx. lines)</th><th>Main functions</th></tr>
+<tr><td>Helpers (1501-1604)</td><td><code>lapTime</code>, <code>gapTime</code>, <code>focusName</code>, <code>widestName</code>, <code>code</code>, <code>driverName</code>, <code>stopsAt</code></td></tr>
+<tr><td>Profiles (1605-1668)</td><td><code>profShow</code>, <code>profPost</code>, <code>profPoll</code></td></tr>
+<tr><td>Cards (1669-1787)</td><td><code>cardTitle</code>, <code>cardFill</code>, <code>resultsPage</code>, <code>showCards</code></td></tr>
+<tr><td>Live mode (1788-1835)</td><td><code>livePoll</code></td></tr>
+<tr><td>Live director &amp; commentator page (1836-2121)</td><td><code>commPoll</code>, <code>commShow</code>, <code>commPlanFor</code>, <code>showVcr</code>, <code>checkRun</code>, <code>incidentsOf</code>, <code>incText</code>, <code>incLenText</code>, <code>commDirToggle</code>, <code>askView</code>, <code>commReplay</code>, <code>commReplayAs</code></td></tr>
+<tr><td>Yellows, event log and damage (2122-2288)</td><td><code>flagAt</code>, <code>showEvLog</code>, <code>dmgAt</code>, <code>showDamage</code>, <code>showFlags</code></td></tr>
+<tr><td>Track map (2289-2646)</td><td><code>buildMap</code>, <code>sizeMapBox</code>, <code>mapTransform</code>, <code>layoutMap</code>, <code>placeCar</code>, <code>carColour</code>, <code>buildInterp</code>, <code>gapOf</code>, <code>drawDot</code></td></tr>
+<tr><td>Flashes (2647-2744)</td><td><code>noteFlashes</code>, <code>flashColour</code>, <code>gapTrendColour</code>, <code>clearFlashes</code></td></tr>
+<tr><td>Render and transport (2745-3095)</td><td><code>render</code> (tower, remaining, focus bar, dots, progress), <code>frameIndexAt</code>, <code>seek</code>, <code>setPos</code>, <code>setPlaying</code>, <code>tick</code></td></tr>
+<tr><td>Follow rF2 (3096-3332)</td><td><code>followPoll</code>, <code>followGlide</code> (smooth motion up to 4 s past a reading), <code>setFollowing</code>, <code>showWarning</code>; keyboard handler</td></tr>
+<tr><td>Prefs (3333-3638)</td><td><code>prefs</code>, <code>savePrefs</code>, <code>applyPrefs</code>, <code>applyTextColours</code>, <code>bindPref</code></td></tr>
+<tr><td>Colour picker (3639-3760)</td><td><code>openPicker</code>, <code>pick</code>, <code>hexToHsl</code>, <code>hslToHex</code></td></tr>
+<tr><td>Replay remote (3761-3896)</td><td><code>rf2</code>, <code>rf2Send</code>, <code>rf2Jump</code>, <code>rf2Cmd</code>, <code>scrubRf2</code>, <code>rf2Seen</code>, <code>carOnRoad</code>, <code>watchOnRoad</code></td></tr>
+<tr><td>Race events (3897-4295)</td><td><code>evText</code>, <code>battleOk</code>, <code>buildEvents</code>, <code>buildDrivers</code>, <code>loopEvent</code>, <code>pickBest</code>, <code>reelPlan</code>, <code>markEvent</code>, <code>jumpToEvent</code></td></tr>
+<tr><td>Highlights (4296-4593)</td><td><code>directorPost</code>, <code>directorStart</code>, <code>directorStop</code>, <code>liveSettings</code>, <code>fetchLengths</code>, <code>showDirector</code>, <code>showCaption</code>, <code>showReel</code>, <code>markPlaying</code></td></tr>
+<tr><td>Director cameras (4594-4686)</td><td><code>camLoad</code>, <code>camSave</code>, <code>camDraw</code>, <code>camSeq</code></td></tr>
+<tr><td>Telemetry and trace (4687-4881)</td><td><code>renderTele</code>, <code>traceAdd</code>, <code>traceTick</code>, <code>traceCurve</code>, <code>drawTrace</code></td></tr>
+<tr><td>Export hooks (4882-5000)</td><td><code>window.skrRenderAt</code>, <code>skrPrepareForExport</code>, <code>skrApplyPrefs</code>, <code>skrSetFocus</code>, <code>setStageTransparent</code></td></tr>
+<tr><td>Layout (5001-5491)</td><td><code>adoptPositions</code>, <code>applyPositions</code>, <code>applyFill</code>, <code>clampInside</code>, panel drag handlers, reset layout</td></tr>
+<tr><td>Logo and start-up (5492-5672)</td><td><code>setLogo</code>, <code>applyLogo</code>, <code>settle</code>; Follow rF2 switched on last</td></tr>
+</table>
+
+<div class="part" id="recorder"><h1>Part 3 &#8212; The recorder plugin (rF2SkrRecorder.dll)</h1><p>The rFactor 2 plugin that records the race for the player: what it records, the file format, settings, building and installing.</p></div>
+<h2 id="recorder-rf2skrrecorder">rF2SkrRecorder</h2>
+<p>rF2SkrRecorder is a small rFactor 2 Internals plugin (a DLL). It records the timing of a session while the session runs and saves it to a <code>.skrrec</code> file. SkrHudPlayer reads these files to drive its broadcast overlay and replay director.</p>
+<p>Why it exists: when rFactor 2 plays a replay loaded from its replay browser, a plugin gets one scoring callback and then nothing. So the data is captured live, when the callbacks work, and played back from disk later.</p>
+<p>The plugin draws nothing and hooks nothing. It only uses data callbacks, so it can sit beside an overlay plugin (such as rF2SkrOverlay) and stay enabled all the time. The plugin name reported to the game is <code>rF2SkrRecorder - records sessions for replay-screen playback</code>.</p>
+
+<h2 id="recorder-what-it-records">What it records</h2>
+<h3 id="recorder-callbacks-used">Callbacks used</h3>
+<table>
+<tr><th>Callback</th><th>What the plugin does</th></tr>
+<tr><td><code>Startup</code></td><td>Opens the log, logs the game and recorder versions, loads the INI.</td></tr>
+<tr><td><code>StartSession</code></td><td>Resets state. If a file is still open (recording carried on after <code>EndSession</code>, or no <code>EndSession</code> came), it is closed, kept and paired with the replay. No file is created here.</td></tr>
+<tr><td><code>UpdateScoring</code> (about 5 Hz)</td><td>Opens the file on the first usable tick, writes roster records for new cars, then writes one frame. <code>WantsScoringUpdates</code> returns <code>true</code>; without it nothing is called.</td></tr>
+<tr><td><code>WantsTelemetryUpdates</code></td><td>Returns <code>2</code> (all vehicles) when <code>Enabled</code> and <code>RecordTyres</code> are on, otherwise <code>1</code> (player only). The game asks this repeatedly, so it follows the setting.</td></tr>
+<tr><td><code>UpdateTelemetry</code> (about 3000 calls/s across the field)</td><td>Only while a file is open and <code>RecordTyres</code> is on. Keeps each car's wheel surfaces and last impact for its next FrameCar. Writes a Damage record when a car's damage changes, and a Tyre record when its front or rear compound name changes.</td></tr>
+<tr><td><code>EndSession</code></td><td>A session shorter than <code>MinSessionSeconds</code> is closed and deleted. A longer one stays open and keeps recording (the last cars over the line, the cool-down) until the next <code>StartSession</code> or <code>Shutdown</code>, which close it once; by then rF2 has written the <code>.Vcr</code>, which it does only when it leaves the session. No new file is opened in between (that used to leave a stub file that took the replay's name), and if the clock goes back (the next session's scoring before its <code>StartSession</code>) the file is closed there.</td></tr>
+<tr><td><code>Shutdown</code></td><td>Closes and keeps any open file, ignoring the minimum length, so quitting mid-race keeps the race.</td></tr>
+<tr><td><code>Error</code></td><td>Logs the game's error message.</td></tr>
+</table>
+<p>All sessions are recorded: test day, practice, qualifying, warm-up and race. There is no session filter. A tick is skipped if there is no vehicle array or <code>mNumVehicles &lt;= 0</code>. Up to 128 cars per tick are copied (<code>kMaxCars</code>); more are truncated.</p>
+
+<h3 id="recorder-temporary-diagnostic-code">Temporary diagnostic code</h3>
+<p>The current build also contains a "replay diagnostic" (Plugin.cpp). It counts calls to <code>WantsToViewVehicle</code>, <code>WantsTelemetryUpdates</code>, <code>UpdateScoring</code> and <code>UpdateTelemetry</code>, logs the first 5 <code>WantsToViewVehicle</code> calls and then a <code>DIAG</code> summary at most every 5 seconds. <code>WantsToViewVehicle</code> always returns <code>0</code>, so it never moves a camera or sends a replay command. The code marks this block "TEMPORARY, DELETE ONCE ANSWERED".</p>
+
+<h3 id="recorder-file-life-cycle">File life cycle</h3>
+<ul>
+<li>A file is opened lazily on the first scoring frame of a session. A session that delivers nothing leaves nothing behind.</li>
+<li>Default folder: <code>&lt;rFactor 2&gt;\UserData\Log\SkrRecordings\</code>, worked out from the DLL path (<code>&lt;rF2&gt;\Bin64\Plugins\rF2SkrRecorder.dll</code>). Missing folders are created.</li>
+<li>Initial name: <code>&lt;track&gt;_&lt;kind&gt;_&lt;YYYYMMDD-HHMMSS&gt;.skrrec</code> (local time). Any track character other than <code>A-Z a-z 0-9 - _</code> becomes <code>_</code>; an empty track becomes <code>UnknownTrack</code>. Kind is <code>TestDay</code> (0), <code>Practice</code> (1-4), <code>Qualifying</code> (5-8), <code>Warmup</code> (9), <code>Race</code> (10-13), or <code>Session</code> otherwise.</li>
+<li><b>Discard rule:</b> on <code>EndSession</code>, if the session clock covered less than <code>MinSessionSeconds</code> (default 30) from the first frame to the last tick, the file is deleted. <code>Shutdown</code>, a new <code>StartSession</code> with a file still open, and a write failure all keep the file.</li>
+<li><b>Clean close:</b> writes an End record, then seeks back and patches <code>frameCount</code> and <code>durationSeconds</code> into the header.</li>
+<li><b>Pairing with the replay:</b> after closing, it finds the newest <code>*.Vcr</code> in <code>&lt;rF2&gt;\UserData\Replays\</code> written at or after the time the file was opened, and renames the recording to <code>&lt;replay base name&gt;.skrrec</code>. If that name is taken it tries <code>&lt;base&gt; (2).skrrec</code> up to <code>(99)</code>. If no replay is found or the rename fails, the recording keeps its timestamp name.</li>
+<li>If the file cannot be opened, recording is switched off for the rest of the game run (<code>Enabled</code> is set to false in memory), so it does not retry 5 times a second.</li>
+<li>If a frame write fails (for example, disk full), the file is closed and kept.</li>
+</ul>
+
+<h3 id="recorder-live-and-partial-files">Live and partial files</h3>
+<ul>
+<li>The file is opened with <code>_fsopen(path, "wb", _SH_DENYWR)</code>: others may read it while it is written, so SkrHudPlayer's live mode can follow a race in progress.</li>
+<li>Writes are buffered. The buffer is flushed every <code>FlushSeconds</code> (default 10, minimum 1), checked after each frame. A live reader can therefore lag by up to that long and may see a half-written record at the end.</li>
+<li>While writing, and in a file cut short by a crash, <code>frameCount</code> and <code>durationSeconds</code> are 0 and there is no End record. Readers should treat everything up to the last whole record as good.</li>
+<li>Scoring and telemetry run on different threads; one critical section guards the file so records never interleave.</li>
+</ul>
+
+<h2 id="recorder-the-skrrec-file-format">The .skrrec file format</h2>
+<p>Little-endian, packed (<code>#pragma pack(1)</code>), fixed-size structs. A 248-byte header, then a stream of tagged records. Each record has an 8-byte header giving its type and payload size, so unknown types can be skipped. Fields are only ever appended. Reserved fields are written as zero and must be ignored. Strings are fixed-size, NUL-padded ASCII.</p>
+<p>Format version (<code>kVersion</code>): <b>3</b>. Magic: the 8 bytes <code>SKRREC\0\0</code>, compared with <code>memcmp</code>.</p>
+
+<h3 id="recorder-fileheader-248-bytes">FileHeader (248 bytes)</h3>
+<table>
+<tr><th>Offset</th><th>Type</th><th>Field</th><th>Notes</th></tr>
+<tr><td>0</td><td>char[8]</td><td>magic</td><td><code>SKRREC\0\0</code></td></tr>
+<tr><td>8</td><td>uint32</td><td>version</td><td>3</td></tr>
+<tr><td>12</td><td>uint32</td><td>headerBytes</td><td>248; readers skip forward by this</td></tr>
+<tr><td>16</td><td>char[64]</td><td>trackName</td><td>from scoring <code>mTrackName</code></td></tr>
+<tr><td>80</td><td>char[64]</td><td>sessionName</td><td><code>Test Day</code>, <code>Practice</code>, <code>Qualifying</code>, <code>Warmup</code>, <code>Race</code> or <code>Session</code> (no number, despite the comment's "Practice 2" example)</td></tr>
+<tr><td>144</td><td>int32</td><td>session</td><td>rF2 id: 0 test, 1-4 practice, 5-8 qual, 9 warm-up, 10-13 race</td></tr>
+<tr><td>148</td><td>int32</td><td>reserved0</td><td>0</td></tr>
+<tr><td>152</td><td>double</td><td>startET</td><td>session ET at the first frame</td></tr>
+<tr><td>160</td><td>int64</td><td>startUnixTime</td><td>wall clock, <code>time(nullptr)</code></td></tr>
+<tr><td>168</td><td>char[16]</td><td>recorderVersion</td><td>e.g. <code>2026.12.01.2</code> (older files: <code>26.11.30.3</code>)</td></tr>
+<tr><td>184</td><td>uint32</td><td>frameCount</td><td>v3; written on clean close, else 0</td></tr>
+<tr><td>188</td><td>float</td><td>durationSeconds</td><td>v3; last ET minus startET, written on clean close, else 0</td></tr>
+<tr><td>192</td><td>uint32[14]</td><td>reserved</td><td>0</td></tr>
+</table>
+<p>The v3 fields were taken out of the reserved block, so the header size is the same in v1, v2 and v3.</p>
+
+<h3 id="recorder-recordheader-8-bytes">RecordHeader (8 bytes)</h3>
+<table>
+<tr><th>Type</th><th>Field</th></tr>
+<tr><td>uint32</td><td>type: 1 Roster, 2 Frame, 3 Tyre, 4 End, 5 Damage</td></tr>
+<tr><td>uint32</td><td>bytes: payload size after this header</td></tr>
+</table>
+
+<h3 id="recorder-roster-record-type-1-136-bytes">Roster record, type 1 (136 bytes)</h3>
+<p>Written once per car ID, the first time the ID is seen in scoring, before the frame that uses it. (The header comment says it is rewritten if the name changes; the code does not do this.)</p>
+<table>
+<tr><th>Offset</th><th>Type</th><th>Field</th><th>Source</th></tr>
+<tr><td>0</td><td>int32</td><td>id</td><td><code>mID</code> (slot id)</td></tr>
+<tr><td>4</td><td>int32</td><td>startPlace</td><td><code>mPlace</code> when first seen (grid slot in a race; where a late joiner appeared)</td></tr>
+<tr><td>8</td><td>char[32]</td><td>driverName</td><td><code>mDriverName</code></td></tr>
+<tr><td>40</td><td>char[64]</td><td>vehicleName</td><td><code>mVehicleName</code></td></tr>
+<tr><td>104</td><td>char[32]</td><td>carClass</td><td><code>mVehicleClass</code></td></tr>
+</table>
+
+<h3 id="recorder-tyre-record-type-3-56-bytes">Tyre record, type 3 (56 bytes)</h3>
+<p>Written from telemetry when a car's compound strings change (so the first one per car appears soon after it is seen). Raw names are stored, not a folded letter.</p>
+<table>
+<tr><th>Offset</th><th>Type</th><th>Field</th><th>Source</th></tr>
+<tr><td>0</td><td>double</td><td>et</td><td>telemetry <code>mElapsedTime</code></td></tr>
+<tr><td>8</td><td>int32</td><td>id</td><td><code>mID</code></td></tr>
+<tr><td>12</td><td>int32</td><td>reserved0</td><td>0</td></tr>
+<tr><td>16</td><td>char[20]</td><td>front</td><td><code>mFrontTireCompoundName</code></td></tr>
+<tr><td>36</td><td>char[20]</td><td>rear</td><td><code>mRearTireCompoundName</code></td></tr>
+</table>
+
+<h3 id="recorder-frame-record-type-2">Frame record, type 2</h3>
+<p>One per kept scoring tick. Payload = one FrameSession (48 bytes) followed by <code>numCars</code> FrameCar structs. Readers must work out the car stride from the record: <code>stride = (bytes - 48) / numCars</code>, read the prefix they understand, and step over the rest.</p>
+<table>
+<tr><th>Writer</th><th>FrameCar stride</th><th>Added</th></tr>
+<tr><td>format v1</td><td>108</td><td>base fields</td></tr>
+<tr><td>format v2</td><td>116</td><td><code>pathLateral</code></td></tr>
+<tr><td>recorder 26.11.30.3</td><td>124</td><td><code>posX</code>, <code>posZ</code></td></tr>
+<tr><td>recorder 26.11.30.4</td><td>132</td><td><code>trackEdge</code>, <code>surface</code></td></tr>
+<tr><td>recorder 2026.12.01.1 (still format v3)</td><td>140</td><td><code>impactET</code>, <code>impactMag</code></td></tr>
+<tr><td>recorder 2026.12.01.3 and .5</td><td>144, 152</td><td><code>unused1</code>, <code>unused2</code> (blank)</td></tr>
+</table>
+
+<h3 id="recorder-framesession-48-bytes">FrameSession (48 bytes)</h3>
+<table>
+<tr><th>Offset</th><th>Type</th><th>Field</th><th>Source / meaning</th></tr>
+<tr><td>0</td><td>double</td><td>currentET</td><td><code>mCurrentET</code></td></tr>
+<tr><td>8</td><td>double</td><td>endET</td><td><code>mEndET</code></td></tr>
+<tr><td>16</td><td>int32</td><td>maxLaps</td><td><code>mMaxLaps</code></td></tr>
+<tr><td>20</td><td>int32</td><td>session</td><td><code>mSession</code></td></tr>
+<tr><td>24</td><td>int32</td><td>numVehicles</td><td><code>mNumVehicles</code> as reported</td></tr>
+<tr><td>28</td><td>int32</td><td>numCars</td><td>FrameCars that follow (capped at 128)</td></tr>
+<tr><td>32</td><td>double</td><td>trackLength</td><td><code>mLapDist</code></td></tr>
+<tr><td>40</td><td>int32</td><td>leaderLaps</td><td>highest <code>mTotalLaps</code> in the field</td></tr>
+<tr><td>44</td><td>uint8</td><td>isRace</td><td>1 if session 10-13</td></tr>
+<tr><td>45</td><td>uint8</td><td>gamePhase</td><td><code>mGamePhase</code></td></tr>
+<tr><td>46</td><td>uint8</td><td>yellowFlagState</td><td><code>mYellowFlagState</code></td></tr>
+<tr><td>47</td><td>uint8</td><td>sectorYellow</td><td>bit 0/1/2 = sector 1/2/3 local yellow (<code>mSectorFlag[i] == 1</code>). Was reserved (0) in older files.</td></tr>
+</table>
+
+<h3 id="recorder-framecar-140-bytes-in-current-files">FrameCar (152 bytes in current files)</h3>
+<table>
+<tr><th>Offset</th><th>Type</th><th>Field</th><th>Source / meaning</th></tr>
+<tr><td>0</td><td>int32</td><td>id</td><td><code>mID</code></td></tr>
+<tr><td>4</td><td>int16</td><td>place</td><td><code>mPlace</code> (position)</td></tr>
+<tr><td>6</td><td>int16</td><td>startPlace</td><td>always 0; the grid slot is in the Roster record</td></tr>
+<tr><td>8</td><td>int16</td><td>totalLaps</td><td><code>mTotalLaps</code></td></tr>
+<tr><td>10</td><td>int16</td><td>numPitstops</td><td><code>mNumPitstops</code></td></tr>
+<tr><td>12</td><td>int16</td><td>numPenalties</td><td><code>mNumPenalties</code></td></tr>
+<tr><td>14</td><td>uint8</td><td>inPits</td><td><code>mInPits</code> as 0/1</td></tr>
+<tr><td>15</td><td>uint8</td><td>isPlayer</td><td><code>mIsPlayer</code> as 0/1</td></tr>
+<tr><td>16</td><td>int8</td><td>finishStatus</td><td>0 none, 1 finished, 2 DNF, 3 DQ</td></tr>
+<tr><td>17</td><td>uint8</td><td>pitState</td><td><code>mPitState</code> (rF2 SDK values)</td></tr>
+<tr><td>18</td><td>uint16</td><td>reserved0</td><td>0</td></tr>
+<tr><td>20</td><td>double</td><td>lapDist</td><td><code>mLapDist</code></td></tr>
+<tr><td>28</td><td>double</td><td>bestLap</td><td><code>mBestLapTime</code></td></tr>
+<tr><td>36</td><td>double</td><td>lastLap</td><td><code>mLastLapTime</code></td></tr>
+<tr><td>44</td><td>double</td><td>bestSector1</td><td><code>mBestSector1</code></td></tr>
+<tr><td>52</td><td>double</td><td>bestSector2</td><td><code>mBestSector2</code></td></tr>
+<tr><td>60</td><td>double</td><td>curSector1</td><td><code>mCurSector1</code></td></tr>
+<tr><td>68</td><td>double</td><td>curSector2</td><td><code>mCurSector2</code></td></tr>
+<tr><td>76</td><td>double</td><td>lapStartET</td><td><code>mLapStartET</code></td></tr>
+<tr><td>84</td><td>double</td><td>timeBehindNext</td><td><code>mTimeBehindNext</code></td></tr>
+<tr><td>92</td><td>double</td><td>timeBehindLeader</td><td><code>mTimeBehindLeader</code></td></tr>
+<tr><td>100</td><td>int32</td><td>lapsBehindNext</td><td><code>mLapsBehindNext</code></td></tr>
+<tr><td>104</td><td>int32</td><td>lapsBehindLeader</td><td><code>mLapsBehindLeader</code> (v1 ends here, 108)</td></tr>
+<tr><td>108</td><td>double</td><td>pathLateral</td><td><code>mPathLateral</code>, offset from the centre path (v2, 116)</td></tr>
+<tr><td>116</td><td>float</td><td>posX</td><td><code>mPos.x</code>, metres (26.11.30.3)</td></tr>
+<tr><td>120</td><td>float</td><td>posZ</td><td><code>mPos.z</code>, metres (26.11.30.3, 124)</td></tr>
+<tr><td>124</td><td>float</td><td>trackEdge</td><td><code>mTrackEdge</code>: distance from the centre path to the track edge on the car's side (26.11.30.4)</td></tr>
+<tr><td>128</td><td>uint8[4]</td><td>surface</td><td>Surface under each wheel (FL, FR, RL, RR), from telemetry: 0 dry, 1 wet, 2 grass, 3 dirt, 4 gravel, 5 kerb, 6 special, 255 no telemetry yet (26.11.30.4, 132)</td></tr>
+<tr><td>132</td><td>float</td><td>impactET</td><td><code>mLastImpactET</code>, from telemetry. A new value means a new hit (2026.12.01.1)</td></tr>
+<tr><td>136</td><td>float</td><td>impactMag</td><td><code>mLastImpactMagnitude</code>. 0/0 means no impact yet, or no telemetry (2026.12.01.1, 140)</td></tr>
+<tr><td>140</td><td>uint8[4]</td><td>unused1</td><td>Not used in this version: always 255 (2026.12.01.3, 144)</td></tr>
+<tr><td>144</td><td>float[2]</td><td>unused2</td><td>Not used in this version: always 0 (2026.12.01.5, 152)</td></tr>
+</table>
+<p>Flags are per session (<code>yellowFlagState</code>, <code>sectorYellow</code>); there are no per-car flag fields. Penalties are a count only.</p>
+
+<h3 id="recorder-end-record-type-4">End record, type 4</h3>
+<p>Empty payload (0 bytes). Marks a clean close. Its absence means the file was cut short.</p>
+
+<h3 id="recorder-damage-record-type-5-24-bytes">Damage record, type 5 (24 bytes)</h3>
+<p>Added in recorder 2026.12.01.2. Written from telemetry when a car's damage changes, so a car gets its first one only once it is damaged. Needs <code>RecordTyres</code>. Older readers skip it as an unknown type.</p>
+<table>
+<tr><th>Offset</th><th>Type</th><th>Field</th><th>Source / meaning</th></tr>
+<tr><td>0</td><td>double</td><td>et</td><td>telemetry <code>mElapsedTime</code></td></tr>
+<tr><td>8</td><td>int32</td><td>id</td><td><code>mID</code></td></tr>
+<tr><td>12</td><td>uint8[8]</td><td>dent</td><td><code>mDentSeverity</code> at 8 points around the car: 0 none, 1 some, 2 more</td></tr>
+<tr><td>20</td><td>uint8</td><td>wheelFlat</td><td>bits 0-3 = FL, FR, RL, RR flat (<code>mFlat</code>)</td></tr>
+<tr><td>21</td><td>uint8</td><td>wheelOff</td><td>bits 0-3 = FL, FR, RL, RR detached (<code>mDetached</code>)</td></tr>
+<tr><td>22</td><td>uint8</td><td>flags</td><td>bit 0 parts detached (<code>mDetached</code>), bit 1 overheating (<code>mOverheating</code>)</td></tr>
+<tr><td>23</td><td>uint8</td><td>reserved</td><td>0</td></tr>
+</table>
+<p>There is no reserved field between <code>id</code> and <code>dent</code>.</p>
+
+<h3 id="recorder-size">Size</h3>
+<p>About 8 + 48 + 152 &times; cars bytes per frame (the header comment still says 116), at about 5 frames per second, plus small Tyre and Damage records. The comment estimates about 24 MB for 30 minutes with 25 cars at the older stride; at 152 bytes it is about 35 MB.</p>
+
+<h2 id="recorder-settings-rf2skrrecorder-ini">Settings (rF2SkrRecorder.ini)</h2>
+<p>The INI sits beside the DLL. If it is missing at startup, a commented default file is written. All keys are in the <code>[Recorder]</code> section and are read once at <code>Startup</code>.</p>
+<table>
+<tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>Enabled</code></td><td>1</td><td>Master switch.</td></tr>
+<tr><td><code>OutputFolder</code></td><td>blank = <code>&lt;rF2&gt;\UserData\Log\SkrRecordings\</code></td><td>Where files go. A trailing backslash is added. Avoid folders that need elevation.</td></tr>
+<tr><td><code>MinSessionSeconds</code></td><td>30</td><td>Shorter sessions are deleted at <code>EndSession</code>. Clamped to &ge; 0.</td></tr>
+<tr><td><code>MinIntervalSeconds</code></td><td>0</td><td>Minimum session-clock gap between frames. 0 records every tick. A negative gap (clock restart) always records. Clamped to &ge; 0.</td></tr>
+<tr><td><code>FlushSeconds</code></td><td>10</td><td>Seconds between disk flushes. Clamped to &ge; 1.</td></tr>
+<tr><td><code>RecordTyres</code></td><td>1</td><td>Ask for all-car telemetry. Records tyre compounds, damage, wheel surfaces and impacts. With 0 none of these are recorded: surfaces stay 255, impacts 0, and there are no Tyre or Damage records. (The default INI's comment mentions tyres only.)</td></tr>
+</table>
+
+<h2 id="recorder-log-file">Log file</h2>
+<p><code>rF2SkrRecorder.log</code> is written beside the game exe (<code>Bin64</code>). The previous run's log is kept as <code>rF2SkrRecorder.prev.log</code>. Lines are time-stamped and written unbuffered. At session end it says why nothing was recorded, if so (disabled, no scoring callbacks, or no file opened).</p>
+
+<h2 id="recorder-version">Version</h2>
+<p><code>src/Version.h</code> defines <code>SKRREC_VERSION</code>, currently <code>"<span class="ver-rec">2026.12.01.5</span>"</code>. The format is <code>YYYY.MM.DD.N</code>, where N counts builds that day. The count is kept in <code>build\version_counter.txt</code> as the date and the number. It is generated by <code>tools/genversion.py</code> on each build and stored in each file header. <code>GetPluginVersion</code> returns 7 (the plugin API version, <code>InternalsPluginV07</code>), not the recorder version.</p>
+
+<h2 id="recorder-building">Building</h2>
+<p>Requirements:</p>
+<ul>
+<li>Visual Studio Build Tools with the C++ x64 toolset. <code>build.bat</code> calls the hard-coded path <code>C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat</code>; edit it if yours differs.</li>
+<li>Python on <code>PATH</code> (optional). If it is missing, the version stamp step fails and the previous <code>Version.h</code> is used.</li>
+<li>The rFactor 2 SDK headers <code>InternalsPlugin.hpp</code> and <code>PluginObjects.hpp</code>, which the public repository leaves out. Its <code>build.bat</code> uses the first folder holding both: <code>RF2_SDK_DIR</code> if set, the default Steam folder <code>rFactor 2\Support\Tools\Plugins</code>, then the repository's <code>sdk</code> folder.</li>
+</ul>
+<p>Run <code>build.bat</code>. It compiles <code>Plugin.cpp</code>, <code>Config.cpp</code>, <code>Recorder.cpp</code> and <code>Log.cpp</code> with <code>cl.exe /EHsc /std:c++17 /LD /O2</code>, links <code>user32.lib</code>, and writes <code>build\rF2SkrRecorder.dll</code>. The daily build counter is kept in <code>build\version_counter.txt</code>.</p>
+
+<h2 id="recorder-installing">Installing</h2>
+<ol>
+<li>Copy <code>rF2SkrRecorder.dll</code> to <code>&lt;rFactor 2&gt;\Bin64\Plugins\</code>. The default output folder depends on it being exactly there.</li>
+<li>Start rFactor 2. It should list the plugin in <code>UserData\player\CustomPluginVariables.JSON</code>; make sure it is enabled (<code>" Enabled": 1</code>) and restart if needed. (This is standard rF2 behaviour; the repository itself does not document it.)</li>
+<li>On first start the plugin writes <code>rF2SkrRecorder.ini</code> beside the DLL. If <code>Plugins</code> is not writable, it logs this and uses built-in defaults.</li>
+<li>Drive or host a session. Recordings appear in <code>UserData\Log\SkrRecordings\</code>.</li>
+</ol>
+
+<h2 id="recorder-tools">Tools</h2>
+<ul>
+<li><code>tools/genversion.py</code> &ndash; writes <code>src/Version.h</code> as <code>YYYY.MM.DD.N</code>. Only rewrites the header when the text changes.</li>
+<li><code>tools/dumprec.py</code> &ndash; prints a summary of a recording: version, track, session, frame count and rate, roster, tyre changes, clean end, unknown records. Usage: <code>python dumprec.py file.skrrec</code>, add <code>--frames 5</code> for the first frames or <code>--at 1234.5</code> for the frame nearest an ET. Note: it hard-codes the 108-byte v1 car stride, so car rows in current (140-byte) files are misread, and Damage records are listed as unknown type 5. The player's <code>skrrec.py</code> reads the stride correctly.</li>
+</ul>
+
+<h2 id="recorder-code-map">Code map</h2>
+<table>
+<tr><th>File</th><th>Role</th></tr>
+<tr><td><code>src/Plugin.cpp</code></td><td>rF2 entry points and exports; the <code>InternalsPluginV07</code> class that forwards callbacks to <code>Recorder</code>; telemetry scope; temporary replay diagnostic.</td></tr>
+<tr><td><code>src/Recorder.h/.cpp</code></td><td>Session state, file open/close, naming, discard rule, roster/frame/tyre/damage writing, wheel surfaces and impacts from telemetry, recording on after <code>EndSession</code>, flushing, header patching, pairing with the <code>.Vcr</code> replay.</td></tr>
+<tr><td><code>src/RecordFormat.h</code></td><td>The on-disk structs and record types, with size <code>static_assert</code>s. Meant to be shared byte-for-byte with the playback side.</td></tr>
+<tr><td><code>src/Config.h/.cpp</code></td><td>INI defaults, default-file writing, reading and clamping.</td></tr>
+<tr><td><code>src/Log.h/.cpp</code></td><td>Unbuffered, thread-safe file logger with one previous generation.</td></tr>
+<tr><td><code>src/Version.h</code></td><td>Generated version string.</td></tr>
+<tr><td><code>InternalsPlugin.hpp</code>, <code>PluginObjects.hpp</code></td><td>The rFactor 2 SDK headers. Studio 397's and proprietary, so not in the public repository (see "Building").</td></tr>
+<tr><td><code>build.bat</code></td><td>Build script.</td></tr>
+<tr><td><code>tools/</code></td><td>Version generator and recording dumper.</td></tr>
+</table>
+
+<h2 id="licence">Licence</h2>
+<p>SkrHudPlayer and rF2SkrRecorder are free software: you can redistribute them and/or modify them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3. They are distributed in the hope that they will be useful, but WITHOUT ANY WARRANTY. See the <code>LICENSE</code> file for details. rFactor 2 is a trademark of its owners; this project is not affiliated with them.</p>
+</main>
+<script id="dockit">
+(function () {
+  'use strict';
+  var main = document.querySelector('main');
+  if (!main || document.getElementById('side')) return;
+  var root = document.documentElement, body = document.body;
+  var subClosed = body.getAttribute('data-sub') === 'closed';
+  try { var th = localStorage.getItem('skrdoc-theme'); if (th) root.setAttribute('data-theme', th); } catch (e) {}
+
+  var used = {};
+  document.querySelectorAll('[id]').forEach(function (e) { used[e.id] = 1; });
+  function slug(t) {
+    var b = (t || 'section').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section', s = b, n = 2;
+    while (used[s]) s = b + '-' + n++;
+    used[s] = 1; return s;
+  }
+
+  // Group a heading and the siblings after it into <section class=cls>.
+  function group(container, tag, cls, stop) {
+    var kids = Array.prototype.slice.call(container.children), out = [];
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].tagName !== tag) continue;
+      var h = kids[i], sec = document.createElement('section'), bd = document.createElement('div');
+      sec.className = cls; bd.className = cls + '-body';
+      container.insertBefore(sec, h); sec.appendChild(h); sec.appendChild(bd);
+      var j = i + 1;
+      while (j < kids.length && kids[j].tagName !== tag && !(stop && stop(kids[j]))) bd.appendChild(kids[j++]);
+      i = j - 1;
+      if (!h.id) h.id = slug(h.textContent);
+      var b = document.createElement('button'); b.className = 'tog'; b.type = 'button';
+      while (h.firstChild) b.appendChild(h.firstChild);
+      h.appendChild(b);
+      var a = document.createElement('a'); a.className = 'anchor'; a.href = '#' + h.id; a.textContent = '#';
+      a.title = 'Link to this section'; a.setAttribute('aria-label', 'Link to this section'); h.appendChild(a);
+      b.addEventListener('click', (function (s) { return function () { setOpen(s, !s.classList.contains('open')); }; })(sec));
+      out.push(sec);
+    }
+    return out;
+  }
+  function setOpen(s, on) {
+    s.classList.toggle('open', on);
+    s.firstElementChild.firstElementChild.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+
+  var secs = group(main, 'H2', 'sec', function (e) { return e.tagName === 'H1' || e.classList.contains('part'); });
+  var subs = [];
+  secs.forEach(function (s) { subs = subs.concat(group(s.lastElementChild, 'H3', 'sub')); });
+  secs.forEach(function (s) { setOpen(s, false); });
+  subs.forEach(function (s) { setOpen(s, !subClosed); });
+
+  // The old in-page contents list gives way to the sidebar.
+  secs.forEach(function (s) {
+    if (/^contents$/i.test(s.firstElementChild.textContent.replace('#', '').trim())) s.classList.add('side-hidden');
+  });
+  document.querySelectorAll('main > ul.toc').forEach(function (e) { e.classList.add('side-hidden'); });
+  secs = secs.filter(function (s) { return !s.classList.contains('side-hidden'); });
+
+  // Toolbar.
+  var tools = document.createElement('div'); tools.id = 'tools';
+  tools.innerHTML = '<button id="menuBtn" type="button">&#9776; Contents</button>' +
+    '<input id="q" type="search" placeholder="Search this page  ( / )" aria-label="Search this page" autocomplete="off">' +
+    '<button id="openAll" type="button">Expand all</button><button id="closeAll" type="button">Collapse all</button>' +
+    '<button id="theme" type="button"></button><span id="hits" aria-live="polite"></span>';
+  var firstSec = secs[0] || null;
+  var anchorEl = main.querySelector('.part') || main.querySelector('ul.toc') || (firstSec);
+  main.insertBefore(tools, anchorEl);
+
+  // Sidebar.
+  var side = document.createElement('nav'); side.id = 'side'; side.setAttribute('aria-label', 'Contents');
+  var h1 = main.querySelector('h1'), title = h1 ? h1.childNodes[0].textContent.trim() : document.title;
+  var vp = main.querySelector('.ver-player'), vr = main.querySelector('.ver-rec');
+  var html = '<div class="ttl">' + title + ' ' + (/readme/i.test(document.title) ? 'README' : 'guide') + '</div>' +
+    '<div class="ver">' + (vp ? 'version ' + vp.textContent : '') + (vr ? ' &#183; recorder ' + vr.textContent : '') + '</div><ul>';
+  var links = [];
+  Array.prototype.forEach.call(main.children, function (el) {
+    if (el.classList.contains('part')) {
+      var t = el.querySelector('h1'); t = t ? t.textContent.replace(/^Part\s*(\d+)\s*\W+\s*/, '$1 · ') : '';
+      html += '<li class="grp"><a href="#' + el.id + '">' + t + '</a></li>';
+    } else if (el.tagName === 'SECTION' && el.classList.contains('sec') && !el.classList.contains('side-hidden')) {
+      var h = el.firstElementChild;
+      html += '<li><a href="#' + h.id + '">' + h.firstElementChild.textContent + '</a>';
+      var ss = el.lastElementChild.querySelectorAll(':scope > section.sub > h3');
+      if (ss.length) {
+        html += '<ul>';
+        ss.forEach(function (x) { html += '<li><a href="#' + x.id + '">' + x.firstElementChild.textContent + '</a></li>'; });
+        html += '</ul>';
+      }
+      html += '</li>';
+    }
+  });
+  side.innerHTML = html + '</ul>';
+  body.insertBefore(side, body.firstChild);
+  var scrim = document.createElement('div'); scrim.id = 'scrim'; body.appendChild(scrim);
+  var top = document.createElement('button'); top.id = 'toTop'; top.type = 'button'; top.textContent = '↑ Top';
+  body.appendChild(top);
+  body.classList.add('has-side');
+  links = Array.prototype.slice.call(side.querySelectorAll('a'));
+
+  function openTo(el) {
+    for (var p = el; p && p !== main; p = p.parentElement)
+      if (p.tagName === 'SECTION') setOpen(p, true);
+    if (el.tagName === 'H2' || el.tagName === 'H3') setOpen(el.parentElement, true);
+  }
+  function go(id, smooth) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    openTo(el);
+    el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a) return;
+    var id = decodeURIComponent(a.getAttribute('href').slice(1));
+    if (!document.getElementById(id)) return;
+    e.preventDefault();
+    body.classList.remove('side-open');
+    go(id, true);
+    try { history.replaceState(null, '', '#' + id); } catch (x) {}
+  });
+  window.addEventListener('hashchange', function () { go(decodeURIComponent(location.hash.slice(1)), true); });
+
+  // Sidebar follows the reader.
+  var heads = Array.prototype.slice.call(main.querySelectorAll('section.sec > h2, section.sub > h3, .part'));
+  var ticking = false;
+  function spy() {
+    ticking = false;
+    var cur = null;
+    for (var i = 0; i < heads.length; i++) {
+      var h = heads[i];
+      if (!h.offsetParent) continue;
+      if (h.getBoundingClientRect().top < 110) cur = h; else break;
+    }
+    links.forEach(function (a) { a.classList.remove('active'); });
+    side.querySelectorAll('li.cur').forEach(function (l) { l.classList.remove('cur'); });
+    if (cur) {
+      var a = side.querySelector('a[href="#' + cur.id + '"]');
+      if (a) {
+        a.classList.add('active');
+        var li = a.closest('#side > ul > li') || a.parentElement;
+        li.classList.add('cur');
+        var r = a.getBoundingClientRect(), sr = side.getBoundingClientRect();
+        if (r.top < sr.top + 40 || r.bottom > sr.bottom - 40) side.scrollTop += r.top - sr.top - sr.height / 3;
+      }
+    }
+    top.classList.toggle('show', window.scrollY > 600);
+  }
+  window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(spy); } }, { passive: true });
+
+  // Buttons.
+  document.getElementById('menuBtn').onclick = function () { body.classList.toggle('side-open'); };
+  scrim.onclick = function () { body.classList.remove('side-open'); };
+  document.getElementById('openAll').onclick = function () { secs.concat(subs).forEach(function (s) { setOpen(s, true); }); spy(); };
+  document.getElementById('closeAll').onclick = function () { secs.concat(subs).forEach(function (s) { setOpen(s, false); }); spy(); };
+  top.onclick = function () { window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  var themeBtn = document.getElementById('theme');
+  function themeLabel() { themeBtn.textContent = root.getAttribute('data-theme') === 'light' ? 'Dark' : 'Light'; }
+  themeBtn.onclick = function () {
+    var t = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    root.setAttribute('data-theme', t); themeLabel();
+    try { localStorage.setItem('skrdoc-theme', t); } catch (e) {}
+  };
+  themeLabel();
+
+  // Search.
+  var q = document.getElementById('q'), hits = document.getElementById('hits'), saved = null, marks = [], mi = -1, timer = 0;
+  function clearMarks() {
+    marks.forEach(function (m) { var p = m.parentNode; if (!p) return; p.replaceChild(document.createTextNode(m.textContent), m); p.normalize(); });
+    marks = []; mi = -1;
+  }
+  function markIn(scope, term) {
+    var w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) { return n.parentNode.closest('script,style,button.tog,.anchor') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
+    }), nodes = [], n;
+    while ((n = w.nextNode())) nodes.push(n);
+    nodes.forEach(function (node) {
+      var t = node.nodeValue, lo = t.toLowerCase(), i = lo.indexOf(term);
+      if (i < 0 || marks.length > 400) return;
+      var frag = document.createDocumentFragment(), last = 0;
+      while (i >= 0) {
+        frag.appendChild(document.createTextNode(t.slice(last, i)));
+        var m = document.createElement('mark'); m.className = 'hit'; m.textContent = t.slice(i, i + term.length);
+        frag.appendChild(m); marks.push(m);
+        last = i + term.length; i = lo.indexOf(term, last);
+      }
+      frag.appendChild(document.createTextNode(t.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
+  function search() {
+    clearMarks();
+    var term = q.value.trim().toLowerCase(), all = secs.concat(subs);
+    if (!term) {
+      all.forEach(function (s) { s.classList.remove('nomatch'); });
+      if (saved) { all.forEach(function (s, i) { setOpen(s, saved[i]); }); saved = null; }
+      hits.textContent = ''; spy(); return;
+    }
+    if (!saved) saved = all.map(function (s) { return s.classList.contains('open'); });
+    var nsec = 0;
+    secs.forEach(function (s) {
+      var hit = s.textContent.toLowerCase().indexOf(term) >= 0;
+      s.classList.toggle('nomatch', !hit); setOpen(s, hit);
+      if (hit) nsec++;
+    });
+    subs.forEach(function (s) {
+      var hit = s.textContent.toLowerCase().indexOf(term) >= 0;
+      var headHit = s.closest('section.sec').firstElementChild.textContent.toLowerCase().indexOf(term) >= 0;
+      s.classList.toggle('nomatch', !hit && !headHit); setOpen(s, hit);
+    });
+    secs.forEach(function (s) { if (!s.classList.contains('nomatch')) markIn(s, term); });
+    hits.textContent = nsec ? (marks.length + (marks.length > 400 ? '+' : '') + ' matches in ' + nsec + ' section' + (nsec > 1 ? 's' : '') + ' — Enter for the next') : 'No matches';
+    spy();
+  }
+  q.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(search, 160); });
+  q.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { q.value = ''; search(); q.blur(); }
+    if (e.key === 'Enter' && marks.length) {
+      e.preventDefault();
+      if (mi >= 0) marks[mi].classList.remove('cur');
+      mi = (mi + (e.shiftKey ? marks.length - 1 : 1)) % marks.length;
+      marks[mi].classList.add('cur');
+      marks[mi].scrollIntoView({ block: 'center' });
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === '/' && document.activeElement !== q && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); }
+  });
+
+  // Start: open what the link points at, else the first section.
+  var h = decodeURIComponent(location.hash.slice(1));
+  if (h && document.getElementById(h)) setTimeout(function () { go(h, false); }, 0);
+  else if (secs[0]) setOpen(secs[0], true);
+  window.addEventListener('beforeprint', function () { secs.concat(subs).forEach(function (s) { setOpen(s, true); }); });
+  spy();
+})();
+</script>
+</body>
+</html>
