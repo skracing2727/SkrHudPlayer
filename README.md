@@ -26,7 +26,8 @@ Because it runs behind the race, it already knows what is coming. When two thing
 - **Live director**: follows a race about two minutes behind and replays overlapping incidents, so nothing is missed. It sends nothing to rFactor 2 while you are driving or have a car in an online race. You can still spectate online races.
 - **Live Director & Commentator page**: a page for the commentator showing what is coming next, the race so far, and filters. Click any event to have it shown next, trackside, onboard or both.
 - **Finished races without the plugin**: timing is rebuilt from rFactor 2's own `.Vcr` replay.
-- **2 GB replay warning**: rFactor 2 crashes when it reads a replay past 2 GB. Both pages show the replay's size and the time left, and the director stops before the limit.
+- **Replay splitter for the 2 GB crash**: rFactor 2 crashes when it reads a replay past 2 GB, so a long race's replay cannot be watched whole. *Split replay...* in the start window cuts it, and its recording, into pieces under 1900 MB that each play on their own in rF2.
+- **2 GB replay warning**: while a race runs, both pages show the replay's size and the time left, and the live director stops before the limit.
 
 ## Download and install
 
