@@ -196,6 +196,7 @@ def rf2_dirs(status=None):
 RECDIR, REPLAYDIR, SVGDIR = '', '', ''
 SERVER_XML = None      # the server results file picked for this race, if any
 PAIRED_VCR = None      # the race's replay file, when there is one
+REPLAY_SRC = None      # the replay a race was read from, when read from one
 
 
 # Two different directories once this is packed into an exe, and confusing
@@ -608,7 +609,7 @@ def race_label(entry):
 
 
 # Shown in the start-up window's title. Bump on every build: YY.MM.DD.n.
-VERSION = '2026.12.04.3'
+VERSION = '2026.12.06.37'
 
 
 OVERLAYS = (('skr', 'SKR HUD -- SkrHudPlayer\'s own tower, battle bar and map'),
@@ -866,6 +867,7 @@ def live_feed(path, decimate, every=6.0):
                     exporter.LIVE = live
                     exporter.EVENTS = live['events']
                     exporter.DRIVERS = drivers
+                    exporter.ROSTER = live.get('roster') or {}
                     race['config'] = exporter.load_cameras() or {}
                     director.RACE.update(race)
             except Exception as e:
@@ -2199,7 +2201,7 @@ def ensure_admin(args):
 # work/replaycache, keyed by the replay's path, size and date and by what
 # was read. Bump REPLAY_CACHE_VERSION when the decoder's output changes.
 
-REPLAY_CACHE_VERSION = 2            # 2: frames as vcrdecode.Frames (arrays), not dicts
+REPLAY_CACHE_VERSION = 5            # 2: frames as vcrdecode.Frames (arrays), not dicts
 
 
 def replay_cached(kind, vcr, fn, extra=''):
@@ -2250,7 +2252,7 @@ def _summary_file(path):
         if p:
             st = os.stat(p)
             parts.append('%s|%d|%d' % (os.path.abspath(p).lower(), st.st_size, int(st.st_mtime)))
-    key = '|'.join(parts + [VERSION])
+    key = '|'.join(parts + [VERSION, 'contact10-1'])
     d = os.path.join(HERE, 'work', 'racecache')
     return key, os.path.join(d, hashlib.sha1(key.encode('utf-8', 'replace')).hexdigest() + '.json')
 
@@ -2292,6 +2294,7 @@ def race_summary(path):
         def stage(self, *a, **k): pass
         def update(self, *a, **k): pass
         def __getattr__(self, name): return lambda *a, **k: None
+        def __call__(self, *a, **k): return None   # read_replay calls it too
 
     was = IMPACTS
     try:
@@ -2317,9 +2320,14 @@ def race_summary(path):
 def read_replay(vcr, progress):
     """Timing rebuilt from a .Vcr, as a recording-shaped dict, or SystemExit
     with a reason a person can act on."""
+    global REPLAY_SRC
+    REPLAY_SRC = vcr
     import vcrdecode        # numpy: loaded only when a replay is really read
     try:
-        return replay_cached('timing', vcr, lambda: vcrdecode.decode(vcr, progress=progress))
+        rec = replay_cached('timing', vcr, lambda: vcrdecode.decode(vcr, progress=progress))
+        if isinstance(rec, dict) and not rec.get('lights'):
+            rec['lights'] = replay_lights(vcr)
+        return rec
     except Cancelled:
         raise
     except ValueError as e:
@@ -2327,6 +2335,76 @@ def read_replay(vcr, progress):
     except Exception as e:
         raise SystemExit('could not read the timing from %s (%s: %s)'
                          % (os.path.basename(vcr), type(e).__name__, e))
+
+
+def replay_lights(vcr):
+    """rF2's start lights from the replay, in the recorder's shape
+    [{'et', 'frame', 'reds', 'phase'}]: the session record id 255, class 1
+    type 10 (0x2d/0x14), 3 bytes, byte 0 = rF2's start-light frame. Checked
+    12 Dec 2026 on Mount Panorama R1 1 against the recorder's mStartLight:
+    frames 1-5 at 63, 64, 65, 66, 67 s in both, 6 (green) at 69.42 in the
+    replay and 69.6 (next scoring frame) in the recorder. Reads only up to
+    the first green. [] when none is found."""
+    return replay_cached('lights', vcr, lambda: _replay_lights(vcr))
+
+
+def _replay_lights(vcr):
+    import gzip, vcrdecode
+    try:
+        head = vcrdecode.load_head(vcr, 64 << 20)
+        info, start = vcrdecode.parse_header(head)
+    except Exception:
+        return []
+    seen = []
+    try:
+        with gzip.open(vcr, 'rb') as f:
+            f.read(start)
+            buf, pos, eof = b'', 0, False
+            while True:
+                if len(buf) - pos < 4096 and not eof:
+                    b = f.read(8 << 20)
+                    eof = not b
+                    buf, pos = buf[pos:] + b, 0
+                if len(buf) - pos < 6:
+                    break
+                t, cnt = vcrdecode.TICK.unpack_from(buf, pos)
+                pos += 6
+                for _ in range(cnt):
+                    if len(buf) - pos < 5:
+                        break
+                    cid, b1, b2, b3 = buf[pos], buf[pos + 1], buf[pos + 2] & 0x7F, (buf[pos + 3] & 0xF8) | 5
+                    ln = b1 | ((b2 & 1) << 8)
+                    p = pos + 5
+                    if len(buf) - p < ln:
+                        break
+                    if cid == 255 and b3 == 0x2d and b2 == 0x14 and ln == 3:
+                        seen.append((t, buf[p]))
+                    pos = p + ln
+                if any(fr > 5 for _, fr in seen) or t > 3600:
+                    break
+    except Exception:
+        pass
+    # Only a standing start's sequence counts: frames rising 1, 2, ... one
+    # after another (each within 3 s) and ending just before the green (6).
+    # A rolling start never steps through them (Spa 24h part 1: frame 1 for
+    # 93 s, then 0, then 6): no reds, and the page counts down instead.
+    g = next((i for i, (_, fr) in enumerate(seen) if fr > 5), None)
+    if g is None:
+        return []
+    run, i, want = [], g - 1, None
+    while i >= 0:
+        t, fr = seen[i]
+        if fr == 0 or (want is not None and fr != want) or (run and run[0][0] - t > 3.0):
+            break
+        if not run or fr < run[0][1]:
+            run.insert(0, (t, fr))
+            want = fr - 1 if fr > 1 else -1
+        i -= 1
+    if not run or run[0][1] != 1:
+        return []
+    reds = run[-1][1]
+    return [{'et': round(t, 2), 'frame': fr, 'reds': reds, 'phase': 4} for t, fr in run] + \
+           [{'et': round(seen[g][0], 2), 'frame': seen[g][1], 'reds': reds, 'phase': 5}]
 
 
 FIELDS = ['id', 'place', 'laps', 'pits', 'inPits', 'isPlayer',
@@ -2591,6 +2669,18 @@ def _time_losses_car(cid, et, laps, d, pit, ls, ph, fs, place, L, edges, span, o
 
 
 PIT_MARGIN = 25.0
+PIT_SPAN = None        # (entry, exit) lap distance of the pit lane, from the track's AIW
+def outside_pit_lane(d):
+    """True when lap distance d is on a stretch of track the pit lane does
+    not run beside (PIT_SPAN, with 40 m spare): a car there has left it."""
+    if not PIT_SPAN:
+        return False
+    a, b = PIT_SPAN
+    m = 40.0
+    inside = (d >= a - m or d <= b + m) if a > b else (a - m <= d <= b + m)
+    return not inside
+PIT_LANE_MAX = 1500.0  # m: no pit lane is longer; driven further, the car is out
+STOPPED_M = 15.0     # m in 6 s: a car moving less is standing still
 PASS_PIT = 20.0      # s: a pass this near either car's pit visit is pit traffic
 BATTLE_GAP = 0.3      # s between two cars on the road: a battle (default)
 # Every gap the page offers: the battles are worked out for each, so the
@@ -2726,6 +2816,26 @@ WALL_JOIN = 3.0               # s: one car's object hits this close are one
 DAMAGE_PARTS = ['front-left wheel', 'front-right wheel', 'rear-left wheel',
                 'rear-right wheel', 'front wing', 'rear wing'] + ['debris'] * 12
 IMPACT_NEAR = 5.5             # m: another car this close at a hit is the one it hit
+
+# rF2's contact record (class 1 type 6: 0x25/0x0c, 10 bytes; bytes 6-9 a f32
+# timestamp = the replay time). Checked 11-12 Dec 2026 against what the user
+# watched in Mount Panorama R1 1 (BMW M2 G87, ~50 moments):
+#   * two cars whose records carry the SAME timestamp bytes hit each other;
+#   * a record with no partner and no car within IMPACT_NEAR is a wall/object;
+#     no partner but a car that close: a contact the other car has no record of;
+#   * byte 0 = side of the car hit (right / left), byte 2 = front to rear.
+# Only the bands seen in those checks are named; any other value is kept raw.
+# Light taps can leave no record at all, so no record is not "no contact".
+CONTACT_SIDE_BANDS = ((31, 35, 'right'), (52, 64, 'centre'), (75, 87, 'left'))  # centre: agreed 12 Dec 2026 (rear-end hits 60, 62, 64, 52)
+CONTACT_LONG_BANDS = ((3, 4, 'front'), (50, 60, 'side'), (120, 124, 'rear'))
+
+
+def contact_where(b0, b2):
+    """[byte 0, byte 2, label or None] for one car's contact record."""
+    side = next((n for lo, hi, n in CONTACT_SIDE_BANDS if lo <= b0 <= hi), None)
+    pos = next((n for lo, hi, n in CONTACT_LONG_BANDS if lo <= b2 <= hi), None)
+    label = ' '.join(x for x in (side, pos) if x) or None
+    return [b0, b2, label]
 
 
 def recorder_impacts(frames):
@@ -2876,6 +2986,8 @@ def _replay_impacts(vcr, roster):
     out, tick = [], vcrdecode.TICK
     REPLAY_DAMAGE.clear()
     now = {}
+    where = {}                   # replay slot -> (x, z) at its last car record
+    recs = []                    # 10-byte contact records: (t, slot, bytes, nearest slot, m)
     try:
         while o + 6 <= len(d):
             t, cnt = tick.unpack_from(d, o)
@@ -2890,16 +3002,45 @@ def _replay_impacts(vcr, roster):
                     if bits != now.get(cid, 0):
                         REPLAY_DAMAGE.setdefault(slot[cid], []).append((t, bits))
                     now[cid] = bits
+                    x, z = struct.unpack_from('<f', d, p + 41)[0], struct.unpack_from('<f', d, p + 49)[0]
+                    if abs(x) < 1e5 and abs(z) < 1e5:
+                        where[cid] = (x, z)
                 elif cid != 255 and b3 == 0x45 and b2 == 0x22 and ln == 33:
                     a, other = slot.get(cid), d[p + 32]
                     if a is not None:
                         if other in IMPACT_OBJECTS:
-                            out.append((t, a, None))
+                            out.append((t, a, None, None))
                         elif other != cid and slot.get(other) is not None:
-                            out.append((t, a, slot[other]))
+                            out.append((t, a, slot[other], None))
+                elif cid != 255 and b3 == 0x25 and b2 == 0x0c and ln == 10 and slot.get(cid) is not None:
+                    near, best = None, IMPACT_NEAR
+                    me = where.get(cid)
+                    if me:
+                        for s2, q in where.items():
+                            if s2 != cid and slot.get(s2) is not None:
+                                dd = ((q[0] - me[0]) ** 2 + (q[1] - me[1]) ** 2) ** 0.5
+                                if dd < best:
+                                    near, best = s2, dd
+                    recs.append((t, cid, bytes(d[p:p + 10]), near))
                 o = p + ln
     except (IndexError, struct.error):
         pass                     # a torn last tick: everything before it stands
+    # The contact records: same timestamp bytes = the two cars hit each other.
+    from collections import defaultdict
+    by_ts = defaultdict(set)
+    for t, cid, b, near in recs:
+        by_ts[b[6:10]].add(cid)
+    for t, cid, b, near in recs:
+        w = {slot[cid]: contact_where(b[0], b[2]) + [b.hex()]}
+        partners = [s for s in by_ts[b[6:10]] if s != cid]
+        if partners:
+            other = near if near in partners else partners[0]
+            out.append((t, slot[cid], slot[other], w))
+        elif near is not None:
+            out.append((t, slot[cid], slot[near], w))
+        else:
+            out.append((t, slot[cid], None, w))
+    out.sort(key=lambda x: x[0])
     return out
 
 
@@ -3085,46 +3226,51 @@ def _with_impacts(frames, found, impacts):
         return f, {c['id']: c for c in f['cars']}
 
     pairs, walls = [], []
-    for t, a, b in sorted(impacts, key=lambda x: x[0]):
+    for t, a, b, *w in sorted(impacts, key=lambda x: x[0]):
+        w = w[0] if w and w[0] else {}
         f, cars = at(t)
         if f['gamePhase'] != 5 or a not in cars:
             continue
         if b is None:
             if walls and walls[-1][1] == a and t - walls[-1][4] <= WALL_JOIN:
                 walls[-1][4] = t
+                for k, v in w.items():
+                    walls[-1][5].setdefault(k, v)
             else:
                 c = cars[a]
-                walls.append([t, a, c['place'], c['laps'] + 1, t])
+                walls.append([t, a, c['place'], c['laps'] + 1, t, dict(w)])
             continue
         if b not in cars:
             continue
         key = frozenset((a, b))
-        if pairs and any(k == key and t - last <= CONTACT_JOIN for k, _, last in pairs[-8:]):
+        if pairs and any(k == key and t - last <= CONTACT_JOIN for k, _, last, _w in pairs[-8:]):
             for p in pairs[-8:]:
                 if p[0] == key and t - p[2] <= CONTACT_JOIN:
                     p[2] = t
+                    for k, v in w.items():
+                        p[3].setdefault(k, v)
             continue
-        pairs.append([key, t, t])
+        pairs.append([key, t, t, dict(w)])
 
     out = list(found)
-    for key, t, _ in pairs:
+    for key, t, _, w in pairs:
         a, b = tuple(key)
         hit = [i for i, o in enumerate(out)
                if frozenset((o[1], o[2])) == key and abs(o[0] - t) <= CONTACT_JOIN]
         if hit:
             o = out[hit[0]]
-            out[hit[0]] = (t,) + tuple(o[1:6]) + (True,)
+            out[hit[0]] = (t,) + tuple(o[1:6]) + (True, w or None)
             continue
         f, cars = at(t)
         ca, cb = cars[a], cars[b]
         if (ca['laps'] * L + ca['lapDist']) > (cb['laps'] * L + cb['lapDist']):
             a, b, ca, cb = b, a, cb, ca          # a: the car behind
         how = 'side' if abs(ca['lateral'] - cb['lateral']) > 1.5 else 'rear'
-        out.append((t, a, b, cb['place'], cb['laps'] + 1, how, True))
+        out.append((t, a, b, cb['place'], cb['laps'] + 1, how, True, w or None))
     # A car's 'object' hit in the same moment as a contact is that contact
     # (rF2 logs the car hit as an object for one of the two, now and then).
     touched = [(o[0], c) for o in out for c in (o[1], o[2])]
-    walls = [(w[0], w[1], w[2], w[3]) for w in walls
+    walls = [(w[0], w[1], w[2], w[3], w[5] or None) for w in walls
              if not any(c == w[1] and -1.5 <= w[0] - t <= 2.5 for t, c in touched)]
     return sorted(out), walls
 
@@ -3494,16 +3640,23 @@ def race_results(frames, events, roster):
     green = next((f['et'] for f in frames if f['gamePhase'] == 5), None)
     if green is None or not frames:
         return None
-    fin, laps_at = {}, {}
+    fin, laps_at, seen = {}, {}, {}
     for f in frames:
         for c in f['cars']:
+            # Each car as last seen racing -- up to its flag, or the end of
+            # its race: the file's last frame is after the session, when
+            # cars have gone back to the garage (2026-12-06: only 3 cars,
+            # a back-marker first).
+            if c['id'] not in fin and f['gamePhase'] >= 5:
+                seen[c['id']] = c
             if c['finishStatus'] == 1 and c['id'] not in fin:
                 # The lap that just started began on the line: rF2's own
                 # crossing time, exact, where the frame is 0.2 s coarse.
                 ls = c.get('lapStartET') or 0
                 fin[c['id']] = ls if f['et'] - 2.0 <= ls <= f['et'] else f['et']
                 laps_at[c['id']] = c['laps']
-    return _results_rows(frames[-1], green, fin, laps_at, events, roster)
+    return _results_rows({'cars': list(seen.values())} if seen else frames[-1],
+                         green, fin, laps_at, events, roster)
 
 
 def _results_rows(last, green, fin, laps_at, events, roster):
@@ -3513,9 +3666,18 @@ def _results_rows(last, green, fin, laps_at, events, roster):
     for e in events:
         if e[1] == 'pit':
             pits[e[2]] = pits.get(e[2], 0) + 1
-    cars = sorted((c for c in last['cars'] if c['place'] > 0), key=lambda c: c['place'])
+    # Classified by the race, not rF2's place at the end: finishers by laps
+    # done then when they crossed; then cars still running by laps and
+    # distance; then cars out, the same way (2026-12-06).
+    def order(c):
+        cid = c['id']
+        if cid in fin:
+            return (0, -laps_at.get(cid, c['laps']), fin[cid])
+        return (2 if c['finishStatus'] > 1 else 1, -c['laps'], -(c.get('lapDist') or 0))
+    cars = sorted(last['cars'], key=order)
     if not cars:
         return None
+    cars = [dict(c, place=k) for k, c in enumerate(cars, 1)]
     win = cars[0]
     wt = fin.get(win['id'])
     rows = []
@@ -3621,6 +3783,37 @@ def race_events(frames, battle=None):
         return i < len(xs) and xs[i] <= et + span
 
     is_race = bool(frames[0].get('isRace'))
+    # A car standing still (a long stop in the box or garage, not always
+    # flagged in the pit lane): cars going by it are not passes -- the pit
+    # stop's own event tells the places, from the stop to a lap later
+    # (2026-12-05). Moved under STOPPED_M metres over +-3 s.
+    f_ets = [f['et'] for f in frames]
+    def _dist(cid, et):
+        i = min(len(frames) - 1, max(0, bisect.bisect_left(f_ets, et)))
+        for c in frames[i]['cars']:
+            if c['id'] == cid:
+                return c.get('laps', 0) * 1e5 + c.get('lapDist', 0.0)
+        return None
+    def stopped(cid, et):
+        a, b = _dist(cid, et - 3.0), _dist(cid, et + 3.0)
+        return a is not None and b is not None and abs(b - a) < STOPPED_M
+    # And the lap after a stop: from the pit lane until a lap after leaving
+    # it, places lost or won are the stop's ("P23 a lap later" in its
+    # caption), never passes. A lap: the race's typical lap, from the
+    # leader's laps over the race clock.
+    try:
+        last = frames[-1]
+        top = max(c.get('laps', 0) for c in last['cars'])
+        lap_s = (last['et'] - frames[0]['et']) / top if top > 0 else 120.0
+    except (ValueError, KeyError, ZeroDivisionError):
+        lap_s = 120.0
+    lap_s = min(max(lap_s, 40.0), 400.0)
+    def pit_cycle(cid, et):
+        xs = in_pits.get(cid)
+        if not xs:
+            return False
+        i = bisect.bisect_right(xs, et)
+        return i > 0 and et - xs[i - 1] <= lap_s * 1.1
     kept, seen = [], {}
     for et, a, b, lap in passes:
         if settled is not None and et - EVENT_BEFORE < settled:
@@ -3637,6 +3830,8 @@ def race_events(frames, battle=None):
         # gains distance on the cars that stay out, and one rejoining is
         # slow. Anything within PASS_PIT s of either car's pit visit.
         if near_pits(a, et, PASS_PIT) or near_pits(b, et, PASS_PIT):
+            continue
+        if stopped(b, et) or stopped(a, et) or pit_cycle(a, et) or pit_cycle(b, et):
             continue
         seen[(a, b)] = et
         kept.append({'et': et, 'a': a, 'b': b, 'place': after[a], 'lap': lap})
@@ -3678,7 +3873,13 @@ def race_events(frames, battle=None):
     for k in kept:
         k['side'] = alongside(k['et'], k['a'], k['b'])
 
-    return _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, battle)
+    # Stood still in the last 3 min (a garage repair, not always flagged in
+    # the pits): crawling off again is not a slow lap or an off (2026-12-05:
+    # #20 leaving the garage at the pit limiter "lost 23 s").
+    def stood(cid, et):
+        return stopped(cid, et) or any(stopped(cid, et - k) for k in range(10, 181, 10))
+    return _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, battle,
+                             pit_cycle, stood, lap_s)
 
 
 def _race_scan(frames):
@@ -3782,7 +3983,8 @@ def _race_scan(frames):
     return in_pits, ev, passes, green, settled, half
 
 
-def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, battle):
+def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, battle, pit_cycle=lambda c, t: False,
+                      stopped=lambda c, t: False, lap_s=120.0):
     """race_events from the passes on: drops, time losses, offs, battles,
     contacts, the yellows and the garage."""
     # A car being swamped becomes one "drop" in place of the passes.
@@ -3820,7 +4022,7 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
             # Braking for the pit entry and the run back up to speed after
             # the exit are outside the pit lane flag but are the stop, not a
             # mistake: nothing within PIT_MARGIN s of a pit visit counts.
-            if near_pits(cid, et, PIT_MARGIN):
+            if near_pits(cid, et, PIT_MARGIN) or pit_cycle(cid, et) or pit_cycle(cid, et + lap_s) or stopped(cid, et):
                 continue
             drop = next((e for e in ev if e[1] == 'drop' and e[2] == cid
                          and et - 5.0 <= e[0] <= et + 30.0), None)
@@ -3831,7 +4033,7 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
                 ev.append([et, 'slow', cid, None, place, lap, lost])
 
         for et, cid, lap, place, metres in off_tracks(frames):
-            if near_pits(cid, et, PIT_MARGIN):
+            if near_pits(cid, et, PIT_MARGIN) or pit_cycle(cid, et) or stopped(cid, et):
                 continue
             ev.append([et, 'off', cid, None, place, lap, metres])
 
@@ -3848,7 +4050,10 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
 
         # Contacts: e[6] 'side' (side to side) or 'rear' (car behind into
         # the one ahead: e[2] behind, e[3] ahead).
-        found = contacts(frames)
+        # With rF2's own records from the replay (IMPACTS), only those count:
+        # the movement detector and the rectangle touches are guesses and
+        # are switched off then (user, 12 Dec 2026).
+        found = [] if IMPACTS else contacts(frames)
         # rF2's impacts: from the replay when the race is over and it was
         # read (IMPACTS), otherwise the recorder's own -- live, or no replay.
         # Both when there are both: the replay logs hits the recorder has no
@@ -3864,22 +4069,25 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
             # Wall hits: e[2] the car. Not in the pits, and not one already
             # told as an off (the same moment, the off is the story).
             offs = [(e[0], e[2]) for e in ev if e[1] == 'off']
-            for et, cid, place, lap in walls:
+            for et, cid, place, lap, *wh in walls:
                 # rF2's own hit: real, so only one in the pit lane itself is
                 # dropped -- a car that crashes and then retires (rF2 puts a
                 # retired car in the pits at once) is the story, not noise.
                 if near_pits(cid, et, 0.5) or any(
                         c == cid and -3.0 <= et - t <= 6.0 for t, c in offs):
                     continue
-                ev.append([et, 'wall', cid, None, place, lap, None])
+                ev.append([et, 'wall', cid, None, place, lap, None] + ([wh[0]] if wh and wh[0] else []))
         for et, a, b, place, lap, how, *real in found:
             span = 0.5 if real else 10.0       # real: the replay has it too
             if near_pits(a, et, span) or near_pits(b, et, span):
                 continue
-            ev.append([et, 'contact', a, b, place, lap, how])
+            # e[7]: where on each car, from rF2's contact records:
+            # {car: [byte 0, byte 2, label or None, record hex]}.
+            ev.append([et, 'contact', a, b, place, lap, how]
+                      + ([real[1]] if len(real) > 1 and real[1] else []))
         # Possible touches: not the ones already told as a contact.
         told = [(e[0], frozenset((e[2], e[3]))) for e in ev if e[1] == 'contact']
-        for et, a, b, place, lap, how in touches(frames):
+        for et, a, b, place, lap, how in ([] if IMPACTS else touches(frames)):
             pair = frozenset((a, b))
             if any(p == pair and abs(t - et) <= CONTACT_JOIN + 1.0 for t, p in told):
                 continue
@@ -3896,6 +4104,7 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
     # A car parked in its garage (see director.garage_spans): told, never
     # shown -- the director has no story for it, only the list and the log.
     # (A replay's frames have no positions: nothing to find.)
+    st = min((e[0] for e in ev if e[1] == 'start'), default=None)
     if cols is None:
         byid = {}
         for f in frames:
@@ -3903,6 +4112,9 @@ def _race_events_tail(frames, cols, ev, kept, order_at, near_pits, is_race, batt
                 byid.setdefault(c['id'], []).append((f['et'], c))
         for cid, spans in director.garage_spans(frames).items():
             for a, b in spans:
+                # In the garage before the green flag: not news.
+                if st is not None and a < st:
+                    continue
                 c = next((c for t, c in byid.get(cid, ()) if t >= a), None)
                 if c is not None and c.get('finishStatus', 0) == 0:
                     ev.append([a, 'garage', cid, None, c['place'], c['laps'] + 1,
@@ -4120,7 +4332,9 @@ def preflight_realtime_splits():
 
 def roster_with_entries(rec):
     """The roster for the page, each car with its number and drivers."""
-    ent = car_entries(globals().get('PAIRED_VCR'))
+    # The paired replay, or the replay the race was read from: either way
+    # its header has every car's driver stints.
+    ent = car_entries(globals().get('PAIRED_VCR') or globals().get('REPLAY_SRC'))
     out = {}
     for k, v in rec['roster'].items():
         v = dict(v)
@@ -4318,15 +4532,36 @@ def _place_after_pit_cols(c, ets, cid, et):
         return None, None
     fs, inp = c.col('finishStatus')[:, ci], c.col('inPits')[:, ci]
     laps, place = c.col('laps')[:, ci], c.col('place')[:, ci]
+    ld = c.col('lapDist')[:, ci]
     target, exit_et = None, None
     j, n, W = bisect.bisect_left(ets, et), c.n, 3000
+    # Road covered since going in (lapDist's forward steps; the drop at the
+    # line skipped): past PIT_LANE_MAX the car is out, whatever the flag
+    # says -- the replay can record the way out a stint late (Spa 24h:
+    # "2110 s in the pit lane"). The exit is put where it had done half
+    # that. A car stood in its garage covers nothing. 2026-12-05.
+    road, prev, half_at = 0.0, None, None
     while j < n:
         hi = min(n, j + W)
-        for k, (f, p, l, pl) in enumerate(zip(fs[j:hi].tolist(), inp[j:hi].tolist(),
-                                               laps[j:hi].tolist(), place[j:hi].tolist())):
+        for k, (f, p, l, pl, d) in enumerate(zip(fs[j:hi].tolist(), inp[j:hi].tolist(),
+                                                  laps[j:hi].tolist(), place[j:hi].tolist(),
+                                                  ld[j:hi].tolist())):
             if f > 1:
                 return None, exit_et
             if target is None:
+                if prev is not None and 0 < d - prev < 200:
+                    road += d - prev
+                prev = d
+                if half_at is None and road > PIT_LANE_MAX * 0.9:
+                    half_at = (j + k, l)
+                if p and PIT_SPAN and outside_pit_lane(d):
+                    target = l + 1
+                    exit_et = round(ets[j + k], 2)
+                    continue
+                if p and not PIT_SPAN and road > PIT_LANE_MAX and half_at is not None:
+                    target = half_at[1] + 1
+                    exit_et = round(ets[half_at[0]], 2)
+                    continue
                 if not p:
                     target = l + 1
                     exit_et = round(ets[j + k], 2)
@@ -4542,6 +4777,33 @@ def _race_scan_cols(c):
     pen, dmg, last_lap = c.col('penalties'), c.col('damage'), c.col('lastLap')
     pnote, place, invl = c.col('penNote'), c.col('place'), c.col('invalidLaps')
     ids = c.ids
+    # A pit spell recorded far too long (the replay's way out a stint late,
+    # Spa 24h): once the car has driven PIT_LANE_MAX m since going in, it is
+    # out -- from where it had done 90 % of that (half cut Spa's long
+    # lane before the stop had even ended). 2026-12-05.
+    ldc = c.col('lapDist')
+    inp = inp.copy()
+    for ci in range(nc):
+        col = inp[:, ci]
+        if not col.any():
+            continue
+        edges = np.flatnonzero(np.diff(np.r_[0, col.astype(np.int8), 0]))
+        for a, b in zip(edges[0::2], edges[1::2]):
+            if b - a < 2:
+                continue
+            d = ldc[a:b, ci].astype(float)
+            if PIT_SPAN:
+                # The track's AIW knows the lane: out once on track beyond it.
+                out = np.fromiter((outside_pit_lane(x) for x in d.tolist()), bool, len(d))
+                if out.any():
+                    col[a + int(np.argmax(out)):b] = False
+                continue
+            step = np.diff(d)
+            step[(step <= 0) | (step >= 200)] = 0.0
+            road = np.r_[0.0, np.cumsum(step)]
+            if road[-1] > PIT_LANE_MAX:
+                k = int(np.argmax(road > PIT_LANE_MAX * 0.9))
+                col[a + k:b] = False
     in_pits = {}
     for ci in range(nc):
         xs = et[inp[:, ci]]
@@ -4694,6 +4956,19 @@ def payload(rec, mapdata, svg, decimate, logo_svg, logo, battle=None, skip=0):
     count_invalid_laps(rec['frames'])       # before thinning: it counts laps
     global CAR_DIMS
     CAR_DIMS = car_dims(rec.get('roster'))
+    # The pit lane's ends from the track's AIW, in the game's lap metres:
+    # when a car has really left the lane (the replay's own flag can stay
+    # on a stint too long). 2026-12-05.
+    global PIT_SPAN
+    PIT_SPAN = None
+    try:
+        am = aiw_map(rec)[0]
+        if am and am.get('pit') and am['pit'].get('dist'):
+            pd = am['pit']['dist']
+            k = (am.get('gameLength') or am.get('length') or 1) / (am.get('length') or 1)
+            PIT_SPAN = (pd[0] * k, pd[-1] * k)
+    except Exception as ex:
+        print('  ! pit lane from the AIW: %s' % ex)
     events = race_events(rec['frames'], battle)   # likewise: it needs every frame
     # Damage from the recorder's telemetry records (recorder 2026.12.01.2 on),
     # with the place and lap at that moment; racing only, not in the pits.
@@ -4878,6 +5153,63 @@ def payload(rec, mapdata, svg, decimate, logo_svg, logo, battle=None, skip=0):
         packed = [[round(f['et'], 3), round(f['endET'], 3), f['leaderLaps'],
                    [car(c) for c in f['cars']]] for f in frames[skip:]]
 
+    # Driver changes (2026-12-05: in no event before). One made at a pit
+    # stop goes in that stop's caption (the page's pitSwap, the same window:
+    # from a minute before the stop to 2.5 min after the lane exit, as the
+    # replay logs the change 40-110 s after it). One with no stop found
+    # there is an event of its own: [et, 'swap', car, None, place, lap,
+    # new driver, old driver].
+    roster_out = roster_with_entries(rec)
+    try:
+        f_ets = frame_ets(rec['frames'])
+        pits_by = {}
+        for e in events:
+            if e[1] == 'pit':
+                pits_by.setdefault(e[2], []).append(e)
+        last_et = rec['frames'][-1]['et'] if rec['frames'] else 0
+        for k, v in roster_out.items():
+            st = v.get('drivers') or []
+            cid = int(k) if str(k).isdigit() else k
+            for j in range(1, len(st)):
+                a, b = st[j - 1], st[j]
+                at = b.get('enter') or 0.0
+                if not b.get('name') or b['name'] == a.get('name') or at <= 0 or at > last_et:
+                    continue
+                def _out(e):
+                    return e[11] if len(e) > 11 and e[11] is not None else (
+                        e[10] if len(e) > 10 and e[10] is not None else e[0] + 120)
+                if any(e[0] - 60 <= at <= _out(e) + 150 for e in pits_by.get(cid, ())):
+                    continue
+                i = min(len(f_ets) - 1, bisect.bisect_left(f_ets, at))
+                c = next((c for c in rec['frames'][i]['cars'] if c['id'] == cid), None)
+                if c is None:
+                    continue
+                events.append([round(at, 3), 'swap', cid, None, c['place'], c['laps'] + 1,
+                               b['name'], a.get('name') or ''])
+        events.sort(key=lambda e: e[0])
+    except Exception as ex:                 # never let this stop the race loading
+        print('  ! driver changes: %s' % ex)
+    # The broadcast cards as picks (2026-12-05): 'splash' at the green flag
+    # (its clip runs from the splash and the grid pages up to the green --
+    # director._lead_at_least), 'endcard' at the winner's flag (the results
+    # and the end card after it). Ticked in the events list like any other.
+    st = next((e for e in events if e[1] == 'start'), None)
+    fin = next((e for e in events if e[1] == 'finish'), None)
+    if st is not None:
+        events.append([st[0], 'splash', None, None, None, 1, None])
+    if fin is not None:
+        events.append([fin[0] + 0.001, 'endcard', None, None, None, fin[5], None])
+    elif st is not None and events:
+        # No finish in this recording (a 24 h's first part): the end card
+        # near its end, e[6] 'nofinish' (2026-12-05: no closing card at all).
+        try:
+            end_et = rec['frames'][-1]['et']
+        except Exception:
+            end_et = max(e[0] for e in events)
+        events.append([round(end_et - 15.0, 3), 'endcard', None, None, None, None, 'nofinish'])
+    # the opening splash heads the list, ahead of the start and its battles
+    events.sort(key=lambda e: (e[0], e[1] != 'splash'))
+
     out = {
         'meta': {
             'track': h['track'], 'sessionName': h['sessionName'],
@@ -4898,7 +5230,7 @@ def payload(rec, mapdata, svg, decimate, logo_svg, logo, battle=None, skip=0):
             'finished': bool(rec['frames'][-1]['gamePhase'] >= 8)
                         if rec['frames'] else False,
         },
-        'roster': roster_with_entries(rec),
+        'roster': roster_out,
         'tyres': rec['tyres'],
         'map': mapdata,
         'svg': svg,
@@ -4960,7 +5292,7 @@ INI_PANELS = [('standings', 'tower', 15.0),
               ('dmgbox', 'damage_panel', 15.0),
               ('stintbox', 'tyre_sets_panel', 15.0),
               ('stratbox', 'strategy_panel', 15.0)]
-INI_COLS = [('colPos', 'pos'), ('colDrv', 'drv'), ('colGap', 'gap'),
+INI_COLS = [('colPos', 'pos'), ('colNum', 'num'), ('colDrv', 'drv'), ('colGap', 'gap'),
             ('colLast', 'last'), ('colTyr', 'tyr'), ('colDelta', 'delta'),
             ('colPen', 'pen'), ('colInv', 'inv'), ('colStops', 'stops')]
 INI_SHOW = [('showFl', 'show_fastest_lap'), ('showRem', 'show_time_left'),
@@ -4979,7 +5311,11 @@ INI_SHOW = [('showFl', 'show_fastest_lap'), ('showRem', 'show_time_left'),
             ('witty', 'witty_comments'),
             ('showStrategy', 'show_strategy_panel'),
             ('showCards', 'show_broadcast_cards'),
-            ('showEvLog', 'show_event_log')]
+            ('showEvLog', 'show_event_log'),
+            ('cardCrew', 'cards_all_drivers'),
+            ('capManual', 'captions_without_director'),
+            ('jumpCard', 'cover_long_jumps'),
+            ('tyreIcon', 'tyre_icon')]
 # Text colour overrides: page pref, ini key. Blank in the ini means the
 # HUD style's own colour, so a file nobody touched does not pin every
 # style to one look.
@@ -5157,6 +5493,23 @@ def ini_load():
         lsz = num('map', 'label_size')
         if lsz:
             p['mapLabelSize'] = int(max(40, min(300, lsz)))
+    # Every other option the page has, from the full copy ini_save keeps
+    # beside the ini: the OBS page gets ALL the control page's settings,
+    # not only those the ini has a line for (2026-12-05). The ini wins
+    # where it has the key, so hand edits to it still count.
+    try:
+        with open(INI_PATH + '.prefs.json', encoding='utf-8') as f:
+            full = json.load(f)
+        if isinstance(full, dict):
+            # The ini is written from these same values, so the two agree;
+            # where they differ the ini was edited by hand and wins.
+            for k, v in full.items():
+                if k not in p:
+                    p[k] = v
+                elif k == 'pos' and isinstance(v, dict) and isinstance(p[k], dict):
+                    p[k] = dict(v, **p[k])
+    except (OSError, ValueError):
+        pass
     return p
 
 
@@ -5215,7 +5568,25 @@ def player_save(**kw):
 def ini_save(prefs):
     """The page's prefs, written back as the ini. The whole file is rewritten
     from the whole prefs object every time, atomically, so a crash mid-write
-    cannot leave half a file behind."""
+    cannot leave half a file behind.
+
+    The player is the one copy of every setting (2026-12-06): a page sends
+    only what it changed ({'__patch__': {...}}), merged here into the
+    player's full set, so a page holding old values can never push them
+    back over newer ones. The full set goes to .prefs.json beside the ini
+    (every key, the ini only has lines for some) -- before this it was
+    never written, so picks and the like lived only in each browser."""
+    if isinstance(prefs.get('__patch__'), dict):
+        base = ini_load() or {}
+        base.update(prefs['__patch__'])
+        prefs = base
+    prefs = {k: v for k, v in prefs.items() if not k.startswith('__')}
+    try:
+        with open(INI_PATH + '.prefs.json.tmp', 'w', encoding='utf-8') as f:
+            json.dump(prefs, f)
+        os.replace(INI_PATH + '.prefs.json.tmp', INI_PATH + '.prefs.json')
+    except OSError as e:
+        print('  ! could not write %s.prefs.json: %s' % (INI_NAME, e))
     pos = prefs.get('pos') or {}
 
     def px(v, full):
@@ -5629,6 +6000,62 @@ def startup_checks():
                     latest, VERSION, ('\n\n' + info['message']) if info.get('message') else '', where))
 
 
+class _Tee:
+    """Everything the console shows, also into the run's log file."""
+    def __init__(self, a, f):
+        self.a, self.f = a, f
+    def write(self, t):
+        try:
+            if self.a is not None:
+                self.a.write(t)
+        except Exception:
+            pass
+        try:
+            if t:
+                # each line stamped with the clock time, to match a stream
+                ts = time.strftime('%H:%M:%S ')
+                for part in t.splitlines(True):
+                    if getattr(self, '_bol', True):
+                        self.f.write(ts)
+                    self.f.write(part)
+                    self._bol = part.endswith(chr(10))
+                self.f.flush()
+        except Exception:
+            pass
+        return len(t)
+    def flush(self):
+        for x in (self.a, self.f):
+            try:
+                x.flush()
+            except Exception:
+                pass
+    def __getattr__(self, k):
+        return getattr(self.a, k)
+
+
+def _log_everything():
+    """Every run logged (2026-12-05: a stream's director stopped and the
+    run had no log): work/logs/player-<date-time>.log, the last 30 kept."""
+    try:
+        base = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else HERE
+        d = os.path.join(base, 'work', 'logs')
+        os.makedirs(d, exist_ok=True)
+        old = sorted(x for x in os.listdir(d) if x.startswith('player-'))
+        for x in old[:-29]:
+            try:
+                os.remove(os.path.join(d, x))
+            except OSError:
+                pass
+        f = open(os.path.join(d, time.strftime('player-%Y%m%d-%H%M%S.log')), 'a',
+                 encoding='utf-8', errors='replace')
+        f.write('%s  SkrHudPlayer %s  %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'),
+                                               VERSION, ' '.join(sys.argv[1:])))
+        sys.stdout = _Tee(sys.stdout, f)
+        sys.stderr = _Tee(sys.stderr, f)
+    except Exception as e:
+        print('  ! no log file this run: %s' % e)
+
+
 def main():
     # Progress must appear as it happens. Python block-buffers stdout when it
     # is not a terminal (a shortcut, a redirect, a log), so without this the
@@ -5639,6 +6066,7 @@ def main():
     except Exception:
         pass
 
+    _log_everything()
     if ensure_admin(sys.argv[1:]):
         return
 
@@ -5887,6 +6315,7 @@ def main():
                 abs(e[8] - g) < 0.01 and abs(e[9] - mn) < 0.01 and abs(e[10] - jn) < 0.01)]
         exporter.CUT_PATH = director.cut_path(src_path)
         exporter.DRIVERS = {i: r.get('driver') or '' for i, r in rec['roster'].items()}
+        exporter.ROSTER = rec['roster']
         exporter.CAMERAS_PATH = os.path.join(HERE, 'cameras.json')
         exporter.INI_FILE = INI_PATH
         exporter.LOGO_DEFAULT = logo

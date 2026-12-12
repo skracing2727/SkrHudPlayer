@@ -50,7 +50,8 @@ import time
 # How long to stay on after each kind of moment, in seconds.
 AFTER = {'pass': 6.0, 'drop': 12.0, 'slow': 10.0, 'pit': 18.0, 'pen': 6.0,
          'fast': 3.0, 'inv': 4.0, 'dnf': 8.0, 'start': 25.0, 'finish': 12.0,
-         'fcy': 10.0, 'off': 6.0, 'battle': 20.0, 'contact': 8.0, 'wall': 8.0, 'damage': 8.0, 'restart': 15.0, 'touch': 6.0}
+         'fcy': 10.0, 'off': 6.0, 'battle': 20.0, 'contact': 8.0, 'wall': 8.0, 'damage': 8.0, 'restart': 15.0, 'touch': 6.0,
+         'splash': 1.0, 'endcard': 80.0}   # endcard: set to the field's outro in set_race
 # A fastest lap is logged as the car crosses the line, so start in time to
 # see the end of the lap rather than five seconds of it.
 # The start from 75 s before the green flag: the page's splash (15 s) and
@@ -79,6 +80,11 @@ def _start_for(e, lead, events):
     is the drive down the lane just before it: from where the car moved
     off its box (or, caught on the way in, from the lane entry)."""
     at = e[0] - max(lead, _lead_at_least(e[1]))
+    if e[1] == 'endcard':
+        if len(e) > 6 and e[6] == 'nofinish':
+            return e[0]                  # no finish: the recording's last seconds
+        # Straight on from the winner's finish clip, not back over it.
+        return e[0] + AFTER['finish']
     if e[1] == 'finish' and e[2] is not None:
         at = min(at, e[0] - winner_before(e[2]))
     why = (e[7] or '') if e[1] == 'pen' and len(e) > 7 and isinstance(e[7], str) else ''
@@ -104,7 +110,9 @@ FINISH_LAP_PART = 0.5
 # SHORT_START s after it (no grid cards), the winner's last SHORT_WIN s, the
 # podium only over the line, and no results-card outro.
 BOOKENDS = {'short': False}
-SHORT_LEAD, SHORT_START, SHORT_WIN, SHORT_PODIUM = 10.0, 60.0, 20.0, 3
+# Every car over the line even when short (2026-12-06, user: "not everyone
+# passing the line was shown"): the podium cap is off.
+SHORT_LEAD, SHORT_START, SHORT_WIN, SHORT_PODIUM = 10.0, 60.0, 20.0, 999
 
 
 def set_bookends(v):
@@ -119,6 +127,10 @@ def winner_before(car):
 
 
 def _lead_at_least(kind):
+    # The opening splash pick: the whole run of cards before the green,
+    # whatever the start-and-finish setting.
+    if kind == 'splash':
+        return card_times(RACE.get('cars'))[0]
     if kind == 'start' and BOOKENDS['short']:
         return SHORT_LEAD
     if kind == 'start':
@@ -137,10 +149,10 @@ CAMERAS = {'trackside': ('SCV_TRACKSIDE', False),
            'swingman': ('SCV_SWINGMAN', True),
            'carcam': ('SCV_ONBOARD000', False)}
 # The page's filter groups, as event kinds.
-GROUPS = {'pass': ('pass',), 'drop': ('drop', 'slow'), 'pit': ('pit',),
+GROUPS = {'pass': ('pass',), 'drop': ('drop', 'slow'), 'pit': ('pit', 'swap'),
           'pen': ('pen',), 'fast': ('fast',), 'inv': ('inv',), 'off': ('off',), 'battle': ('battle',),
           'contact': ('contact', 'wall'), 'touch': ('touch',), 'damage': ('damage',),
-          'flag': ('start', 'finish', 'fcy', 'dnf', 'restart')}
+          'flag': ('start', 'finish', 'fcy', 'dnf', 'restart', 'splash', 'endcard')}
 MERGE_GAP = 2.0       # moments this close become one highlight, no jump back
 MAX_HIGHLIGHT = 40.0  # ...up to this long: a busy first lap is several, not
                       # one that never ends
@@ -319,9 +331,10 @@ def _spans(events, picked, lead):
         if kind == 'pit' and len(e) > 11 and e[9] is not None and e[10] is not None:
             # Only the rejoin: from moving off, down the lane and back on
             # track -- PIT_GOING s, and never cut before the lane exit.
+            # Not to the lane exit any more: on Spa's long lane that held
+            # one shot for 55-89 s (2026-12-05). The tyre panel shows the
+            # stop's story from the moment the car stops.
             end = e[10] + PIT_GOING
-            if e[11] is not None:
-                end = max(end, e[11] + 5.0)
             out.append((i, e[10] - PIT_BEFORE_GO, end, e[10]))
         elif kind in ('drop', 'slow') and any(
                 et - LOSS_OFF_BEFORE <= t <= et + 5.0 for t in offs.get(e[2], ())):
@@ -486,8 +499,14 @@ def highlights(events, picked, lead):
     fl = None
     end = first_lap_end(events)
     st = next((i for i in picked if events[i][1] == 'start'), None)
+    # The opening splash picked with the start: one clip, from the cards
+    # straight on into the first lap (2026-12-05).
+    sp = next((i for i in picked if events[i][1] == 'splash'), None)
     if st is not None and end is not None:
         a = max(0.0, _start_for(events[st], lead, events))
+        if sp is not None:
+            a = max(0.0, min(a, _start_for(events[sp], lead, events)))
+            picked = [i for i in picked if i != sp]
         fl = {'start': a, 'end': end, 'events': [st], 'firstlap': True}
         seen = first_lap_shot(fl, events, 'trackside')
         # What happened to the car on screen during the lap was seen live;
@@ -498,7 +517,31 @@ def highlights(events, picked, lead):
         res += _runs(story)
     if fl is not None:
         res.insert(0, fl)
-    return res
+    return _finish_last(events, res)
+
+
+def _finish_last(events, res):
+    """Nothing from before the flag after the finish (2026-12-06: an off
+    at 32:11 played after the cars crossed the line). A highlight after
+    the finish's that ends before the finish's own starts goes in ahead of
+    it; one during the winner's last lap is dropped -- the finish shows it."""
+    fi = next((k for k, h in enumerate(res)
+               if any(events[i][1] == 'finish' for i in h['events'])), None)
+    if fi is None:
+        return res
+    fin = res[fi]
+    flag = min(events[i][0] for i in fin['events'] if events[i][1] == 'finish')
+    before, after = res[:fi], []
+    for h in res[fi + 1:]:
+        if any(events[i][1] == 'endcard' for i in h['events']):
+            after.append(h)
+        elif max(events[i][0] for i in h['events']) < fin['start']:
+            before.append(h)
+        elif min(events[i][0] for i in h['events']) < flag:
+            continue
+        else:
+            after.append(h)
+    return before + [fin] + after
 
 
 def _top_battles(events, picked):
@@ -988,6 +1031,13 @@ def picked_reel(events, picked, lead, mode):
     """(reel, number of highlights) for the events picked, by index -- the
     ones ticked in the page's list."""
     picked = sorted({i for i in picked if 0 <= i < len(events)})
+    # A car in its garage is told, never shown (2026-12-06: seven garage
+    # moments at 0:01, one per car still in the garage when the recording
+    # began, were played after lap 1 -- the reel jumped back to the grid).
+    # Nor is anything else from before the start but the start's own.
+    st = min((e[0] for e in events if e[1] == 'start'), default=None)
+    picked = [i for i in picked if events[i][1] != 'garage' and not (
+        st is not None and events[i][0] < st - 1.0 and events[i][1] not in ('splash', 'start'))]
     hs = highlights(events, picked, lead)
     if not hs:
         raise CutError('nothing ticked to play')
@@ -1107,6 +1157,7 @@ def set_race(frames, roster, track, config):
     the car ahead and whether it is out of the running, about once a
     second; each car's class; the track; and the camera set-up."""
     RACE.update(race_info(frames, roster, track, config))
+    AFTER['endcard'] = card_times(RACE.get('cars'))[1]   # results pages + end card
 
 
 GARAGE_JUMP = 50.0     # m in one step: a car put back in its garage (teleported)
@@ -1378,6 +1429,16 @@ def _logged(send):
     def name(slot):
         ex = sys.modules.get('exporter')
         n = (getattr(ex, 'DRIVERS', None) or {}).get(slot) if ex else None
+        # The driver in the car at the replay time, not the roster's first.
+        try:
+            st = ((getattr(ex, 'ROSTER', None) or {}).get(slot) or {}).get('drivers') or []
+            t = getattr(globals().get('DIRECTOR'), '_last', None)
+            if st and t is not None:
+                for d in st:
+                    if d.get('name') and (d.get('enter') or 0) <= t:
+                        n = d['name']
+        except Exception:
+            pass
         return '%s (car %s)' % (n, slot) if n else 'car %s' % slot
 
     def go(msg):
@@ -1399,6 +1460,61 @@ def _logged(send):
         return r
     go._logged = True
     return go
+
+
+def _clock_txt(t):
+    """Replay seconds as m:ss.s (h:mm:ss over an hour)."""
+    t = max(0.0, float(t))
+    if t >= 3600:
+        return '%d:%02d:%02d' % (t // 3600, t % 3600 // 60, t % 60)
+    return '%d:%04.1f' % (t // 60, t % 60)
+
+
+JUMP_AVG_DEFAULT = 3.0
+
+
+def _jump_file():
+    base = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False)         else os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, 'work', 'jumpstats.json')
+
+
+def jump_avg():
+    """Seconds a jump costs on average (landing time), from the last reels."""
+    try:
+        with open(_jump_file(), encoding='utf-8') as f:
+            v = float(json.load(f).get('avg'))
+        return round(v, 2) if v > 0 else JUMP_AVG_DEFAULT
+    except (OSError, ValueError, TypeError, AttributeError):
+        return JUMP_AVG_DEFAULT
+
+
+def jump_avg_save(n, total):
+    """Blend a reel's measured jumps into the kept average."""
+    if n < 3:
+        return
+    try:
+        old = jump_avg()
+        new = total / n
+        v = new if old == JUMP_AVG_DEFAULT else 0.5 * old + 0.5 * new
+        os.makedirs(os.path.dirname(_jump_file()), exist_ok=True)
+        with open(_jump_file(), 'w', encoding='utf-8') as f:
+            json.dump({'avg': round(v, 2), 'last': round(new, 2), 'n': n}, f)
+    except Exception:
+        pass
+
+
+def dlog(msg):
+    """Director activity to work/director.log, however the player was
+    started (2026-12-05: a stream lost its director with no log to read)."""
+    try:
+        import os, sys
+        base = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False)             else os.path.dirname(os.path.abspath(__file__))
+        d = os.path.join(base, 'work')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'director.log'), 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + str(msg) + chr(10))
+    except Exception:
+        pass
 
 
 class _Plan:
@@ -1746,8 +1862,12 @@ class Director:
         self._slow = False
         self._jump = None
         self._firsts = {}
+        self._hold_until = None
+        self._hold_next = None          # (seconds, call at its start): before the next moment
+        self._prev_n = None
 
     def start(self, reel, total, group, read, send, title=None, first=0):
+        dlog('start: %d shots, %s, from shot %d' % (len(reel), title or 'highlights', first + 1))
         self.stop()
         send = _logged(send)
         self._stop = threading.Event()
@@ -1775,23 +1895,38 @@ class Director:
         return True, ''
 
     def stop(self, why=None):
+        if self.status.get('on'):
+            dlog('stopped: %s' % (why or 'by a new start'))
         self._stop.set()
         if self.status.get('on'):
             self.status = dict(self.status, on=False, error=why, paused=False)
 
-    def pause(self):
+    def pause(self, hold=None):
+        # hold: seconds after which the reel resumes by itself (a summary
+        # card's pause, in case its page never says "resume"; 2026-12-05).
         with self._lock:
+            try:
+                self._hold_until = time.monotonic() + float(hold) if hold else None
+            except (TypeError, ValueError):
+                self._hold_until = None
             if self.status.get('on') and not self._paused:
                 self._paused = True
+                dlog('paused%s' % (' (resumes by itself in %.0f s)' % float(hold) if self._hold_until else ''))
                 self._send({'op': 'cmd', 'cmd': 'STOP'})
                 self.status = dict(self.status, paused=True)
 
     def resume(self):
         with self._lock:
+            self._hold_until = None
             if self.status.get('on') and self._paused:
                 self._paused = False
+                dlog('resumed')
                 self._send({'op': 'cmd', 'cmd': 'SLOW' if self._slow else 'PLAY'})
                 self.status = dict(self.status, paused=False)
+
+    def hold_next(self, secs, on_start=None):
+        # Summary cards: held at the next moment's start, not mid-story.
+        self._hold_next = (float(secs), on_start)
 
     def goto(self, n):
         """On to highlight n (the page's bar numbers them from 1)."""
@@ -1802,6 +1937,8 @@ class Director:
         why = None
         self._sent = None
         starts = [sum(lengths[:k]) for k in range(len(lengths))]
+        self._jstats = {'n': 0, 'sum': 0.0, 'max': (0.0, ''), 'miss': 0, 'skip': 0}
+        self._hold_next, self._prev_n = None, None
         k = first
         try:
             while k < len(reel):
@@ -1816,6 +1953,7 @@ class Director:
                 k += 1
         except Exception as e:               # never leave it showing "on"
             why = 'stopped: %s' % e
+            dlog('error: %r' % e)
         # Paused at the end of the reel -- but only at the END: stopped from
         # the page, or taken over in the game, the replay is somebody
         # else's again and is left exactly as they have it.
@@ -1824,6 +1962,14 @@ class Director:
                 send({'op': 'cmd', 'cmd': 'STOP'})
         # Only if still the current run: a run stopped by a new start ends a
         # moment later, and must not mark the new one off.
+        dlog('reel ended at shot %d of %d: %s' % (k + 1, len(reel), why or 'finished or stopped'))
+        js = self._jstats
+        line = 'jumps: %d landed, average %.1f s, slowest %.1f s (to %s), %d missed tries, %d clips skipped' % (
+            js['n'], js['sum'] / js['n'] if js['n'] else 0.0, js['max'][0], js['max'][1] or '-',
+            js['miss'], js['skip'])
+        dlog(line)
+        print('  director: ' + line)
+        jump_avg_save(js['n'], js['sum'])
         if stop is self._stop:
             self.status = dict(self.status, on=False, error=why, paused=False)
 
@@ -1831,10 +1977,67 @@ class Director:
         """One shot. True when it has played out; False, with _why set, when
         it was stopped or taken over; 'jump' for a jump from the page."""
         n, shot = item
+        # Cards waiting (a summary): at a new moment, never between the
+        # shots of one (2026-12-05: one cut the last story in two).
+        hn = self._hold_next
+        if hn is not None and n != self._prev_n and not stop.is_set():
+            self._hold_next = None
+            secs, cb = hn
+            dlog('holding %.0f s for the summary before moment %s' % (secs, n))
+            with self._lock:
+                send({'op': 'cmd', 'cmd': 'STOP'})
+            if cb:
+                try:
+                    cb()
+                except Exception:
+                    pass
+            end = time.monotonic() + secs
+            while time.monotonic() < end and not stop.is_set() and self._jump is None:
+                time.sleep(0.1)
+        self._prev_n = n
+        # The closing card with no finish in the recording: a still frame,
+        # no PLAY into the replay's end (2026-12-05: a 30 s stall there).
+        evs = getattr(self, '_evs', None)
+        idx = next((c[2] for c in shot['cuts'] if c[2] is not None), None)
+        ev = evs[idx] if evs is not None and idx is not None and 0 <= idx < len(evs) else None
+        if ev is not None and ev[1] == 'endcard' and len(ev) > 6 and ev[6] == 'nofinish':
+            with self._lock:
+                send({'op': 'time', 'et': shot['start']})
+                send({'op': 'cmd', 'cmd': 'STOP'})
+            self.status = dict(self.status, n=n, k=k, phase=shot['phase'], event=idx, ev=list(ev),
+                               note=shot['note'], into=round(start, 2), shotAt=round(start, 2),
+                               shotLen=round(length, 2))
+            dlog('closing card on a still frame, %.0f s' % length)
+            end = time.monotonic() + length
+            while time.monotonic() < end and not stop.is_set():
+                if self._jump is not None:
+                    return 'jump'
+                time.sleep(0.1)
+            return True if not stop.is_set() else False
         # Where the replay is, as a time into the whole reel.
         factor = 8.0 if shot['slow'] else 1.0
         into = lambda now: start + min(length, max(0.0, (now - shot['start']) * factor))
+        self._try = 1
+        # The pages cover a long jump with a card until it lands (2026-12-05).
+        self.status = dict(self.status, jump={'to': round(shot['start'], 1),
+                                              'note': shot.get('note') or ''})
         got = self._goto(shot['start'], shot['slow'], read, send, stop)
+        for _ in range(2):
+            self._try += 1
+            # A jump that did not land (rF2 busy loading the spot): ask again
+            # before giving up on the shot (2026-12-05: it stopped a stream).
+            if got is not False or stop.is_set() or self._why != 'rFactor 2 did not go to the replay time':
+                break
+            dlog('rF2 missed the jump, again'); print('  director: rF2 missed the jump to %.1f, asking again' % shot['start'])
+            got = self._goto(shot['start'], shot['slow'], read, send, stop)
+        self.status = dict(self.status, jump=None)
+        if got is False and not stop.is_set() and self._why == 'rFactor 2 did not go to the replay time':
+            # Still not there: skip this shot, keep the show going.
+            dlog('skipped a shot, rF2 never got there')
+            if getattr(self, '_jstats', None) is not None: self._jstats['skip'] += 1
+            print('  director: skipped the shot at %.1f, rF2 never got there' % shot['start'])
+            self._why = None
+            return True
         if got is not True:
             return got
         self.status = dict(self.status, n=n, k=k, phase=shot['phase'], event=None,
@@ -1895,7 +2098,34 @@ class Director:
             send({'op': 'cmd', 'cmd': 'STOP' if self._paused
                   else 'SLOW' if slow else 'PLAY'})
         # Until the game is there: a jump takes it a moment.
-        deadline = time.monotonic() + 5.0
+        # A long jump takes rF2 longer (it replays up to the spot): 8 min
+        # took over 5 s on Spa (2026-12-05). A second per minute, at most 30.
+        try:
+            last = getattr(self, '_last', None); dist = abs(et - (last if last is not None else et))
+        except TypeError:
+            dist = 0.0
+        limit = 5.0 + min(25.0, dist / 60.0)
+        t_send = time.monotonic()
+        deadline = t_send + limit
+        frm = last if last is not None else et
+        tr = getattr(self, '_try', 1)
+        def note(what):
+            # Every jump, landed or not, with how long it took (2026-12-05:
+            # to tune the timeout from real data).
+            took = time.monotonic() - t_send
+            line = 'jump %s -> %s (%s%s) %s in %.1f s (timeout %.0f s, try %d)' % (
+                _clock_txt(frm), _clock_txt(et), '+' if et >= frm else '-',
+                _clock_txt(abs(et - frm)), what, took, limit, tr)
+            dlog(line)
+            print('  director: ' + line)
+            st = getattr(self, '_jstats', None)
+            if st is not None:
+                if what == 'landed':
+                    st['n'] += 1; st['sum'] += took
+                    if took > st['max'][0]:
+                        st['max'] = (took, _clock_txt(et))
+                else:
+                    st['miss'] += 1
         while time.monotonic() < deadline:
             if stop.is_set():
                 self._why = None
@@ -1905,17 +2135,44 @@ class Director:
             now = read()
             if now is not None and abs(now - et) < 1.5:
                 self._last = now
+                note('landed')
                 return True
             time.sleep(0.1)
+        note('missed')
         self._why = 'rFactor 2 did not go to the replay time'
         return False
 
     def _wait(self, target, read, stop, into):
         lost_since = None
+        still_since, still_at, kicked = None, None, False
         while not stop.is_set():
             if self._jump is not None:
                 return 'jump'
+            hu = getattr(self, '_hold_until', None)
+            if self._paused and hu is not None and time.monotonic() > hu:
+                dlog('pause hold ran out, no resume from the page: resuming')
+                print('  director: pause hold ran out, resuming')
+                self.resume()
             now = read()
+            # Stall watchdog (2026-12-05: froze 90 min after a STOP): playing,
+            # not paused, and the clock has not moved -- PLAY again, then skip.
+            if now is not None and not self._paused:
+                if still_at is None or abs(now - still_at) > 0.2:
+                    still_since, still_at, kicked = time.monotonic(), now, False
+                elif time.monotonic() - still_since > (20.0 if kicked else 10.0):
+                    if not kicked:
+                        dlog('stalled at %s: PLAY again' % _clock_txt(now))
+                        print('  director: replay stalled, PLAY again')
+                        with self._lock:
+                            self._send({'op': 'cmd', 'cmd': 'SLOW' if self._slow else 'PLAY'})
+                        kicked, still_since = True, time.monotonic()
+                    else:
+                        dlog('stalled at %s: skipped the shot' % _clock_txt(now))
+                        print('  director: replay still stalled, skipping the shot')
+                        if getattr(self, '_jstats', None) is not None: self._jstats['skip'] += 1
+                        return True
+            elif self._paused:
+                still_since, still_at, kicked = None, None, False
             if now is None:
                 lost_since = lost_since or time.monotonic()
                 if time.monotonic() - lost_since > 5.0:

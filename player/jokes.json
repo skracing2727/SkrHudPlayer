@@ -43,6 +43,24 @@
       "fr": "{driver} prend la tête ! António Félix da Costa a gagné Macao deux fois exactement comme ça.",
       "it": "{driver} in testa! António Félix da Costa ha vinto Macao due volte proprio così.",
       "de": "{driver} übernimmt die Führung! António Félix da Costa hat Macau zweimal genau so gewonnen."
+    },
+    {
+      "en": "{driver} is the new leader. {other} will be checking the mirrors a lot."
+    },
+    {
+      "en": "{driver} goes to the front. Plenty of empty road to enjoy."
+    },
+    {
+      "en": "The lead changes hands: {driver} past {other}. Everyone take a breath."
+    },
+    {
+      "en": "{driver} leads the race. {other} has been demoted to chasing."
+    },
+    {
+      "en": "{driver} sweeps by {other} and takes P1. Nicely done."
+    },
+    {
+      "en": "{driver} takes over at the front, and {other} has questions."
     }
   ],
   "drop": [
@@ -63,6 +81,24 @@
       "fr": "{driver} perd {lostS} s. Une pause bifana en Algarve ?",
       "it": "{driver} perde {lostS} s. Sosta per una bifana in Algarve?",
       "de": "{driver} verliert {lostS} s. Kurz auf eine Bifana an der Algarve?"
+    },
+    {
+      "en": "{driver} has slowed by {lostS} s. Either a problem, or a very long thought."
+    },
+    {
+      "en": "{lostS} s lost for {driver}. The car is clearly in a mood."
+    },
+    {
+      "en": "{driver} is crawling. The rest of the field says thanks."
+    },
+    {
+      "en": "{driver} loses {lostS} s. Maybe the brakes want a word."
+    },
+    {
+      "en": "{driver} takes it easy, {lostS} s slower than before. Planned, one hopes."
+    },
+    {
+      "en": "{driver} has hit the snooze button for {lostS} s."
     }
   ],
   "off": [
@@ -123,6 +159,24 @@
       "fr": "Meilleur tour pour {driver}. Portimão 2020 a vu la 92e victoire record d'Hamilton. Presque aussi historique.",
       "it": "Giro veloce per {driver}. A Portimão 2020 la 92ª vittoria record di Hamilton. Quasi altrettanto storico.",
       "de": "Schnellste Runde für {driver}. Portimão 2020 sah Hamiltons Rekordsieg Nummer 92. Fast genauso historisch."
+    },
+    {
+      "en": "Fastest lap: {driver}. The timing screen turned purple with envy."
+    },
+    {
+      "en": "{driver} finds another gear. Fastest lap of the race."
+    },
+    {
+      "en": "That's the quickest lap so far, and it belongs to {driver}."
+    },
+    {
+      "en": "{driver} goes purple. Somebody tell the stopwatch to sit down."
+    },
+    {
+      "en": "Fastest lap for {driver}! The rest of the field takes notes."
+    },
+    {
+      "en": "{driver} sets the pace on one very good lap. Nobody else was that brave."
     }
   ],
   "fcy": [
@@ -133,6 +187,24 @@
       "fr": "Drapeau jaune intégral. L'heure d'un pastel de nata.",
       "it": "Bandiera gialla su tutto il circuito. Ora di un pastel de nata.",
       "de": "Gelb auf der ganzen Strecke. Zeit für ein Pastel de Nata."
+    },
+    {
+      "en": "Full-course yellow. Time to check the mirrors, and your nerves."
+    },
+    {
+      "en": "Yellow everywhere. The marshals earn their sandwiches."
+    },
+    {
+      "en": "Neutralised. Nobody overtakes, but everybody schemes."
+    },
+    {
+      "en": "Full-course yellow: all the gaps are gone and the strategists are smiling."
+    },
+    {
+      "en": "Caution period. A good moment to pretend the tyres weren't hot."
+    },
+    {
+      "en": "Slow down, everybody. Somebody left something on the track."
     }
   ],
   "restart": [
@@ -143,6 +215,24 @@
       "fr": "Vert à nouveau ! {driver} mène. Força, comme on dit à Lisbonne.",
       "it": "Di nuovo verde! {driver} in testa. Força, come dicono a Lisbona.",
       "de": "Wieder grün! {driver} führt. Força, wie man in Lissabon sagt."
+    },
+    {
+      "en": "Green flag again! {driver} leads, and the field has had time to plan something."
+    },
+    {
+      "en": "We're racing again. {driver} out front, everyone else out for revenge."
+    },
+    {
+      "en": "Restart! {driver} leads. Deep breaths, everybody."
+    },
+    {
+      "en": "The queue breaks up and {driver} leads the charge. Mind the first corner."
+    },
+    {
+      "en": "Back to green. {driver} gets first go, and a lot of mirrors full of rivals."
+    },
+    {
+      "en": "And we're off again, {driver} in front. The gap just evaporated."
     }
   ],
   "finish": [
@@ -153,6 +243,144 @@
       "fr": "{driver} gagne ! Quelque part au Portugal, on débouche un vinho verde.",
       "it": "{driver} vince! Da qualche parte in Portogallo si stappa un vinho verde.",
       "de": "{driver} gewinnt! Irgendwo in Portugal wird eine Flasche Vinho Verde geöffnet."
+    },
+    {
+      "en": "{driver} takes the flag! The rest are fighting for the leftovers."
+    },
+    {
+      "en": "Chequered flag for {driver}. Cue the champagne, and a very long debrief."
+    },
+    {
+      "en": "{driver} wins it, and finally gets to stop concentrating."
+    },
+    {
+      "en": "Victory for {driver}! The trophy shelf just got a little crowded."
+    },
+    {
+      "en": "That's it: {driver} wins. Everyone else, well done for trying."
+    },
+    {
+      "en": "{driver} crosses the line first. The celebrations can start, carefully."
+    }
+  ],
+  "dnf": [
+    {
+      "en": "{driver} is out. The car has filed its resignation."
+    },
+    {
+      "en": "End of the road for {driver}. The garage is suddenly very quiet."
+    },
+    {
+      "en": "{driver} retires. The tow truck gets its moment."
+    },
+    {
+      "en": "{driver} won't make the finish. The spectators' gain is the mechanics' pain."
+    },
+    {
+      "en": "{driver} parks it for good. There's always the replay."
+    },
+    {
+      "en": "{driver} is out of the race. A long walk, or a short lift."
+    }
+  ],
+  "pen": [
+    {
+      "en": "Penalty for {driver}: {reason}. The rulebook has opinions."
+    },
+    {
+      "en": "{driver} gets a penalty for {reason}. The stewards never blink."
+    },
+    {
+      "en": "{driver} is penalised: {reason}. It didn't go unnoticed."
+    },
+    {
+      "en": "{reason}: that's a penalty for {driver}. Lesson learned, probably."
+    },
+    {
+      "en": "The stewards have spoken, and {driver} is paying for {reason}."
+    },
+    {
+      "en": "{driver} picks up a penalty. {reason} is expensive today."
+    }
+  ],
+  "penSpeed": [
+    {
+      "en": "{driver} was caught speeding in the pit lane. The speed limit is a number, not a suggestion."
+    },
+    {
+      "en": "Pit lane speeding for {driver}. The crew jumped, the stewards noted."
+    },
+    {
+      "en": "{driver} flew through the pit lane. The speed limiter is the button on the wheel."
+    },
+    {
+      "en": "{driver} was in a hurry in the pits. The penalty reminds them to slow down."
+    },
+    {
+      "en": "{driver} clocked too fast in the pit lane. The mechanics were not impressed."
+    },
+    {
+      "en": "Pit lane speed limit: broken by {driver}. Quick in the lane, slow in the standings."
+    }
+  ],
+  "pitFresh": [
+    {
+      "en": "Fresh rubber for {driver}. Good news for the lap times."
+    },
+    {
+      "en": "{driver} gets new tyres. Grip level: restored."
+    },
+    {
+      "en": "New set for {driver}. The old ones had a good run."
+    },
+    {
+      "en": "Four new tyres on {driver}'s car. Out comes the confidence."
+    },
+    {
+      "en": "{driver} takes on fresh tyres. The next lap should be a nice one."
+    },
+    {
+      "en": "A full set of fresh tyres for {driver}. Back out looking sharp."
+    }
+  ],
+  "pitKept": [
+    {
+      "en": "{driver} stays on the same tyres. A gamble, or a plan."
+    },
+    {
+      "en": "No tyre change for {driver}. The stopwatch says: worth it."
+    },
+    {
+      "en": "{driver} keeps the old set. Time saved, grip optional."
+    },
+    {
+      "en": "{driver} rolls on with the same tyres. They know the car, and the car knows them."
+    },
+    {
+      "en": "{driver} skips the tyres. A few seconds saved, a few worries gained."
+    },
+    {
+      "en": "{driver} leaves the tyres alone. The mechanics can put the jack down."
+    }
+  ],
+  "pitPen": [
+    {
+      "en": "{driver} serves the penalty in the pits. Standing still has never felt so long."
+    },
+    {
+      "en": "{driver} in for the penalty stop. {stop} s of reflection."
+    },
+    {
+      "en": "Penalty served by {driver}. The crew politely look away."
+    },
+    {
+      "en": "{driver} pays the time penalty, second by second."
+    },
+    {
+      "en": "{driver} stops to serve the penalty. A short wait that feels long."
+    },
+    {
+      "en": "{driver} sits out the penalty in the pits. Back to racing soon."
     }
   ]
 }

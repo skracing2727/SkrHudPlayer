@@ -92,6 +92,33 @@ def _logo_dir():
     return os.path.join(os.path.dirname(INI_FILE), 'logo') if INI_FILE else None
 
 
+def _mtimes(paths):
+    t = 0.0
+    for p in paths:
+        try:
+            t = max(t, os.path.getmtime(p))
+        except OSError:
+            pass
+    return t
+
+
+def prefs_rev():
+    """Changes whenever the settings files do: pages fetch /prefs then."""
+    if not INI_FILE:
+        return 0
+    return round(_mtimes([INI_FILE, INI_FILE + '.prefs.json']), 3)
+
+
+def logo_rev():
+    """Changes whenever a file in the logo folder does: pages re-read /logo."""
+    d = _logo_dir()
+    try:
+        names = os.listdir(d) if d else []
+    except OSError:
+        names = []
+    return round(_mtimes([d] + [os.path.join(d, n) for n in names]), 3) if d else 0
+
+
 def custom_logo():
     d = _logo_dir()
     if d and os.path.isdir(d):
@@ -118,7 +145,48 @@ def logo_read(path):
 def logo_state():
     p = custom_logo()
     svg, uri = logo_read(p or LOGO_DEFAULT)
-    return {'custom': bool(p), 'svg': svg, 'uri': uri, 'version': PROFILE_VERSION[0]}
+    l2 = logo2_read()
+    return {'custom': bool(p), 'svg': svg, 'uri': uri, 'version': PROFILE_VERSION[0],
+            'uri2': l2.get('uri'), 'every2': l2.get('every', 10)}
+
+
+def logo2_read():
+    """The second logo that takes turns with the main one: {'uri', 'every'}."""
+    import json
+    d = _logo_dir()
+    p = os.path.join(d, 'second.json') if d else None
+    try:
+        with open(p, encoding='utf-8') as f:
+            j = json.load(f)
+        return j if isinstance(j, dict) else {}
+    except Exception:
+        return {}
+
+
+def logo2_action(job):
+    import json
+    d = _logo_dir()
+    if not d:
+        return False, 'no settings folder'
+    cur = logo2_read()
+    if job.get('action') == 'clear2':
+        cur.pop('uri', None)
+    else:
+        if 'data' in job:
+            data = str(job.get('data') or '')
+            if not data.startswith('data:image/') or len(data) > 8_000_000:
+                return False, 'use a PNG, JPG, WebP or GIF image under 6 MB'
+            cur['uri'] = data
+        if 'every' in job:
+            try:
+                cur['every'] = max(3, min(600, int(job['every'])))
+            except Exception:
+                pass
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, 'second.json'), 'w', encoding='utf-8') as f:
+        json.dump(cur, f)
+    PROFILE_VERSION[0] += 1
+    return True, ''
 
 
 def logo_action(job):
@@ -126,6 +194,8 @@ def logo_action(job):
     d = _logo_dir()
     if not d:
         return False, 'no settings folder'
+    if job.get('action') in ('set2', 'clear2'):
+        return logo2_action(job)
     old = custom_logo()
     if job.get('action') == 'set':
         data = str(job.get('data') or '')
@@ -200,12 +270,17 @@ def profile_action(action, name):
         if not os.path.isfile(INI_FILE):
             return False, 'nothing to save yet: change a setting first'
         shutil.copy2(INI_FILE, path)
+        if os.path.isfile(INI_FILE + '.prefs.json'):     # every option, not only the ini's
+            shutil.copy2(INI_FILE + '.prefs.json', path + '.prefs.json')
     elif action == 'load':
         if not os.path.isfile(path):
             return False, 'no profile called %s' % name
         tmp = INI_FILE + '.tmp'
         shutil.copy2(path, tmp)
         os.replace(tmp, INI_FILE)
+        if os.path.isfile(path + '.prefs.json'):
+            shutil.copy2(path + '.prefs.json', INI_FILE + '.prefs.json.tmp')
+            os.replace(INI_FILE + '.prefs.json.tmp', INI_FILE + '.prefs.json')
         PROFILE_VERSION[0] += 1
     elif action == 'delete':
         if not os.path.isfile(path):
@@ -440,6 +515,13 @@ def rf2_ready():
     # answered steadily that long (a session that has only just loaded).
     ok = bool(up and (running or now - _ready['since'] >= RF2_SETTLE))
     why = '' if ok else 'rFactor 2 is not in a session yet -- waiting'
+    # Up, but only just seen (the player was started a moment ago): say how
+    # long, so a refused seek is not a mystery (2026-12-05). Same words
+    # 'not in a session' kept: the director's waiting loop looks for them.
+    if up and not ok:
+        left = max(1, int(RF2_SETTLE - (now - _ready['since']) + 0.99))
+        why = ('rFactor 2 is not in a session yet as far as the player knows -- it was '
+               'only just started; sending nothing to rF2 for %d s more' % left)
     if ok and si.get('inRealtime'):
         ok, why = False, 'someone is driving in rFactor 2 -- the director stays off while a car is being driven'
     # Online (joined a server): watching is fine, racing is not. You may be
@@ -485,6 +567,31 @@ LAST_CAMERA = {'type': None, 'at': 0.0}
 # (its "Summary every" option): the cards as text, for the commentator page,
 # which reads it back from /clock. None when no summary is up.
 SUMMARY = {'cards': None, 'at': 0.0}
+# The summary cards' run, timed by the player (2026-12-05: the user's rule --
+# the player runs everything; a page only watches and changes things).
+# A page sends the cards once (any page: the first wins, by key); every page,
+# OBS included, draws card k from /clock; the reel is paused for exactly the
+# cards' time and resumed here.
+SUM_RUN = {'key': None, 'cards': None, 'texts': None, 'secs': 8.0, 't0': 0.0, 'done': set(),
+           'last_to': None, 'last_into': None}
+# Reel seconds between two summaries at the least (2026-12-05: 12 in 8 min).
+SUM_GAP = 240.0
+
+
+def sum_run_state():
+    r = SUM_RUN
+    if not r['cards'] or r['t0'] is None:
+        return None             # none, or waiting for the moment on screen to end
+    k = int((time.time() - r['t0']) / r['secs'])
+    if k >= len(r['cards']):
+        r['cards'] = r['texts'] = None
+        SUMMARY['cards'] = None
+        return None
+    if r['texts']:
+        SUMMARY['cards'] = [dict(t, now=(i == k)) for i, t in enumerate(r['texts'])]
+        SUMMARY['at'] = time.time()
+    return {'key': r['key'], 'k': k, 'n': len(r['cards']), 'card': r['cards'][k],
+            'left': round(r['t0'] + r['secs'] * len(r['cards']) - time.time(), 1)}
 
 
 def rf2_remote(job):
@@ -1074,6 +1181,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, body.encode())
         elif path == '/logo':
             self._send(200, json.dumps(logo_state()).encode())
+        elif path == '/prefs':
+            # The player's settings, for a page to catch up on a change made
+            # elsewhere (another page, a profile, a hand edit).
+            try:
+                p = ini_provider() if ini_provider is not None else None
+            except Exception:
+                p = None
+            self._send(200, json.dumps({'rev': prefs_rev(), 'prefs': p}).encode())
         elif path == '/banner':
             # The card banner (logoanner.png/jpg/webp beside the exe):
             # a wide image on the splash and the end card. 404 hides it.
@@ -1102,6 +1217,11 @@ class Handler(BaseHTTPRequestHandler):
             if 'tele=1' in self.path:
                 out['tele'] = _clock.telemetry()
             out['director'] = DIRECTOR.status
+            out['sumRun'] = sum_run_state()
+            out['sumLastTo'] = SUM_RUN['last_to']
+            out['prefsRev'] = prefs_rev()
+            out['logoRev'] = logo_rev()
+            out['version'] = getattr(sys.modules.get('__main__'), 'VERSION', '')
             # A summary left up by a page that went away stops after 10 min.
             out['summary'] = SUMMARY['cards'] if SUMMARY['cards'] and time.time() - SUMMARY['at'] < 600 else None
             out['run'] = RUN_ID
@@ -1176,7 +1296,10 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             reel, total = director.picked_reel(EVENTS, picked or [], lead, mode)
                             reply = {'count': total, 'length': round(sum(
-                                director.shot_length(s) for _, s in reel), 1)}
+                                director.shot_length(s) for _, s in reel), 1),
+                                     # each shot is a jump: rF2's landing time,
+                                     # as measured on the last reels
+                                     'shots': len(reel), 'jumpAvg': director.jump_avg()}
                         except director.CutError:
                             reply = {'count': 0, 'length': 0}
                     elif action == 'best':
@@ -1204,6 +1327,10 @@ class Handler(BaseHTTPRequestHandler):
                         ok, msg = DIRECTOR.start(reel, total, int(job.get('group') or 1),
                                                  _clock.read, lambda j: rf2_remote(j),
                                                  title, director.first_shot(reel, start))
+                        # Every page knows the reel's source (summaries, picks).
+                        DIRECTOR.status = dict(DIRECTOR.status, source=job.get('source') or 'auto',
+                                               picks=picked, drivers=job.get('drivers'))
+                        SUM_RUN.update(cards=None, texts=None, done=set(), last_to=None, last_into=None)
                 except director.CutError as e:
                     ok, msg = False, str(e)
                 except (KeyError, TypeError, ValueError):
@@ -1224,9 +1351,48 @@ class Handler(BaseHTTPRequestHandler):
                 except (KeyError, TypeError, ValueError):
                     ok, msg = False, 'bad request'
             elif action == 'pause':
-                DIRECTOR.pause()
+                DIRECTOR.pause(job.get('hold'))
             elif action == 'resume':
                 DIRECTOR.resume()
+            elif action == 'sumstart':
+                key = str(job.get('key') or '')
+                cards = job.get('cards')
+                try:
+                    to = float(job.get('to'))
+                except (TypeError, ValueError):
+                    to = None
+                into = DIRECTOR.status.get('into') if DIRECTOR.status.get('on') else None
+                # One per stretch of race: a second page's run ending where
+                # the last one did is the same summary (2026-12-05: shown
+                # twice); and not again within SUM_GAP s of reel.
+                dup = to is not None and SUM_RUN['last_to'] is not None and to <= SUM_RUN['last_to'] + 1
+                soon = (into is not None and SUM_RUN['last_into'] is not None
+                        and into - SUM_RUN['last_into'] < SUM_GAP and job.get('pause'))
+                busy = bool(SUM_RUN['cards'])
+                if key and isinstance(cards, list) and cards and key not in SUM_RUN['done'] \
+                        and not dup and not soon and not busy:
+                    SUM_RUN['done'].add(key)
+                    if to is not None:
+                        SUM_RUN['last_to'] = to
+                    if into is not None:
+                        SUM_RUN['last_into'] = into
+                    try:
+                        secs = min(60.0, max(3.0, float(job.get('secs') or 8)))
+                    except (TypeError, ValueError):
+                        secs = 8.0
+                    if job.get('pause') and DIRECTOR.status.get('on'):
+                        # At the next moment's start, never inside one: the
+                        # director stops there, then the cards run.
+                        SUM_RUN.update(key=key, cards=cards, texts=job.get('texts'), secs=secs, t0=None)
+                        def go(_c=cards, _s=secs):
+                            SUM_RUN['t0'] = time.time()
+                        DIRECTOR.hold_next(secs * len(cards) + 0.5, go)
+                    else:
+                        SUM_RUN.update(key=key, cards=cards, texts=job.get('texts'), secs=secs, t0=time.time())
+                    director.dlog('summary %s: %d cards, %.0f s each' % (key, len(cards), secs))
+                    reply = {'started': True}
+                else:
+                    reply = {'started': False}
             elif action == 'summary':
                 # The HUD page says what summary cards it is showing (or
                 # that none is): relayed to the commentator page by /clock.

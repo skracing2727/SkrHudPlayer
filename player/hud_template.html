@@ -38,6 +38,15 @@
 #mapRotWrap { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 #mapRotWrap input { width: 160px; }
 #mapRotWrap output { min-width: 3.5em; text-align: right; }
+  /* Connection badge, control pages only (2026-12-05). */
+  #connBadge { position: fixed; top: 4px; left: 50%; transform: translateX(-50%); z-index: 9999;
+               padding: 2px 10px; border-radius: 10px; font: 600 12px sans-serif; color: #fff;
+               pointer-events: none; opacity: 0.92; }
+  #connBadge.green { background: #1f8a3c; } #connBadge.amber { background: #b7791f; } #connBadge.red { background: #b02a2a; }
+  body.obs #connBadge { display: none; }
+  body.offline #controls { opacity: 0.4; pointer-events: none; }
+  body.dirlock .evp { pointer-events: none; opacity: 0.45; }
+  body.carding #warning, body.summing #warning { display: none !important; }
 </style>
 <style>
   /* Three aesthetics, one set of tokens. Every colour, radius, border, shadow
@@ -60,8 +69,8 @@
     --focus:     #ffd24a;
     --focusrow:  rgba(52,86,128,0.55);
     --player:    #6ec6ff;
-    --gain:      #5fd98a;
-    --loss:      #e8735f;
+    --gain:      #3ccf5a;
+    --loss:      #ff3b3b;
     --purple:    #b873f2;
     --pit:       #ff9c4a;
     --rec:       #e2503f;
@@ -148,8 +157,8 @@
     --focus:     #ffd24a;
     --focusrow:  rgba(70,120,190,0.5);
     --player:    #6ec6ff;
-    --gain:      #6be08a;
-    --loss:      #ff7a63;
+    --gain:      #3ccf5a;
+    --loss:      #ff3b3b;
     --purple:    #c893ff;
     --pit:       #ffab5c;
     --rec:       #ff5a45;
@@ -496,6 +505,9 @@
     content: attr(data-name); position: absolute; left: 0; top: -18px;
     font-size: 11px; color: #6d8fb8; letter-spacing: 0.08em;
   }
+  /* A sized box clips what spills out of it, its name above it included:
+     in Move / resize such a box shows everything (2026-12-05). */
+  body.layout .panel[style*="overflow: hidden"] { overflow: visible !important; }
   body.layout tr.row { cursor: move; }
   /* Shown only so it can be positioned -- not part of the HUD as it stands. */
   .ghost { opacity: 0.35; }
@@ -572,28 +584,52 @@
            padding: 0; font-size: var(--fsize, 15px); background: none; border: none; box-shadow: none; }
   #radar canvas { width: 100%; height: 100%; display: block; }
   #radar.nodata { visibility: hidden; }
-  /* In-car car status: label left, value right, as rF2SkrOverlay's
-     FuelTyrePanel rows, in the HUD's own panel style. */
-  #carstat { left: 24px; top: 38%; min-width: 15em; font-size: var(--fsize, 15px); }
+  /* Car status card (2026-12-05, after a broadcast telemetry card): a
+     header strip per section; FUEL big figure + red-to-green gauge;
+     TYRES four ring gauges (wear) with the compound letter in a badge;
+     DAMAGE a top view of the car, parts lit by damage. Every size in em,
+     so fitBox() scales the whole card with the box. */
+  #carstat { left: 24px; top: 38%; min-width: 19em; font-size: var(--fsize, 15px);
+             padding: 0.45em !important; display: grid; gap: 0.4em;
+             grid-template-columns: 1fr 0.8fr; grid-template-areas: "nm nm" "fu fu" "ty dm"; }
+  /* Sized in Move / resize: the box set is the size, no minimum. */
+  #carstat[data-fit] { min-width: 0; }
+  #carstat.wide { grid-template-columns: auto auto auto; justify-content: center; grid-template-areas: "nm nm nm" "fu ty dm"; }
   #carstat.nodata { visibility: hidden; }
-  #carstat .cs-name { font-weight: 800; margin-bottom: 0.35em; white-space: nowrap; }
-  #carstat .cs-row { display: flex; justify-content: space-between; gap: 1.2em; white-space: nowrap; line-height: 1.45; }
-  #carstat .cs-row b { font-variant-numeric: tabular-nums; }
-  #carstat .cs-row .lbl { color: var(--dim, #9a9ca5); font-size: 0.85em; letter-spacing: 0.06em; text-transform: uppercase; }
-  /* A thin bar under a figure (fuel), coloured by its band. */
-  #carstat .cs-bar { height: 0.35em; border-radius: 2px; background: rgba(255,255,255,0.12); overflow: hidden; margin: 0.15em 0 0.4em; }
-  #carstat .cs-bar i { display: block; height: 100%; }
-  /* The four tyres laid out as on the car: FL FR over RL RR. Each is a
-     circle in its compound's colour (the tyre), with the wear % left
-     inside it (the wear) and a bar under it in the wear band's colour. */
-  #carstat .cs-tyres { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3em 0.9em; margin: 0.25em 0 0.35em; justify-items: center; }
-  #carstat .cs-tyre { display: flex; flex-direction: column; align-items: center; gap: 0.15em; width: 3.6em; }
-  #carstat .cs-tyre .cnr { font-size: 0.7em; color: var(--dim, #9a9ca5); letter-spacing: 0.08em; }
-  #carstat .cs-tyre .disc { width: 2.3em; height: 2.3em; border-radius: 50%; box-sizing: border-box;
-                            border: 0.32em solid #8a8a8a; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center;
-                            font-weight: 800; font-size: 0.95em; font-variant-numeric: tabular-nums; }
-  #carstat .cs-tyre .wb { width: 100%; height: 0.3em; border-radius: 2px; background: rgba(255,255,255,0.12); overflow: hidden; }
-  #carstat .cs-tyre .wb i { display: block; height: 100%; }
+  #carstat.dmonly, #carstat.dmonly.wide { grid-template-columns: auto; grid-template-areas: "nm" "dm"; min-width: 0; }
+  #carstat .cs-name { grid-area: nm; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                      font-size: 1.05em; letter-spacing: 0.03em; padding: 0 0.2em; }
+  #carstat .cs-sec { background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.08); border-radius: 0.35em;
+                     overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+  #carstat .cs-sec.fu { grid-area: fu; } #carstat .cs-sec.ty { grid-area: ty; } #carstat .cs-sec.dm { grid-area: dm; }
+  #carstat .cs-hd { background: rgba(255,255,255,0.07); font-weight: 800; font-size: 0.78em; letter-spacing: 0.12em;
+                    text-transform: uppercase; padding: 0.25em 0.6em; display: flex; justify-content: space-between; color: #fff; }
+  #carstat .cs-hd small { color: var(--dim, #9a9ca5); font-size: 0.95em; letter-spacing: 0.06em; }
+  #carstat .cs-bd { padding: 0.45em 0.6em 0.55em; flex: 1; display: flex; align-items: center; }
+  #carstat .fu .cs-bd { gap: 0.8em; }
+  #carstat .fu-big { font-size: 1.9em; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #carstat .fu-sub { font-size: 0.72em; font-weight: 700; color: var(--dim, #9a9ca5); letter-spacing: 0.08em; margin-top: 0.2em; white-space: nowrap; }
+  #carstat .fu-sub b { color: #ff5b4b; }
+  #carstat .fu-gauge { flex: 1; min-width: 5em; max-width: 12em; position: relative; height: 1.15em; border-radius: 0.2em;
+                       background: linear-gradient(90deg, #e0242b, #f08a1c 25%, #f5d422 45%, #57d04a 75%, #1fae3c);
+                       box-shadow: inset 0 0 0 1px rgba(255,255,255,0.15); }
+  #carstat .fu-gauge .mask { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(10,10,14,0.82); border-radius: 0 0.2em 0.2em 0; }
+  #carstat .fu-gauge .mk { position: absolute; top: -0.2em; bottom: -0.2em; width: 0.2em; margin-left: -0.1em; background: #fff; border-radius: 1px; box-shadow: 0 0 0.3em #000; }
+  #carstat .fu-gauge .pc { position: absolute; top: 100%; margin-top: 0.15em; font-size: 0.62em; color: var(--dim, #9a9ca5); transform: translateX(-50%); white-space: nowrap; }
+  #carstat .ty .cs-bd { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35em 0.6em; }
+  /* Compact (2026-12-05): fuel a narrow column, % over a short gauge. */
+  #carstat.wide .fu .cs-bd { flex-direction: column; align-items: stretch; justify-content: center; gap: 0.5em; }
+  #carstat.wide .fu-gauge { flex: none; width: 7em; min-width: 0; }
+  #carstat .tyre { display: flex; flex-direction: column; align-items: center; gap: 0.2em; min-width: 0; }
+  #carstat .tyre .t-lbl { font-size: 0.75em; font-weight: 800; white-space: nowrap; letter-spacing: 0.04em; }
+  #carstat .tyre .t-lbl span { color: var(--dim, #9a9ca5); }
+  #carstat .tyre .ring { width: 3.1em; height: 3.1em; border-radius: 50%; position: relative; display: flex; align-items: center; justify-content: center; }
+  #carstat .tyre .ring::after { content: ''; position: absolute; inset: 0.42em; border-radius: 50%; background: #15161c; box-shadow: inset 0 0 0.4em #000; }
+  #carstat .tyre .cmp { position: relative; z-index: 1; width: 1.45em; height: 1.45em; border-radius: 50%; border: 0.14em solid;
+                        display: flex; align-items: center; justify-content: center; font-size: 0.78em; font-weight: 800; box-sizing: border-box; }
+  #carstat .dm .cs-bd { justify-content: center; flex-direction: column; gap: 0.25em; }
+  #carstat .dm svg { width: 4.2em; height: auto; display: block; }
+  #carstat .dm .dm-txt { font-size: 0.68em; font-weight: 800; letter-spacing: 0.06em; text-align: center; text-transform: uppercase; }
   /* What the highlights are showing, across the top while they play. */
   /* A panel like the others: placed, sized and scaled in Move / resize. */
   #caption { position: absolute; left: 20%; top: 36px; width: 60%; text-align: center;
@@ -750,7 +786,8 @@
           font-family: var(--font, sans-serif); text-align: center; }
   .card.on { display: flex; animation: cardin 0.6s ease; }
   @keyframes cardin { from { opacity: 0; } to { opacity: 1; } }
-  #cardSplash, #cardEnd { background: radial-gradient(ellipse at center, #1d2030 0%, #0b0c12 75%); }
+  #cardJump .count b { font-size: 1.1em; max-width: 80vw; white-space: normal; }
+  #cardSplash, #cardEnd, #cardJump { background: radial-gradient(ellipse at center, #1d2030 0%, #0b0c12 75%); }
   #cardGrid, #cardResults { background: rgba(8, 9, 14, 0.93); }
   .card .clogo { width: calc(var(--fsize, 15px) * 11); margin-bottom: 1.2em; }
   .card .clogo svg, .card .clogo img { width: 100%; height: auto; display: block; }
@@ -768,14 +805,18 @@
                   background: rgba(255,255,255,0.07); border-left: 3px solid var(--hl, #ffd100);
                   text-align: left; white-space: nowrap; overflow: hidden; }
   #gridList div:nth-child(even) { transform: translateY(0.9em); }
-  #gridList b { width: 2.2em; color: var(--hl, #ffd100); }
+  #gridList b { width: 2.2em; color: var(--hl, #ffd100); flex: none; }
+  /* Car number and crew (the cardCrew option): number dim, a long crew smaller. */
+  .card .cnum { font-style: normal; color: #9a9ca5; margin-right: 0.5em; font-variant-numeric: tabular-nums; }
+  #gridList > div > span { overflow: hidden; text-overflow: ellipsis; }
+  .card .crew.multi { font-size: 0.72em; }
   #resTable { border-collapse: collapse; font-size: calc(var(--fsize, 15px) * 1.6);
               min-width: 62%; font-variant-numeric: tabular-nums; }
   #resTable th { font-size: 0.75em; color: #9a9ca5; text-transform: uppercase; letter-spacing: 0.08em;
                  padding: 0.3em 0.8em; text-align: left; }
   #resTable td { padding: 0.32em 0.8em; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.07); white-space: nowrap; }
   #resTable td.r, #resTable th.r { text-align: right; }
-  #resTable td.gain { color: #3ddc84; } #resTable td.loss { color: #ff5a5a; }
+  #resTable td.gain { color: #3ccf5a; } #resTable td.loss { color: #ff3b3b; }
   #resTable td.purple { color: #c77dff; font-weight: 700; }
   #resTable tr.first td { color: var(--hl, #ffd100); font-weight: 700; }
   /* The logo on the result card: top left, out of the table's way. */
@@ -793,7 +834,7 @@
             font-weight: 700; white-space: nowrap; }
   #sumCar b { color: var(--hl, #ffd100); }
   #sumCar .pos { font-variant-numeric: tabular-nums; }
-  #sumCar .gain { color: #3ddc84; } #sumCar .loss { color: #ff5a5a; }
+  #sumCar .gain { color: #3ccf5a; } #sumCar .loss { color: #ff3b3b; }
   #sumCar .drv { font-weight: 500; color: #c8cad2; font-size: 0.7em; }
   #sumBody { display: grid; grid-template-columns: max-content 1fr; gap: 0.3em 1.2em; text-align: left;
              font-size: calc(var(--fsize, 15px) * 1.45); min-width: 56%; max-width: 86%;
@@ -1300,6 +1341,8 @@
   <div class="panel" id="caption" data-name="CAPTION"><span id="capText"></span><span id="capLang"></span><span id="capSub"></span></div>
   <div class="card" id="cardSplash"><img class="cbanner" src="/banner" alt="" onerror="this.remove()"><div class="clogo"></div><h1 class="ctitle"></h1><h2 class="csub"></h2>
     <div class="count">Race starts in<b id="splashCount">--:--</b></div></div>
+  <div class="card" id="cardJump"><img class="cbanner" src="/banner" alt="" onerror="this.remove()"><h1 class="ctitle"></h1>
+    <div class="count">Up next<b id="jumpNote"></b></div><h2 class="csub" id="jumpAt"></h2></div>
   <div class="card" id="cardGrid"><h1>Starting grid</h1><h2 class="csub"></h2><div id="gridList"></div></div>
   <div class="card" id="cardResults"><div class="clogo"></div><h1>Race result</h1><h2 class="csub"></h2>
     <table id="resTable"></table><div class="pager" id="resPager"></div></div>
@@ -1553,7 +1596,8 @@ resize it. Panels cannot leave the frame."><input type="checkbox" id="layoutMode
   <output></output>
   <label for="showCarStat" title="The camera car's tyres as on the car -- a ring per tyre in its compound's colour -- the set number, and damage. Shown for the watched car with any camera, or only while an in-car camera is on (see beside).">Car status</label>
   <input type="checkbox" id="showCarStat" checked>
-  <select id="carStatWhen" title="When the car status box shows: whenever a car is watched, or only while an in-car camera put on by SkrHudPlayer is on it (following rF2)."><option value="always">Always</option><option value="incar">In-car only</option></select>
+  <span style="display:flex;gap:0.4em"><select id="carStatWhen" title="When the car status box shows: whenever a car is watched, or only while an in-car camera put on by SkrHudPlayer is on it (following rF2)."><option value="always">Always</option><option value="incar">In-car only</option></select>
+  <select id="carStatParts" title="What the car status box shows: damage only (no fuel or tyres), or fuel, tyres and damage."><option value="damage">Damage only</option><option value="all">Fuel, tyres, damage</option></select></span>
   <output></output>
   <label for="showCaption" title="While the highlights play, a line across the top saying what is being shown: who passes whom, who spun, who lost time.">Event captions (highlights)</label>
   <input type="checkbox" id="showCaption" checked>
@@ -1595,6 +1639,13 @@ resize it. Panels cannot leave the frame."><input type="checkbox" id="layoutMode
   <output></output>
   <label for="showCards" title="Before the start: a splash screen with your logo, the title and a countdown to the green flag, then the starting grid, a page every 20 s, until 30 s before the green flag. After the last car takes the flag: the results, a page every 20 s, then an end card that stays up. In the full replay and in highlights.">Splash, grid, results, end card</label>
   <input type="checkbox" id="showCards" checked>
+  <label for="cardCrew" title="On the starting grid and the result cards: each car's race number and every driver who drove it (team and endurance races), not only the driver in the car at that moment.">Grid &amp; results: car number and all drivers</label>
+  <input type="checkbox" id="cardCrew" checked>
+  <label for="capManual" title="Event captions and jokes also when the replay is played or moved by hand, not only while the director runs: from 2 s before each event to 8 s after it.">Captions without the director</label>
+  <input type="checkbox" id="capManual" checked>
+  <output></output>
+  <label for="jumpCard" title="While the director jumps a long way through the replay, a card with the race banner and what comes next covers the frozen picture until rF2 gets there. Only when the jump takes over 1.5 s.">Cover long director jumps</label>
+  <input type="checkbox" id="jumpCard" checked>
   <output></output>
   <label for="raceTitle" title="On the splash screen and the cards. Blank: the track and session.">Race title</label>
   <input type="text" id="raceTitle" placeholder="e.g. Holos 1H GTE – Lausitzring" style="width:16em">
@@ -1612,6 +1663,12 @@ resize it. Panels cannot leave the frame."><input type="checkbox" id="layoutMode
   <span id="logoPickBtns"><button id="logoPick">Load logo&hellip;</button>
     <button id="logoDefault" title="Go back to no logo (yours is kept in the logo\old folder)">Default</button>
     <input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.webp,.gif,.svg,image/*" style="display:none"></span>
+  <output></output>
+  <label for="logo2Pick" title="A second logo (a partner's, a joint event's) that takes turns with the first in the same place, at the same size. Kept with the page's settings and profiles.">Second logo</label>
+  <span><button id="logo2Pick">Load second logo&hellip;</button>
+    <button id="logo2Clear" title="Back to the one logo">Remove</button>
+    <select id="logoEvery" title="How long each logo stays up before the other takes over"><option value="5">every 5 s</option><option value="10">every 10 s</option><option value="20">every 20 s</option><option value="30">every 30 s</option><option value="60">every 60 s</option></select>
+    <input type="file" id="logo2File" accept=".png,.jpg,.jpeg,.webp,.gif,.svg,image/*" style="display:none"></span>
   <output></output>
 </section>
 <section class="optsec">
@@ -1848,18 +1905,22 @@ function clock(t) {
 // folder; this is the same idea -- surname first, initials as a fallback --
 // and it only ever has to be readable, not identical to the game's.
 const codeCache = {};
+// The driver IN the car now (driverName follows the stints), so a team
+// car's code changes at a driver swap -- it kept the first driver's
+// before (2026-12-05). Cached per name, not per car.
 function code(id) {
-  if (codeCache[id]) return codeCache[id];
   const r = DATA.roster[id];
+  const name = r ? driverName(id) : '';
+  if (codeCache[name] !== undefined) return codeCache[name];
   let c = '---';
-  if (r && r.driver) {
-    const parts = r.driver.trim().split(/\s+/).filter(Boolean);
+  if (name && !/^car \d/.test(name)) {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
     const last = parts.length ? parts[parts.length - 1] : '';
     const letters = last.replace(/[^A-Za-z0-9]/g, '');
     c = (letters.length >= 3 ? letters.slice(0, 3)
-         : (r.driver.replace(/[^A-Za-z0-9]/g, '') + '---').slice(0, 3)).toUpperCase();
+         : (name.replace(/[^A-Za-z0-9]/g, '') + '---').slice(0, 3)).toUpperCase();
   }
-  return (codeCache[id] = c);
+  return (codeCache[name] = c);
 }
 
 // A car for the pickers: its number and everyone who drove it, in stint
@@ -1878,9 +1939,31 @@ function carLabel(id) {
   const r = DATA.roster[id] || {};
   return (r.number ? '#' + r.number + '  ' : '') + carDrivers(id).join(' / ');
 }
-function driverName(id) {
+// Who was in the car at session time et (default: now on the replay), from
+// its driver stints; a car with no stints, its one driver.
+function driverName(id, et) {
   const r = DATA.roster[id];
-  return r && r.driver ? r.driver : 'car ' + id;
+  if (!r) return 'car ' + id;
+  const st = r.drivers;
+  if (st && st.length) {
+    // t0 and pos are declared further down: before they exist, the end.
+    if (et == null) { try { et = t0 + pos; } catch (_) { et = 1e12; } }
+    let hit = null;
+    for (const d of st) if (d.name && d.enter <= et + 0.01) hit = d;
+    // In the box at a stop with a driver change: the driver getting in --
+    // the replay logs the change only after the lane exit (2026-12-05).
+    // ...and on until the replay logs it, 40-110 s after the exit (stop 7:
+    // the pit shot starts at the exit, 2026-12-05).
+    try {
+      for (const w of pitWindows().get(id) || []) {
+        if (et < w[0]) break;
+        const sw = pitSwap(w[2]);
+        if (sw && et < sw.at) return sw.to;
+      }
+    } catch (_) {}
+    if (hit) return hit.name;
+  }
+  return r.driver ? r.driver : 'car ' + id;
 }
 
 // Pit stops a car has made by et, from the race's own pit events: rF2's
@@ -1934,10 +2017,8 @@ if (SERVED) {
     const cur = document.getElementById('profSel').value;
     const name = prompt('Save the current layout and options as:', cur || '');
     if (!name) return;
-    clearTimeout(savePrefs.timer);
     // The latest settings into the ini first, then the copy of it.
-    await fetch('/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(prefs) }).catch(() => {});
+    await prefsFlush();
     await profPost('save', name);
   };
   document.getElementById('profSel').onchange = async (e) => {
@@ -1998,6 +2079,47 @@ function cardFill() {
   gridPage(0);
   cardFilled = true;
 }
+// A car on the grid / result cards: with the Car number and all drivers
+// option, "#26" then everyone who drove it (2026-12-05); else the driver.
+function cardCar(el, id) {
+  const num = carNumber(id);
+  if (prefs.cardCrew === false) { el.textContent = driverName(id); return; }
+  el.textContent = '';
+  if (num) { const n = document.createElement('em'); n.className = 'cnum'; n.textContent = '#' + num; el.appendChild(n); }
+  // Names as people write them: "m. koutsogiannis" -> "M. Koutsogiannis",
+  // "S. DE PAEPE" -> "S. De Paepe"; tags like [LSF] left alone (2026-12-05).
+  const tc = n => String(n).split(/(\s+)/).map(w => {
+    if (/^\s+$/.test(w) || /[\[\]0-9]/.test(w)) return w;
+    if (w === w.toLowerCase() || (w === w.toUpperCase() && w.replace(/[^A-Za-z]/g, '').length > 1))
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    return w;
+  }).join('');
+  const crew = carDrivers(id).map(tc);
+  const t = document.createElement('span');
+  t.className = crew.length > 1 ? 'crew multi' : 'crew';
+  t.textContent = crew.join(' / ');
+  el.appendChild(t);
+  // Every driver shown: too long for the row, "L. Ichazo"; still too long,
+  // a smaller font (2026-12-05).
+  let tries = 0;
+  const fit = () => {
+    if (!t.isConnected) return;
+    if (!el.clientWidth) { if (++tries < 40) setTimeout(fit, 150); return; }   // card not up yet
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    t.textContent = crew.map(n => {
+      const w = String(n).trim().split(/\s+/);
+      return w.length > 1 ? w[0][0] + '. ' + w.slice(1).join(' ') : n;
+    }).join(' / ');
+    for (let k = 0.68; k >= 0.55 && el.scrollWidth > el.clientWidth + 1; k -= 0.03)
+      t.style.fontSize = k + 'em';
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    // Five drivers: surnames only, then smaller still.
+    t.textContent = crew.map(n => { const w = String(n).trim().split(/\s+/); return w.length > 1 ? w.slice(1).join(' ') : n; }).join(' / ');
+    for (let k = 0.6; k >= 0.42 && el.scrollWidth > el.clientWidth + 1; k -= 0.03)
+      t.style.fontSize = k + 'em';
+  };
+  if (crew.length > 1) requestAnimationFrame(fit);
+}
 // The grid, CARD_PER cars a page: two staggered columns, as the cars stand.
 function gridPage(page) {
   const grid = gridCars();
@@ -2008,7 +2130,7 @@ function gridPage(page) {
   for (const r of grid.slice(page * CARD_PER, page * CARD_PER + CARD_PER)) {
     const d = document.createElement('div');
     d.innerHTML = '<b>P' + r.startPlace + '</b><span></span>';
-    d.querySelector('span').textContent = driverName(r.id);
+    cardCar(d.querySelector('span'), r.id);
     gl.appendChild(d);
   }
   let pg = document.getElementById('gridPager');
@@ -2040,12 +2162,14 @@ function resultsPage(page) {
   }
   t.innerHTML = h;
   const drv = t.querySelectorAll('td.drv');
-  rows.slice(page * per, page * per + per).forEach((r, k) => { drv[k].textContent = driverName(r.id); });
+  rows.slice(page * per, page * per + per).forEach((r, k) => { cardCar(drv[k], r.id); });
   document.getElementById('resPager').textContent = pages > 1 ? 'Page ' + (page + 1) + ' of ' + pages : '';
 }
+var endHold = false, endHoldEt = 0, dirPicksSeen = '';
 function showCards(et) {
   const res = DATA.results;
   let which = null;
+  if (endHold && et < endHoldEt - 30) endHold = false;
   if (prefs.showCards !== false && res && res.green != null && !prefs.layoutMode) {
     if (et < res.green - CARD_GRID_TO - gridSecs()) which = 'splash';
     else if (et < res.green - CARD_GRID_TO) which = 'grid';
@@ -2055,6 +2179,8 @@ function showCards(et) {
     }
     if (res.flag == null || et < res.flag + 3) cardEndAt = null;   // scrubbed back
   }
+  if (!which && endHold && prefs.showCards !== false && !prefs.layoutMode) which = 'end';
+  document.body.classList.toggle('carding', !!which);
   if (which && !cardFilled) cardFill();
   if (which === 'splash') {
     const left = Math.max(0, res.green - et);
@@ -2388,9 +2514,27 @@ function storyOf(i) {
   return STORY_OF.get(i) || [i];
 }
 // The story's words: the first moment in full, then each next one briefly.
+function shortName(n) {
+  const w = String(n || '').trim().split(/\s+/);
+  return w.length > 1 ? w.slice(1).join(' ') : w[0] || '';
+}
+// Every part said, none cut off: later parts by surname, one driver's run
+// of passes as one ("passes Marquardt and Ichazo for P12") (2026-12-05).
 function storyText(m) {
   const evs = m.map(k => EVENTS[k]);
-  const nm = c => c != null ? driverName(c) : '';
+  const nm = c => c != null ? shortName(driverName(c, evs[0][0])) : '';
+  if (evs.length > 1 && evs[0][1] === 'pass') {
+    let j = 1;
+    while (j < evs.length && evs[j][1] === 'pass' && evs[j][2] === evs[0][2]) j++;
+    if (j > 1) {
+      const run = evs.slice(0, j), last = run[run.length - 1];
+      const head = driverName(run[0][2], run[0][0]) + ' passes ' +
+        run.map(e => nm(e[3])).join(run.length > 2 ? ', ' : ' and ').replace(/, ([^,]*)$/, ' and $1') +
+        (last[4] === 1 ? ' for the lead' : ' for P' + last[4]);
+      const rest = run.length < evs.length ? storyText(m.slice(j)) : '';
+      return head + (rest ? '; ' + rest.replace(/^[^ ]+ [^ ]+ /, (x) => x) : '');
+    }
+  }
   const first = evs[0];
   const parts = [evText(first)];
   let pass = first[1] === 'pass' ? first : null;
@@ -2399,6 +2543,8 @@ function storyText(m) {
     let t;
     if (k === 'pass' && pass && a === pass[3] && b === pass[2]) t = nm(a) + ' takes it straight back';
     else if (k === 'contact' && first[2] != null && [a, b].every(c => c === first[2] || c === first[3])) t = 'they touch';
+    else if (k === 'pass') t = nm(a) + ' passes ' + nm(b) + (place === 1 ? ' for the lead' : ' for P' + place);
+    else if (k === 'contact') t = nm(a) + ' and ' + nm(b) + ' touch';
     else if (k === 'wall') t = nm(a) + ' hits the wall';
     else if (k === 'off') t = nm(a) + ' goes off';
     else if (k === 'drop') t = nm(a) + ' drops to P' + place;
@@ -2409,7 +2555,7 @@ function storyText(m) {
     if (k === 'pass') pass = e;
     if (parts[parts.length - 1] !== t) parts.push(t);
   }
-  return parts.slice(0, STORY_SAY).join(', ') + (parts.length > STORY_SAY ? ' …' : '');
+  return parts.join(', ');
 }
 // The part of a story a joke is about: the worst thing in it.
 const STORY_WORST = { wall: 0, dnf: 1, contact: 2, damage: 3, off: 4, pass: 5, drop: 6, slow: 7 };
@@ -2516,10 +2662,10 @@ let flagShown = null;
 // moment alone, so scrubbing back over the start plays it again.
 //   standing: reds one by one (rF2's own when recorded, else one a second
 //             with the fifth a second before the start), out at the start,
-//             solid green 3 s, fade.
+//             solid green 5 s, fade.
 //   rolling, restart: "30 s to green" then "15 s to green", each shown
-//             4 s and faded out, 5 4 3 2 1 large, then green flashing 2 s,
-//             solid 2 s, fade.
+//             4 s and faded out, 5 4 3 2 1 large, then green flashing 5 s,
+//             fade.
 const LT_LEAD = 30, LT_CALL = 4;
 function lightsAt(t) {
   const L = DATA.lights;
@@ -2529,7 +2675,7 @@ function lightsAt(t) {
     if (kind === 'standing') {
       const recs = (L.reds || []).filter(r => r[0] < ge && r[0] > ge - 60 && r[1] > 0);
       const from = recs.length ? Math.min(-7, recs[0][0] - ge - 1) : -7;
-      if (dt < from || dt >= 3) continue;
+      if (dt < from || dt >= 5) continue;
       if (dt >= 0) return { cls: 'green', lit: 5, text: '' };
       let lit;
       if (recs.length) {
@@ -2538,8 +2684,8 @@ function lightsAt(t) {
       } else lit = Math.max(0, Math.min(5, Math.floor(dt + 6)));
       return { cls: 'red', lit, text: '' };
     }
-    if (dt < Math.max(-LT_LEAD, since - ge) || dt >= 4) continue;
-    if (dt >= 0) return { cls: 'green', lit: dt < 2 && Math.floor(dt * 4) % 2 ? 0 : 5, text: 'Green' };
+    if (dt < Math.max(-LT_LEAD, since - ge) || dt >= 5) continue;
+    if (dt >= 0) return { cls: 'green', lit: Math.floor(dt * 4) % 2 ? 0 : 5, text: 'Green' };
     // Two calls, each up for LT_CALL seconds and then faded out, and the
     // last five seconds counted large.
     const s = Math.ceil(-dt);
@@ -2673,7 +2819,7 @@ function showWear(et) {
     const wl = lapsMode() ? lapsLeft(DATA.wear, id, et, TYRE_FLOOR) : '';
     r.children[4].textContent = wl !== '' ? wl + 'L' : v == null ? '-' : v + '%';
     r.children[4].style.color = wl !== '' ? { g: '#3ccf5a', a: '#ffb020', r: '#ff3b3b' }[lapsBand(+wl)] : col;
-    const f = seriesAt(DATA.fuel, id, et), fv = f === '' ? null : +f;
+    const f = fuelNow(id, et), fv = f === '' ? null : +f;
     const fcol = fv == null ? '#666' : { g: '#3ccf5a', a: '#ffb020', r: '#ff3b3b' }[fuelBand(fv)];
     r.children[5].querySelector('i').style.cssText = 'width:' + (fv == null ? 0 : fv) + '%;background:' + fcol;
     const fl = lapsMode() ? lapsLeft(DATA.fuel, id, et, 0) : '';
@@ -2681,6 +2827,7 @@ function showWear(et) {
     r.children[6].style.color = fl !== '' ? { g: '#3ccf5a', a: '#ffb020', r: '#ff3b3b' }[lapsBand(+fl)] : fcol;
     rows.appendChild(r);
   }
+  fitWear();
 }
 
 // The tyre strategy panel: STRAT_SHOW s, STRAT_AFTER s after each round of
@@ -2728,6 +2875,8 @@ function showStrategy(et) {
   stratShown = key;
   const fr = frames[frameIndexAt(et - t0)];
   const cars = fr[3].filter(c => c[IX.place] > 0).sort((a, b) => a[IX.place] - b[IX.place]);
+  // No rows, no panel: a bare "Tyre strategy" header went on air (2026-12-05).
+  if (!cars.length || !DATA.stints) { box.classList.remove('on'); stratShown = null; return; }
   // The bar's whole width is the race: its laps (a lap race), the laps the
   // winner did (a finished recording), or, live, the leader's pace so far
   // over the time the race lasts. What is left of it stays an empty track.
@@ -2795,8 +2944,10 @@ function showStints(et) {
   if (sets && prefs.showStints !== false)
     for (const e of DATA.events || []) {
       if (e[1] !== 'pit' || e[2] !== focusId) continue;
+      // From the moment it stops, through the stop, to STINT_SHOW after exit.
       const out = e[11] != null ? e[11] : (e[10] != null ? e[10] + 5 : null);
-      if (out != null && et >= out - 1 && et <= out + STINT_SHOW) { stop = e; break; }
+      const from = e[9] != null ? e[9] : (out != null ? out - 1 : null);
+      if (out != null && et >= Math.min(from, out - 1) && et <= out + STINT_SHOW) { stop = e; break; }
     }
   const key = stop ? focusId + ':' + stop[0] + ':' + prefs.tyreWear : '';
   if (key === stintShown) return;
@@ -2820,12 +2971,27 @@ function showStints(et) {
     bar.appendChild(d);
   });
   document.getElementById('stName').textContent = driverName(focusId) + ' \u00b7 tyres';
-  const w = stop[16], avg = w && w.length ? Math.round(w.reduce((a, b) => a + b, 0) / w.length) : null;
-  document.getElementById('stNote').textContent =
-    (typeof stop[15] === 'string' && stop[15] !== 'notfull' && stop[15] !== 'some' ? 'new ' + stop[15] + ' only' : '') +
-    (prefs.tyreWear !== false && avg != null ? (typeof stop[15] === 'string' && stop[15] !== 'notfull' && stop[15] !== 'some' ? ' · ' : '') +
-      (stop[15] === false ? 'kept, at ' : 'old set left at ') + avg + '%' : '') +
-    (stop[19] ? ' \u00b7 fuel +' + stop[19] + '%' : '');
+  // The stop in a line (2026-12-05): which tyres went on, on what, and the
+  // old set corner by corner with the laps it did.
+  const w = stop[16], f = stop[15];
+  const prev = done.length > 1 ? done[done.length - 2] : null;
+  const prevLaps = prev ? Math.max(0, prev[1] - prev[0] + 1) : 0;
+  const now = stop[14] || (done.length ? done[done.length - 1][2] : '');
+  const parts = [];
+  if (f === true) parts.push('4 new tyres' + (now ? ' (' + now + ')' : ''));
+  else if (f === false) parts.push('no tyres changed');
+  else if (f === 'notfull' || f === 'some') parts.push('some tyres changed');
+  else if (typeof f === 'string') parts.push('new ' + f + ' only' + (now ? ' (' + now + ')' : ''));
+  if (prefs.tyreWear !== false && w && w.length === 4)
+    parts.push((f === false ? 'set at ' : 'old ' + (stop[13] ? stop[13] + ' ' : '') + 'set' +
+                (prevLaps ? ' (' + prevLaps + ' L)' : '') + ': ') +
+               'FL ' + Math.round(w[0]) + ' FR ' + Math.round(w[1]) + ' RL ' + Math.round(w[2]) + ' RR ' + Math.round(w[3]) + '%');
+  else if (prefs.tyreWear !== false && w && w.length) {
+    const avg = Math.round(w.reduce((x, y) => x + y, 0) / w.length);
+    parts.push((f === false ? 'kept, at ' : 'old set left at ') + avg + '%');
+  }
+  if (!NO_TF && stop[19]) parts.push('fuel +' + stop[19] + '%');
+  document.getElementById('stNote').textContent = parts.join(' · ');
 }
 
 function showDamage(et) {
@@ -2859,7 +3025,10 @@ function showDamage(et) {
   if (flags & 1) note.push(tele ? 'parts lost' : 'bodywork');
   if (flags & 2) note.push('overheating');
   document.getElementById('dmgNote').textContent = note.join(' · ');
-  box.classList.toggle('on', !!(prefs.showDamage !== false && any));
+  // The car status card has its own damage drawing now: with that card on,
+  // this older box stays away altogether, in Move / resize too (2026-12-05).
+  box.style.display = prefs.showCarStat ? 'none' : '';
+  box.classList.toggle('on', !!(prefs.showDamage !== false && any && !prefs.showCarStat));
   fitBox(box);
 }
 function showFlags(et) {
@@ -2898,11 +3067,33 @@ function showFlags(et) {
 // The pit stop a car is in or has just finished at et, for the GAP column:
 // the stop's time stays up until the car next crosses the line (line), or
 // for 8 s if that is not known.
+// Seconds as 66.8s, 4:05, 1:02:10: a long repair in minutes and hours.
+function stopDur(s, unit) {
+  if (s < 60) return s.toFixed(1) + (unit ? ' s' : 's');
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60);
+  const p2 = n => String(n).padStart(2, '0');
+  return h ? h + ':' + p2(m) + ':' + p2(x) : m + ':' + p2(x);
+}
+// How long car id has met test, back from et (s): a walk back through the
+// frames, done once per spell and remembered while it lasts.
+const HELD = {};
+function heldFor(id, kind, et, test) {
+  const key = id + kind, h = HELD[key];
+  if (h && h.from <= et && et - h.seen < 30) { h.seen = et; return et - h.from; }
+  let k = frameIndexAt(et - t0), from = frames[k][0];
+  for (let n = 0; k >= 0 && n < 200000; k--, n++) {
+    const x = frames[k][3].find(r => r[IX.id] === id);
+    if (!x || !test(x)) break;
+    from = frames[k][0];
+  }
+  HELD[key] = { from, seen: et };
+  return et - from;
+}
 function pitStopAt(id, et) {
   for (const [cid, t0, t1, line] of (DATA.pitStops || [])) {
     if (cid !== id || et < t0 || et > (line != null ? line : t1 + 8)) continue;
-    if (et <= t1) return { text: (et - t0).toFixed(1) + 's', live: true };
-    return { text: 'STOP ' + (t1 - t0).toFixed(1) + 's', live: false };
+    if (et <= t1) return { text: stopDur(et - t0), live: true };
+    return { text: 'STOP ' + stopDur(t1 - t0), live: false };
   }
   return null;
 }
@@ -2919,8 +3110,54 @@ function seriesAt(all, id, et) {
 }
 function fuelBand(v) { return v >= 30 ? 'g' : v >= 10 ? 'a' : 'r'; }
 
+// From the moment a car stops in its box, the car status shows what it
+// leaves with (new tyres, fuel): director pit shots are ~11 s and a long
+// stop never reaches its exit inside one (2026-12-05).
+let pitWinCache = null;
+function pitWindows() {
+  if (pitWinCache && pitWinCache.ev === DATA.events) return pitWinCache.m;
+  const m = new Map();
+  for (const e of DATA.events || []) {
+    if (e[1] !== 'pit') continue;
+    const from = e[9] != null ? e[9] : e[0];
+    const out = e[11] != null ? e[11] : (e[10] != null ? e[10] + 5 : null);
+    if (out == null) continue;
+    if (!m.has(e[2])) m.set(e[2], []);
+    m.get(e[2]).push([from, out, e]);
+  }
+  pitWinCache = { ev: DATA.events, m };
+  return m;
+}
+function pitStopNow(id, et) {
+  for (const w of pitWindows().get(id) || []) if (et >= w[0] && et <= w[1]) return w;
+  return null;
+}
+function afterStop(id, et) {
+  const w = pitStopNow(id, et);
+  return w ? w[1] + 30 : et;      // the refill is logged a little after the exit
+}
+// Fuel the car leaves with, from the moment it stops until the next fuel
+// reading after the exit (that comes at a sector line, up to a minute
+// later): the level before the stop plus the stop's own "+N %" (2026-12-05:
+// the car box read 3 % through a stop that added 96 %).
+function fuelNow(id, et) {
+  const s = DATA.fuel && DATA.fuel[String(id)];
+  for (const w of pitWindows().get(id) || []) {
+    if (et < w[0]) break;
+    const next = s ? s.find(x => x[0] > w[1]) : null;
+    if (et > (next ? next[0] : w[1] + 90)) continue;
+    const add = +w[2][19];
+    if (add > 0) {
+      const before = +seriesAt(DATA.fuel, id, w[0]);
+      if (Number.isFinite(before)) return String(Math.min(100, before + add));
+    }
+    return next ? String(next[1]) : seriesAt(DATA.fuel, id, et);
+  }
+  return seriesAt(DATA.fuel, id, et);
+}
 // The worst tyre's wear left (%) for car id at et, '' when not known.
 function wearAt(id, et) {
+  et = afterStop(id, et);
   const s = DATA.wear && DATA.wear[String(id)];
   if (!s || !s.length || et < s[0][0]) return '';
   let lo = 0, hi = s.length - 1;
@@ -3032,6 +3269,7 @@ function lapsMode() { return prefs.wearUnit === 'laps'; }
 
 // The car's tyre record ({front, rear} compound names) at et, null if none.
 function tyreRec(id, et) {
+  et = afterStop(id, et);
   let out = null;
   for (const t of DATA.tyres || []) {
     if (t.id !== id) continue;
@@ -3609,8 +3847,8 @@ function flashColour(id) {
   const { total, hold, fade } = flashMs();
   if (age > total) { delete flashes[id]; return null; }
   const a = (age <= hold ? 1 : 1 - (age - hold) / fade) * 0.55;
-  return f.dir > 0 ? 'rgba(70,200,120,' + a.toFixed(3) + ')'
-                   : 'rgba(226,88,66,' + a.toFixed(3) + ')';
+  return f.dir > 0 ? 'rgba(60,207,90,' + a.toFixed(3) + ')'
+                   : 'rgba(255,59,59,' + a.toFixed(3) + ')';
 }
 
 // ------------------------------------------------------------ state
@@ -3665,6 +3903,7 @@ function render() {
   try { showStrategy(et); } catch (e) {}
   try { showEvLog(et); } catch (e) {}
   try { showCards(et); } catch (e) {}
+  try { manualCaption(et); } catch (e) {}
   try { showFinishLine(et); } catch (e) {}
   try { drawRadar(t0 + pos); } catch (e) {}
   try { showCarStat(t0 + pos); } catch (e) {}
@@ -3701,7 +3940,12 @@ function render() {
     unit = 'LAPS REMAINING';
     sub = 'LAP ' + Math.min(lapNow, DATA.meta.maxLaps) + ' / ' + DATA.meta.maxLaps;
   } else if (timed) {
-    big = clock(endET - et);
+    // An hour or more left reads h:mm:ss (22:37:12), not 1357:12 (2026-12-05).
+    const left = Math.max(0, endET - et);
+    big = left >= 3600
+      ? Math.floor(left / 3600) + ':' + String(Math.floor(left % 3600 / 60)).padStart(2, '0') + ':' +
+        String(Math.floor(left % 60)).padStart(2, '0')
+      : clock(endET - et);
     unit = 'REMAINING';
     sub = 'LAP ' + lapNow;
     // Estimate from the leader's pace: the lap in progress is finished
@@ -3763,7 +4007,16 @@ function render() {
     const ps = pitStopAt(id, et);
     let pitCls = '';
     if (ps) { gap = ps.text; pitCls = ' pitstop' + (ps.live ? ' live' : ''); }
-    else if (c[IX.inPits]) { gap = 'PIT'; pitCls = ' pitstop'; }
+    else if (c[IX.inPits]) {
+      // In the pits with no stop recorded (towed to the garage, a long
+      // repair): PIT, then how long it has been there once past a minute.
+      const s = heldFor(id, 'pit', et, x => x[IX.inPits]);
+      gap = s >= 60 ? 'PIT ' + stopDur(s) : 'PIT'; pitCls = ' pitstop' + (s >= 60 ? ' live' : '');
+    } else if (c[IX.place] > 0 && IX.spd != null && c[IX.spd] != null && c[IX.spd] < 1) {
+      // Stopped out on the track: STOPPED and the time it has stood there.
+      const s = heldFor(id, 'trk', et, x => !x[IX.inPits] && x[IX.spd] != null && x[IX.spd] < 1);
+      if (s >= 5) { gap = 'STOPPED ' + stopDur(s); pitCls = ' pitstop live'; }
+    }
 
     const startP = DATA.roster[id] ? DATA.roster[id].startPlace : 0;
     let delta = '', dcls = '';
@@ -3796,7 +4049,7 @@ function render() {
       ['num col-wear', lapsMode() ? lapsLeft(DATA.wear, id, et, TYRE_FLOOR) : wearAt(id, et)],
       // Fuel left, % of the tank -- green, amber under 30, red under 10.
       // Or, with wear & fuel as laps left, both as estimated laps.
-      ['num col-fuel', lapsMode() ? lapsLeft(DATA.fuel, id, et, 0) : seriesAt(DATA.fuel, id, et)]
+      ['num col-fuel', lapsMode() ? lapsLeft(DATA.fuel, id, et, 0) : fuelNow(id, et)]
     ];
     const flash = flashColour(id);
     for (const [cls, val] of cells) {
@@ -4131,6 +4384,8 @@ async function followPoll() {
       traceAdd(j.et, j.tele || null);
       checkRun(j);
       showDirector(j.director || null, j.et);
+      try { sumFromPlayer(j.sumRun || null, j.sumLastTo); } catch (e) {}
+      try { prefsCatchUp(j.prefsRev); logoCatchUp(j.logoRev); } catch (e) {}
       radarCam = typeof j.camera === 'string' ? j.camera : null;
       try { drawRadar(t0 + pos); } catch (e) {}
       showVcr('hudVcr', j.vcr || null);
@@ -4152,7 +4407,7 @@ async function followPoll() {
         // and looks perfectly plausible doing it. Explicit === false, so a
         // page built without the flag never warns on the strength of it.
         if (raw > total && DATA.meta.finished === false)
-          warn = 'Timing frozen — recording stopped before the finish';
+          warn = 'End of this recording';
       }
       showWarning(warn);
       // The car rF2's camera is on. Following a replay, rF2 is the director,
@@ -4308,6 +4563,14 @@ document.addEventListener('keydown', (e) => {
 // to suit the screen and then never touched, and a tool that forgets them is
 // a tool you re-adjust on every recording.
 const PREFS_KEY = 'skrHudPrefs';
+// No tyre or fuel figures anywhere (2026-12-06, user request): these options are forced off and their controls
+// removed from the page, so they cannot be turned on by mistake. Damage
+// stays. Set false to bring them back.
+const NO_TF = false;
+const NO_TF_OFF = { colWear: false, colFuel: false, colTyr: false, tyreIcon: false, wearBox: 'off',
+  wearUnit: 'pct', showStints: false, showStrategy: false, tyreChange: false, tyreWear: false,
+  carStatParts: 'damage' };
+function noTfApply() { if (NO_TF) Object.assign(prefs, NO_TF_OFF); }
 const prefs = Object.assign(
   // Left at 18 -- the in-game table's cap -- on purpose: this panel's
   // default height was sized around it, so raising it here would show more
@@ -4321,7 +4584,7 @@ const prefs = Object.assign(
     gapRate: 'smooth',
     logoShow: true, logoSize: 150, logoX: 0.03, logoY: 0.62,
     showFl: true, showRem: true, showStandings: true, showFocus: true, showMap: true,
-    showTele: true, showTrace: true, showRadar: true, showCarStat: true, carStatWhen: 'always', showCaption: true, showProgress: false, showFlags: true, showLights: true, showDamage: true, showStints: true, showStrategy: true, tyreIcon: true, tyreChange: true, tyreWear: true, witty: false, wittyLang: 'random', showCards: true, showEvLog: false,
+    showTele: true, showTrace: true, showRadar: true, showCarStat: true, carStatWhen: 'always', carStatParts: 'damage', showCaption: true, showProgress: false, showFlags: true, showLights: true, showDamage: true, showStints: true, showStrategy: true, tyreIcon: true, tyreChange: true, tyreWear: true, witty: false, wittyLang: 'random', showCards: true, cardCrew: true, capManual: true, jumpCard: true, showEvLog: false,
     raceTitle: '', endText: '',
     theme: 'modern',
     colPos: true, colNum: false, colDrv: true, colGap: true, colLast: true, colTyr: true, colDelta: true,
@@ -4338,6 +4601,10 @@ const prefs = Object.assign(
     // Text colour overrides; '' keeps the HUD style's own.
     textMain: '', textNames: '', textHighlight: '', textGain: '', textLoss: '',
     textFastest: '', mapTrack: '' },
+  // Served with the player's settings: the player's copy ONLY. This
+  // browser's own saved copy is left out, so it can never bring back old
+  // values (2026-12-06: titles and picks came back after a restart).
+  (SERVED && INI) ? {} :
   (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; }
            catch (e) { return {}; } })(),
   // The ini wins when there is one. localStorage is per browser PROFILE, so
@@ -4347,21 +4614,74 @@ const prefs = Object.assign(
   // it. The first save from a page that had only localStorage writes that
   // layout into the file, so nothing already arranged is lost.
   (SERVED && INI) ? INI : {});
+noTfApply();
 
+// What the player last told this page, to send only what changed here.
+let prefsBase = JSON.stringify(prefs), prefsBaseObj = JSON.parse(prefsBase), prefsRev = null;
+function prefsPatch() {
+  const patch = {};
+  for (const k of Object.keys(prefs))
+    if (JSON.stringify(prefs[k]) !== JSON.stringify(prefsBaseObj[k])) patch[k] = prefs[k];
+  return patch;
+}
+// Sends this page's changes now; resolves when the player has them.
+function prefsFlush() {
+  clearTimeout(savePrefs.timer);
+  if (!SERVED) return Promise.resolve();
+  // No settings file yet: the whole set, so the first save writes one.
+  const body = INI ? { __patch__: prefsPatch() } : prefs;
+  if (INI && !Object.keys(body.__patch__).length) return Promise.resolve();
+  prefsBase = JSON.stringify(prefs); prefsBaseObj = JSON.parse(prefsBase);
+  return fetch('/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                           body: JSON.stringify(body) }).catch(() => {});
+}
 function savePrefs() {
+  noTfApply();
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
   liveSettings();
-  // ...and back to the ini, through the program serving the page.
-  // Debounced: a slider fires this on every tick, and the file wants the
-  // last value, not two hundred rewrites.
+  // ...and back to the player, which keeps the one copy. Only the keys
+  // changed here, so a page with old values cannot overwrite newer ones.
+  // Debounced: a slider fires this on every tick.
   if (SERVED) {
     clearTimeout(savePrefs.timer);
-    savePrefs.timer = setTimeout(() => {
-      fetch('/prefs', { method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(prefs) }).catch(() => {});
-    }, 250);
+    savePrefs.timer = setTimeout(prefsFlush, 250);
   }
+}
+// A change made elsewhere (another page, a profile, a hand edit): take the
+// player's values, except keys changed here and not sent yet.
+async function prefsCatchUp(rev) {
+  if (rev == null || rev === prefsRev) return;
+  const first = prefsRev === null;
+  prefsRev = rev;
+  if (first || !SERVED) return;
+  let j;
+  try { j = await (await fetch('/prefs', { cache: 'no-store' })).json(); } catch (e) { return; }
+  if (!j || !j.prefs) return;
+  const pending = prefsPatch();
+  let changed = false;
+  for (const [k, v] of Object.entries(j.prefs)) {
+    if (k in pending) continue;
+    if (JSON.stringify(prefs[k]) !== JSON.stringify(v)) { prefs[k] = v; changed = true; }
+    prefsBaseObj[k] = v;
+  }
+  prefsBase = JSON.stringify(prefsBaseObj);
+  noTfApply();
+  if (!changed) return;
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+  // The OBS page just redraws; a control page reloads so every control
+  // shows the new values (it has nothing unsaved: pending keys are kept).
+  if (!document.body.classList.contains('obs') && !Object.keys(pending).length) { location.reload(); return; }
+  carStatShown = null;
+  try { liveSettings(); render(); } catch (e) {}
+}
+let logoRev = null;
+function logoCatchUp(rev) {
+  if (rev == null || rev === logoRev) return;
+  const first = logoRev === null;
+  logoRev = rev;
+  if (first) return;
+  fetch('/logo', { cache: 'no-store' }).then(r => r.json())
+    .then(j => { if (j) setLogo(j.svg || null, j.uri || null); }).catch(() => {});
 }
 
 // Colour overrides, set on #stage so they reach the HUD and not the
@@ -4569,13 +4889,17 @@ document.getElementById('theme').addEventListener('change', (e) => {
   render();
 });
 for (const key of ['showFl', 'showRem', 'showStandings', 'showFocus', 'showMap',
-                   'showTele', 'showTrace', 'showRadar', 'showCarStat', 'showCaption', 'showProgress', 'showFlags', 'showLights', 'showDamage', 'showCards',
+                   'showTele', 'showTrace', 'showRadar', 'showCarStat', 'showCaption', 'showProgress', 'showFlags', 'showLights', 'showDamage', 'showCards', 'cardCrew', 'capManual', 'jumpCard',
                    'showEvLog', 'showStints', 'tyreChange', 'tyreWear', 'showStrategy', 'witty', 'tyreIcon', 'focusNum'])
   bindPref(key, key, false);
+document.getElementById('cardCrew').addEventListener('change', () => { cardShown = null; cardFilled = false; });
 {
   const csw = document.getElementById('carStatWhen');
 csw.value = prefs.carStatWhen || 'always';
 csw.addEventListener('change', () => { prefs.carStatWhen = csw.value; carStatShown = null; savePrefs(); render(); });
+const csp = document.getElementById('carStatParts');
+csp.value = prefs.carStatParts || 'damage';
+csp.addEventListener('change', () => { prefs.carStatParts = csp.value; carStatShown = null; savePrefs(); render(); });
 const wl = document.getElementById('wittyLang');
   wl.value = prefs.wittyLang || 'random';
   wl.addEventListener('change', () => { prefs.wittyLang = wl.value; savePrefs(); });
@@ -4899,10 +5223,10 @@ function watchOnRoad(dir) {
 // playhead moves and the car becomes the focus.
 const EVENTS = DATA.events || [];
 const EV_GROUP = { pass: 'pass', drop: 'drop', slow: 'drop', pit: 'pit', pen: 'pen', fast: 'fast',
-                   inv: 'inv', off: 'off', battle: 'battle', contact: 'contact', wall: 'contact', touch: 'touch', damage: 'damage', start: 'flag', finish: 'flag', fcy: 'flag', restart: 'flag', dnf: 'flag', garage: 'pit' };
+                   inv: 'inv', off: 'off', battle: 'battle', contact: 'contact', wall: 'contact', touch: 'touch', damage: 'damage', start: 'flag', finish: 'flag', fcy: 'flag', restart: 'flag', dnf: 'flag', garage: 'pit', swap: 'pit', splash: 'flag', endcard: 'flag' };
 const EV_TAG = { pass: 'Pass', drop: 'Spin / drop', slow: 'Time loss', pit: 'Pit stop', pen: 'Penalty',
                  fast: 'Fastest lap', inv: 'Invalid lap', start: 'Start', finish: 'Finish',
-                 fcy: 'Yellow', restart: 'Restart', dnf: 'Retired', off: 'Off track', battle: 'Battle', contact: 'Contact', touch: 'Possible touch', wall: 'Hits the wall', damage: 'Damage', garage: 'Garage' };
+                 fcy: 'Yellow', restart: 'Restart', dnf: 'Retired', off: 'Off track', battle: 'Battle', contact: 'Contact', touch: 'Possible touch', wall: 'Hits the wall', damage: 'Damage', garage: 'Garage', swap: 'Driver change', splash: 'Opening splash', endcard: 'Closing splash' };
 // Invalid laps start unticked: a race can have dozens, and they would bury
 // the passes.
 const EV_DEFAULT = { pass: true, battle: true, contact: true, touch: true, damage: true, drop: true, off: true, pit: true, pen: true, fast: true,
@@ -4916,13 +5240,14 @@ var evPick = new Set();
 // can hold: everyone, or the drivers picked -- with the start, the finish
 // and yellows kept, as the race around them. Kept per race, like the ticks.
 var evDrivers = new Set();
-const EV_CONTEXT = { start: true, finish: true, fcy: true, restart: true };
+const EV_CONTEXT = { start: true, finish: true, fcy: true, restart: true, splash: true, endcard: true };
 var evMarked = null;
 
 // The tyres at a stop, for the caption: e[13], e[14] the compound before
 // and after, e[15] fresh or not, e[16] the old set's wear (%), e[17] where
 // that came from -- 'replay' is the replay file's own record, a guess.
 function pitTyres(e) {
+  if (NO_TF) return '';
   const was = e[13], now = e[14], fresh = e[15], wear = e[16], guess = false;
   const avg = wear && wear.length ? Math.round(wear.reduce((a, b) => a + b, 0) / wear.length) : null;
   let t = '';
@@ -6677,6 +7002,15 @@ function quipPick(e, plain) {
   const [et, k, a, b, place, , v] = e;
   const h = quipHash(String(Math.round(et * 10)) + k + a + b);
   if (h % 100 >= WITTY_SHARE) return none;
+  // A driver change is never replaced by a joke: the joke follows it, and
+  // speaks of the car, not the driver who got out (2026-12-05).
+  const swap = k === 'pit' && !e.swapDone ? pitSwap(e) : null;
+  if (swap) {
+    const q = quipPick(Object.assign([...e], { swapDone: true }), plain);
+    const tag = (carNumber(a) ? '#' + carNumber(a) + ' ' : '') + shortName(swap.from) + ' → ' + shortName(swap.to);
+    return q.text === plain ? none : { text: plain + ' – ' + q.text,
+                                       alt: q.alt ? { code: q.alt.code, text: tag + ' · ' + q.alt.text } : null };
+  }
   let key = k;
   if (k === 'pass' && place === 1) key = 'passLead';
   if (k === 'pit') key = e[18] ? 'pitPen' : (e[15] === true && h % 3 === 0) ? 'pitFresh'
@@ -6685,7 +7019,7 @@ function quipPick(e, plain) {
   const lines = QUIPS[key];
   if (!lines || !lines.length) return none;
   const vals = {
-    driver: a != null ? driverName(a) : '', other: b != null ? driverName(b) : '',
+    driver: e.swapDone ? (carNumber(a) ? '#' + carNumber(a) : '') : a != null ? driverName(a, e[0]) : '', other: b != null ? driverName(b, e[0]) : '',
     place: place || '',
     lost: k === 'drop' ? v : '', lostS: k === 'slow' && v ? (+v).toFixed(1) : '',
     stop: k === 'pit' && +e[7] > 0 ? (+e[7]).toFixed(1) : '',
@@ -6707,11 +7041,28 @@ function quipPick(e, plain) {
   return none;
 }
 
+// The driver change made at a pit stop, if any: { from, to }. The replay
+// logs a change 40-110 s after the car leaves the lane, so one from a minute
+// before the stop to 2.5 min after its exit is this stop's (as the interval
+// summary pairs them). 2026-12-05: driver changes were in no event.
+function pitSwap(e) {
+  const st = (DATA.roster[e[2]] || {}).drivers;
+  if (!st || st.length < 2) return null;
+  const out = e[11] != null ? e[11] : e[10] != null ? e[10] : e[0] + 120;
+  for (let k = 1; k < st.length; k++) {
+    const s = st[k];
+    if (s.name && s.name !== st[k - 1].name && s.enter >= e[0] - 60 && s.enter <= out + 150)
+      return { from: st[k - 1].name, to: s.name, at: s.enter };
+  }
+  return null;
+}
 function evText(e) {
   const [, k, a, b, place, lap, v] = e;
-  const A = a !== null ? driverName(a) : '', B = b !== null ? driverName(b) : '';
+  const A = a !== null ? driverName(a, e[0]) : '', B = b !== null ? driverName(b, e[0]) : '';
   switch (k) {
     case 'start':  return 'Race start';
+    case 'splash': return 'Opening splash: title, starting grid, then the start';
+    case 'endcard': return 'Closing splash: results, then the end card';
     case 'pass':   return A + ' passes ' + B + (place === 1 ? ' for the lead' : ' for P' + place);
     case 'drop':   return A + ' loses ' + v + (v === 1 ? ' place' : ' places') + ', down to P' + place +
                           (e[7] ? ' (' + e[7].toFixed(1) + ' s lost)' : '');
@@ -6725,10 +7076,18 @@ function evText(e) {
     case 'battle': return A + ' and ' + B + ' fight for P' + place + ' (' + Math.round(v) + ' s' +
                           (e[7] == null ? '' : e[7] < 0.05 ? ', side by side' :
                            ', ' + e[7].toFixed(2) + ' s apart at the closest') + ')';
-    case 'pit':    return A + (e[18] ? ' serves a penalty from P' : ' pits from P') + place + (v > 1 ? ' (stop ' + v + ')' : '') +
-                          (e[7] ? ', stationary ' + e[7].toFixed(1) + ' s' : '') +
-                          (e[12] ? ', ' + e[12].toFixed(1) + ' s in the pit lane' : '') +
-                          pitTyres(e) + (e[19] ? ', +' + e[19] + '% fuel' : '') +
+    case 'pit':    if (pitSwap(e)) {
+                     // A driver change leads the caption, naming both (2026-12-05).
+                     const sw = pitSwap(e), n = carNumber(a);
+                     return 'Driver change: ' + sw.from + ' hands ' + (n ? '#' + n : 'the car') + ' to ' + sw.to +
+                            (e[7] ? ', stationary ' + stopDur(e[7], 1) : '') + pitTyres(e) +
+                            ((!NO_TF && e[19]) ? ', +' + e[19] + '% fuel' : '') + ', P' + place + (v > 1 ? ' (stop ' + v + ')' : '');
+                   }
+                   return A + (e[18] ? ' serves a penalty from P' : ' pits from P') + place + (v > 1 ? ' (stop ' + v + ')' : '') +
+                          (e[7] ? ', stationary ' + stopDur(e[7], 1) : '') +
+                          (e[12] ? ', ' + stopDur(e[12], 1) + ' in the pit lane' : '') +
+                          pitTyres(e) + ((!NO_TF && e[19]) ? ', +' + e[19] + '% fuel' : '') +
+                          (pitSwap(e) ? ', driver change to ' + pitSwap(e).to : '') +
                           (e[8] ? ', P' + e[8] + ' a lap later' : '');
     case 'pen':    return A + ' is given a penalty' + (e[7] ? ' (' + e[7] + ')' : '');
     case 'damage': return A + ': ' + ([...new Set(v || [])].join(', ') || 'damage');
@@ -6736,6 +7095,7 @@ function evText(e) {
     case 'inv':    return A + ': lap ' + lap + ' has no time';
     case 'dnf':    return A + ' retires';
     case 'garage': return A + ' goes to the garage';
+    case 'swap':   return 'Driver change: ' + (e[7] || A) + ' hands car' + (carNumber(a) ? ' #' + carNumber(a) : '') + ' to ' + v + ', P' + place;
     case 'finish': return A + ' takes the chequered flag';
     case 'fcy':    return 'Full-course yellow';
     case 'restart': return 'Green flag: ' + A + ' leads the restart';
@@ -6812,6 +7172,9 @@ function buildEvents() {
       evSelected = i;
       if (dirOn) directorStop('scene looped');
       reelParked = false;
+      // Following rF2: play the scene as the highlights would, with the
+      // director's cameras (outside, then onboard, ...), and stop at its end.
+      if (following) { sceneStart(i).then(ok => { if (!ok) loopEvent(e); }); return; }
       loopEvent(e);
     });
     list.appendChild(row);
@@ -6830,8 +7193,14 @@ function pickKey() {
 }
 function pickSave() {
   try { localStorage.setItem(pickKey(), JSON.stringify([...evPick])); } catch (e) { /* private window */ }
+  // With the player's prefs, so a profile and every new page get the same
+  // reel (2026-12-05: a test page's picks silently changed it).
+  prefs.picksSaved = { key: pickKey(), picks: [...evPick], drivers: [...evDrivers] };
+  savePrefs();
 }
 function pickLoad() {
+  const ps = prefs.picksSaved;
+  if (ps && ps.key === pickKey() && Array.isArray(ps.picks)) return new Set(ps.picks);
   try {
     const v = JSON.parse(localStorage.getItem(pickKey()));
     if (Array.isArray(v)) return new Set(v);
@@ -6843,7 +7212,20 @@ function pickLoad() {
 function pickedShown() {
   // The event last clicked plays even if it is not ticked: Play starts
   // from it.
-  return EV_ROWS ? EV_ROWS.map(r => r[0]).filter(i => evPick.has(i) || i === evSelected) : [];
+  // A story row whose first moment is another car's (Fassot's slow lap
+  // heading Zanotti's off): with drivers picked, its picked drivers' own
+  // moments go in, not the head -- the last shot was on the wrong car
+  // (2026-12-05).
+  if (!EV_ROWS) return [];
+  const mine = k => !evDrivers.size || EV_CONTEXT[EVENTS[k][1]] || evDrivers.has(EVENTS[k][2]) || evDrivers.has(EVENTS[k][3]);
+  const out = [];
+  for (const [i, row] of EV_ROWS) {
+    const m = row.story || [i];
+    if (!(m.some(k => evPick.has(k)) || i === evSelected)) continue;
+    const own = m.filter(mine);
+    out.push(...(own.length ? own : [i]));
+  }
+  return [...new Set(out)];
 }
 var evSelected = null;        // index of the event last clicked in the list
 // A scene was clicked in the list (the reel stopped there if it was
@@ -6900,8 +7282,11 @@ function pickChanged() { pickSave(); reelPlan(); }
 function drvKey() { return pickKey().replace('skrhud.pick.', 'skrhud.drivers.'); }
 function drvSave() {
   try { localStorage.setItem(drvKey(), JSON.stringify([...evDrivers])); } catch (e) { /* no storage */ }
+  try { pickSave(); } catch (e) {}
 }
 function drvLoad() {
+  const ps = prefs.picksSaved;
+  if (ps && ps.key === pickKey() && Array.isArray(ps.drivers)) { evDrivers = new Set(ps.drivers); return; }
   try {
     const v = JSON.parse(localStorage.getItem(drvKey()));
     if (Array.isArray(v)) evDrivers = new Set(v);
@@ -6985,7 +7370,8 @@ function reelPlan() {
     if (seq !== reelSeq) return;
     document.getElementById('reelSum').textContent = picked.length
       ? 'Reel: ' + picked.length + (picked.length === 1 ? ' moment' : ' moments') +
-        '  \u00b7  ' + mmss(j.length || 0)
+        '  \u00b7  ' + mmss(j.length || 0) +
+        (j.shots ? ' footage, ~' + mmss((j.length || 0) + j.shots * (j.jumpAvg || 3)) + ' with jumps' : '')
       : 'Reel: nothing ticked';
   }, 120);
 }
@@ -7005,7 +7391,10 @@ async function pickBest(what) {
   else if (what === 'all') evPick = new Set(EV_ROWS.map(r => r[0]));
   else {
     const j = await directorPost({ action: 'best', groups: shownGroups(),
-                                   among: EV_ROWS.flatMap(r => r[1].story || [r[0]]),
+                                   among: EV_ROWS.flatMap(r => (r[1].story || [r[0]]).filter(k =>
+                                     // a story's other cars' moments stay out when drivers are picked (2026-12-05)
+                                     !evDrivers.size || EV_CONTEXT[EVENTS[k][1]] ||
+                                     evDrivers.has(EVENTS[k][2]) || evDrivers.has(EVENTS[k][3]))),
                                    drivers: [...evDrivers],
                                    lead: parseFloat(prefs.evLead) || 5,
                                    camera: document.getElementById('dirCam').value,
@@ -7225,6 +7614,7 @@ async function directorStart() {
     groups: shownGroups(),
     source: document.getElementById('dirSrc').value,
     picked: pickedShown(),
+    drivers: [...evDrivers],
     lead: parseFloat(prefs.evLead) || 5,
     camera: document.getElementById('dirCam').value,
     group: parseInt(document.getElementById('camGroup').value, 10) || 1,
@@ -7236,6 +7626,23 @@ async function directorStart() {
   }
   dirOn = true;
   showDirector({ on: true, n: 0, total: 0 });
+}
+// One scene, double-clicked: a highlights reel of just that event.
+async function sceneStart(i) {
+  loopStop();
+  const st = document.getElementById('dirStatus');
+  try {
+    const j = await directorPost({
+      action: 'start', groups: shownGroups(), source: 'auto', picked: [i],
+      lead: parseFloat(prefs.evLead) || 5,
+      camera: document.getElementById('dirCam').value,
+      group: parseInt(document.getElementById('camGroup').value, 10) || 1,
+      from: EVENTS[i][0] });
+    if (!j.ok) { if (st) st.textContent = j.message || 'could not play the scene'; return false; }
+  } catch (err) { return false; }
+  dirOn = true;
+  showDirector({ on: true, n: 0, total: 0 });
+  return true;
 }
 // The event marked in the list (the one clicked, or the one the replay is
 // on -- see markEvent): Play starts at the highlight holding it, or at the
@@ -7249,7 +7656,28 @@ function selectedEt() {
 // The highlights' own clock, for the progress bar: while a reel plays,
 // that is what viewers are watching, not the whole replay.
 let reelClock = null;
+// A long director jump: a card over the frozen picture until it lands.
+const JUMP_COVER = 1.5;
+let jumpSeen = null, jumpTimer = null;
+function jumpCover(d) {
+  const j = d && d.on && prefs.jumpCard !== false && !prefs.layoutMode ? d.jump : null;
+  const key = j ? j.to + '|' + j.note : null;
+  const card = document.getElementById('cardJump');
+  if (key === jumpSeen) return;
+  jumpSeen = key;
+  clearTimeout(jumpTimer);
+  if (!j) { card.classList.remove('on'); return; }
+  jumpTimer = setTimeout(() => {
+    if (jumpSeen !== key) return;
+    const src = document.querySelector('#cardSplash .ctitle');
+    card.querySelector('.ctitle').textContent = src ? src.textContent : '';
+    document.getElementById('jumpNote').textContent = j.note || '';
+    document.getElementById('jumpAt').textContent = 'Race time ' + clock(Math.max(0, j.to - (DATA.results && DATA.results.green != null ? DATA.results.green : t0)));
+    card.classList.add('on');
+  }, JUMP_COVER * 1000);
+}
 function showDirector(d, clockEt) {
+  try { jumpCover(d); } catch (e) {}
   if (!d) return;
   reelClock = d.on && d.length > 0 && Number.isFinite(+d.into)
     ? { pos: +d.into, len: +d.length, paused: !!d.paused, at: performance.now() } : null;
@@ -7265,6 +7693,8 @@ function showDirector(d, clockEt) {
                       : (dirOn ? '&#9632; Stop' : '&#9658; Play');
   st.classList.toggle('bad', !!d.error);
   const cut = d.phase === 'cut';
+  document.body.classList.toggle('dirlock', dirOn);
+  if (!dirOn) dirPicksSeen = '';
   if (dirOn) {
     // A director's cut says what each shot is about; highlights, which
     // event it is.
@@ -7272,7 +7702,20 @@ function showDirector(d, clockEt) {
     // REPLAY only in live mode (a look back from the live race); highlights
     // are all replay, so there it would say nothing.
     const replay = d.phase === 'replay' && d.title === 'Live';
-    const what = replay && e ? evText(e) : (d.note || (e ? evText(e) : ''));
+    // The closing card holds from its shot on, past the reel's end, until
+    // another shot plays or the replay is moved back (2026-12-05).
+    endHold = !!(e && e[1] === 'endcard');
+    if (endHold) endHoldEt = +clockEt || 0;
+    // The player's reel, not this page's saved picks: a page opened while
+    // it runs shows them, and they stay locked until it stops (2026-12-05).
+    if (Array.isArray(d.picks) && dirPicksSeen !== d.picks.join(',')) {
+      dirPicksSeen = d.picks.join(',');
+      evPick = new Set(d.picks);
+      if (Array.isArray(d.drivers)) evDrivers = new Set(d.drivers.map(Number));
+      try { for (const [i, row] of EV_ROWS) row.querySelector('.evp').checked = (row.story || [i]).some(k => evPick.has(k)); } catch (_) {}
+    }
+    let what = replay && e ? evText(e) : (d.note || (e ? evText(e) : ''));
+    if (e && what === evText(e) && (e[1] === 'splash' || e[1] === 'endcard')) what = onAirText(e);
     capFinish = e && e[1] === 'finish' ? e : null;
     // Live: a REPLAY badge on a look back, a LIVE one on everything else.
     // Waiting for rF2's session: on, but nothing on screen yet.
@@ -7293,6 +7736,7 @@ function showDirector(d, clockEt) {
                                 (d.phase === 'inside' ? ' (again, from the cockpits)' :
                                  ''))
                              : 'starting';
+    st.textContent = 'Picks locked while the director runs · ' + st.textContent;
     btn.title = d.title ? "Director's cut: " + d.title : '';
   } else {
     showCaption('', false);
@@ -7334,6 +7778,53 @@ function showFinishLine(et) {
     }).join('');
   }
   if (el.innerHTML !== html) el.innerHTML = html;
+}
+// Captions without the director (the option, on by default, 2026-12-05):
+// played or sought by hand, an event's caption and joke come up from just
+// before it until MAN_CAP_AFTER s after, as the director would show them.
+const MAN_CAP_BEFORE = 2, MAN_CAP_AFTER = 8;
+let manCap = null;
+// What a viewer reads for e: never an internal label (2026-12-05: "Opening
+// splash: title, starting grid..." went on air).
+function onAirText(e) {
+  if (!e) return '';
+  if (e[1] === 'splash') return 'Welcome to ' + cardTitle();
+  if (e[1] === 'endcard') return 'Thanks for watching ' + cardTitle();
+  return evText(e);
+}
+function manualCaption(et) {
+  if (dirOn || prefs.capManual === false || !Array.isArray(EVENTS) || prefs.layoutMode) {
+    if (manCap && !dirOn) { manCap = null; showCaption('', false); }
+    return;
+  }
+  let hit = -1, lo = 0, hi = EVENTS.length;   // first event not long past
+  while (lo < hi) { const m = (lo + hi) >> 1; if (EVENTS[m][0] < et - MAN_CAP_AFTER) lo = m + 1; else hi = m; }
+  for (let i = lo; i < EVENTS.length; i++) {
+    const t = EVENTS[i][0];
+    if (t > et + MAN_CAP_BEFORE) break;
+    const e = EVENTS[i];
+    // The page's driver filter too: a #20 page captions #20's moments.
+    if (evDrivers.size && !EV_CONTEXT[e[1]] && !evDrivers.has(e[2]) && !evDrivers.has(e[3])) continue;
+    if (et <= t + MAN_CAP_AFTER && evText(e)) hit = i;
+  }
+  // The focused car is in the pits: its stop holds the bar, nothing else
+  // from the track (2026-12-05).
+  for (let i = lo - 1, n = 0; i >= 0 && n < 400; i--, n++) {
+    const e = EVENTS[i];
+    if (e[0] < et - 600) break;
+    if (e[1] !== 'pit' || e[2] !== focusId) continue;
+    if (et <= e[0] + Math.max(MAN_CAP_AFTER, +e[12] || +e[7] || 30)) hit = i;
+    break;
+  }
+  for (let i = lo; i < EVENTS.length && EVENTS[i][0] <= et + MAN_CAP_BEFORE; i++)
+    if (EVENTS[i][1] === 'pit' && EVENTS[i][2] === focusId) { hit = i; break; }
+  if (hit < 0) { if (manCap) { manCap = null; showCaption('', false); } return; }
+  if (manCap && manCap.i === hit) return;
+  const e = EVENTS[hit], what = onAirText(e);
+  const q = what === evText(e) ? quipPick(e, what) : { text: what, alt: null };
+  manCap = { i: hit };
+  capFinish = e[1] === 'finish' ? e : null;
+  showCaption(q.text, '', q.alt);
 }
 function showCaption(text, replay, alt) {
   const el = document.getElementById('caption');
@@ -7509,7 +8000,7 @@ function sumInterval(from, to, ids) {
       const tyres = pitTyres(e).replace(/^, /, '');
       // Parts the data lacks are left out (a replay-only stop may have no
       // stationary time: pit_stops missed it, so nothing is claimed).
-      const parts = [e[7] ? e[7].toFixed(0) + ' s stationary' : '', tyres, e[19] ? '+' + e[19] + '% fuel' : ''].filter(Boolean);
+      const parts = [e[7] ? e[7].toFixed(0) + ' s stationary' : '', tyres, (!NO_TF && e[19]) ? '+' + e[19] + '% fuel' : ''].filter(Boolean);
       let t = (e[6] > 1 ? 'stop ' + e[6] : 'stop') + (parts.length ? ': ' + parts.join(', ') : '') +
               (e[18] ? ', penalty served' : '') +
               (sw ? ', driver change ' + sw.from + ' → ' + sw.to : '') +
@@ -7599,14 +8090,15 @@ let sumRun = null;        // while a reel plays: {lastEt, shown: Set of boundari
 let sumShowing = null;    // cards up: {cards, k, timer, resume}
 function sumTick(d, clockEt) {
   const on = !!(d && d.on);
-  const src = document.getElementById('dirSrc').value;
+  // The reel's source as the player has it: the OBS page's own list never
+  // matched (2026-12-05).
+  const src = (d && d.source) || document.getElementById('dirSrc').value;
   if (on && src !== 'auto' && src !== 'cut') { sumRun = null; return; }
   if (on && !sumRun) sumRun = { lastEt: null, shown: new Set(), total: d.total };
   if (!on) {
     const run = sumRun;
     sumRun = null;
     if (!run) return;
-    if (sumShowing && sumShowing.resume) { sumHide(false); }
     // Played to the end: the last, part interval -- from the last boundary
     // shown (or crossed) to the finish.
     if (sumEvery() > 0 && d && !d.error && d.total && d.n >= d.total && run.lastEt != null) {
@@ -7629,22 +8121,40 @@ function sumTick(d, clockEt) {
   sumRun.lastEt = et;
   if (!crossed.length) return;
   for (const b of crossed) sumRun.shown.add(b);
-  sumShow(crossed.map(b => [b - every, b]), true);
+  // One run for everything since the last summary the player showed (it
+  // says where that ended), not one per boundary crossed (2026-12-05).
+  const from = Number.isFinite(+sumLastTo) && +sumLastTo > 0 ? +sumLastTo : crossed[0] - every;
+  sumShow([[Math.min(from, crossed[0] - every), crossed[crossed.length - 1]]], true);
 }
 function sumShow(spans, pauseReel) {
   const ids = [...evDrivers];
   const cards = spans.flatMap(([a, b]) => sumInterval(a, b, ids));
   if (!cards.length) return;
-  if (pauseReel) directorPost({ action: 'pause' });
-  if (!cardFilled) { try { cardFill(); } catch (e) {} }
-  sumShowing = { cards, k: 0, timer: null, resume: pauseReel };
-  sumStep();
+  // The player runs it (2026-12-05): pauses the reel for the cards' time,
+  // steps them, resumes; every page -- OBS too -- draws them from /clock.
+  // Any page may send them; the first one wins (the key).
+  directorPost({ action: 'sumstart', key: JSON.stringify(spans.map(x => x.map(Math.round))),
+                 to: Math.max(...spans.map(x => x[1])),
+                 cards, texts: cards.map(sumCardText), secs: sumSecs(), pause: !!pauseReel });
 }
-function sumStep() {
-  const s = sumShowing;
-  if (!s) return;
-  if (s.k >= s.cards.length) { sumHide(true); return; }
-  const c = s.cards[s.k], g = sumGreen();
+// The player's summary run, from /clock: card k of n up, or none.
+let sumDrawn = '', sumLastTo = null;
+function sumFromPlayer(r, lastTo) {
+  if (lastTo != null) sumLastTo = lastTo;
+  if (!r || !r.card) {
+    if (sumShowing) sumHide();
+    sumDrawn = '';
+    return;
+  }
+  sumShowing = { server: true };
+  const key = r.key + ':' + r.k;
+  if (key === sumDrawn) return;
+  sumDrawn = key;
+  if (!cardFilled) { try { cardFill(); } catch (e) {} }
+  sumDraw(r.card, r.k, r.n);
+}
+function sumDraw(c, ck, cn) {
+  const g = sumGreen();
   const n = Math.round((c.to - g) / sumEvery());
   document.getElementById('sumHead').textContent =
     (c.to >= sumEnd() - 1 ? 'Race summary' : 'Summary') + ' · ' + clock(c.from - g) + ' – ' + clock(c.to - g);
@@ -7665,23 +8175,15 @@ function sumStep() {
     else vv.textContent = v;
     body.append(kk, vv);
   }
-  document.getElementById('sumPager').textContent = 'Car ' + (s.k + 1) + ' of ' + s.cards.length +
-    (n > 0 && c.to < sumEnd() - 1 ? '  ·  interval ' + n : '');
+  document.getElementById('sumPager').textContent = 'Car ' + (ck + 1) + ' of ' + cn +
+    (Number.isFinite(n) && n > 0 && c.to < sumEnd() - 1 ? '  ·  interval ' + n : '');
   document.getElementById('cardSummary').classList.add('on');
   document.body.classList.add('summing');
-  // The commentator page: every card as text, this one marked.
-  directorPost({ action: 'summary', cards: s.cards.map((x, i) => Object.assign(sumCardText(x), { now: i === s.k })) });
-  clearTimeout(s.timer);
-  s.timer = setTimeout(() => { if (sumShowing === s) { s.k++; sumStep(); } }, sumSecs() * 1000);
 }
-function sumHide(resume) {
-  const s = sumShowing;
+function sumHide() {
   sumShowing = null;
-  if (s) clearTimeout(s.timer);
   document.getElementById('cardSummary').classList.remove('on');
   document.body.classList.remove('summing');
-  directorPost({ action: 'summary', cards: null });
-  if (s && s.resume && resume && dirOn) directorPost({ action: 'resume' });
 }
 // @@sumrun-end
 // Save summary...: the whole race's summaries as a file, no reel played.
@@ -8017,8 +8519,8 @@ function drawTrace(now) {
   const from = Math.max(trace[0].et, now - TRACE_SECS);
   if (now <= from) return;
   const step = (now - from) / Math.max(2, Math.ceil((x(now) - x(from)) / (2 * dpr)));
-  for (const [key, colour] of [['thr', cs.getPropertyValue('--gain').trim() || '#5fd98a'],
-                               ['brk', cs.getPropertyValue('--loss').trim() || '#e8735f']]) {
+  for (const [key, colour] of [['thr', cs.getPropertyValue('--gain').trim() || '#3ccf5a'],
+                               ['brk', cs.getPropertyValue('--loss').trim() || '#ff3b3b']]) {
     const f = traceCurve(key);
     g.strokeStyle = colour;
     g.lineWidth = 2.2 * dpr;
@@ -8196,7 +8698,15 @@ window.skrSetFocus = function (id) { focusId = id; render(); };
 // it says what it is showing and runs any command queued for it, so
 // skrctl.py -- or Claude -- can drive it without anyone at the mouse.
 // Every command goes through the same functions the buttons call.
-const CTL_ID = Math.random().toString(36).slice(2, 10);
+// Kept across reloads of the same tab (2026-12-06: the OBS page's id
+// changed three times in one take as it reconnected).
+const CTL_ID = (() => {
+  try {
+    let v = sessionStorage.getItem('skrCtlId');
+    if (!v) { v = Math.random().toString(36).slice(2, 10); sessionStorage.setItem('skrCtlId', v); }
+    return v;
+  } catch (e) { return Math.random().toString(36).slice(2, 10); }
+})();
 function ctlState() {
   const ev = evSelected !== null && EVENTS[evSelected] ? EVENTS[evSelected] : null;
   const fr = frames[frameIndexAt(pos)];
@@ -8522,12 +9032,45 @@ function fitBox(el) {
   if (!el) return;
   el.style.fontSize = '';
   if (!el.dataset.fit || el.classList.contains('nodata')) return;
+  // A box much wider than tall lays its four tyres in one row (2026-12-05):
+  // stacked 2x2 in a wide strip they forced the type down to 8px.
+  if (el.id === 'carstat') el.classList.toggle('wide', el.clientWidth > el.clientHeight * 2.2);
   const avail = el.clientHeight, need = el.scrollHeight;
-  if (need <= avail + 1 || !avail) return;
+  if (!avail) return;
   const base = parseFloat(getComputedStyle(el).fontSize) || 15;
-  let k = avail / need;
+  // Grow as well as shrink: the type follows the box both ways, held by
+  // its height and its width (2026-12-05: a big box kept tiny text).
+  const held = el.style.height;
+  el.style.height = 'auto';
+  const natH = el.offsetHeight;
+  el.style.height = held;
+  const over = () => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+  let k = Math.min(3, avail / (natH || need));
   el.style.fontSize = (base * k) + 'px';
-  for (let i = 0; i < 4 && el.scrollHeight > el.clientHeight + 1; i++) {
+  for (let i = 0; i < 12 && over(); i++) {
+    k *= 0.94;
+    el.style.fontSize = (base * k) + 'px';
+  }
+}
+// The tyres/fuel box, once sized in Move / resize: its type grows or
+// shrinks until the rows fill the box's height (every size inside is em),
+// so a bigger box means bigger text, not an empty frame (2026-12-05).
+function fitWear() {
+  const el = document.getElementById('wearbox');
+  if (!el) return;
+  el.style.fontSize = '';
+  if (!el.dataset.fit) return;
+  const avail = el.clientHeight, need = el.scrollHeight;
+  if (!avail || !need) return;
+  const base = parseFloat(getComputedStyle(el).fontSize) || 12;
+  // Measure with the content's natural height, not the box's.
+  const held = el.style.height;
+  el.style.height = 'auto';
+  const nat = el.offsetHeight;
+  el.style.height = held;
+  let k = Math.min(4, avail / (nat || need));
+  el.style.fontSize = (base * k) + 'px';
+  for (let i = 0; i < 6 && el.scrollHeight > el.clientHeight + 1; i++) {
     k *= 0.95;
     el.style.fontSize = (base * k) + 'px';
   }
@@ -8554,12 +9097,38 @@ function showCarStat(et) {
     id = focusId;
     const fr = frames[frameIndexAt(et - t0)];
     const me = fr[3].find(c => c[IX.id] === id);
-    fuel = seriesAt(DATA.fuel, id, et);
+    fuel = fuelNow(id, et);
     const w4s = (DATA.wear4 || {})[String(id)];
     w4 = null;
-    if (w4s) for (const x of w4s) { if (x[0] > et) break; w4 = x; }
+    const et2 = afterStop(id, et);  // in the box: what it leaves with
+    if (w4s) for (const x of w4s) { if (x[0] > et2) break; w4 = x; }
+    // Fresh tyres at a stop: the wear record only comes at the next sector
+    // line, so until then the old set's wear was shown on the new one
+    // (2026-12-05). From the lane exit, a stop with fresh tyres (e[15]
+    // true) reads 100 % until a record newer than it arrives.
+    if (!showCarStat.fresh) {
+      showCarStat.fresh = {};
+      for (const e of EVENTS) if (e[1] === 'pit' && e[15] === true)
+        (showCarStat.fresh[e[2]] = showCarStat.fresh[e[2]] || []).push([
+          e[9] != null ? e[9] : e[0],
+          e[11] != null ? e[11] : e[10] != null ? e[10] : e[0] + 60]);
+    }
+    // From the moment it stops, not the exit (2026-12-05).
+    for (const [from, out] of showCarStat.fresh[id] || [])
+      if (from <= et && (!w4 || w4[0] < out)) w4 = [out, 100, 100, 100, 100];
     comp = null;
     for (const t of DATA.tyres || []) { if (t.id !== id) continue; if (t.et > et) break; comp = t; }
+    if (!comp) {
+      // No tyre readings (a replay): the compound the pit stops name, the
+      // one fitted at the last stop, or the one taken off at the first.
+      let c = null, first = null;
+      for (const e of EVENTS) if (e[1] === 'pit' && e[2] === id) {
+        if (first === null) first = e[13] || null;
+        if (e[0] <= et) { if (e[14]) c = e[14]; } else break;
+      }
+      c = c || first;
+      if (c) comp = { front: c, rear: c };
+    }
     const lap = me ? me[IX.laps] + 1 : 0;
     sets = ((DATA.stints || {})[String(id)] || []).filter(x => x[0] <= lap);
     tele = dmgAt((DATA.damageTele || {})[id], et);
@@ -8582,41 +9151,102 @@ function showCarStat(et) {
     if (b >> 5 & 1) dmg.push('rear wing');
     if (b & 0x3FFC0) dmg.push('bodywork');
   }
-  const key = [sample ? 'sample' : 'live', id, fuel, w4 && w4[0], compTxt, sets.length, dmg.join(), driverName(id),
-               lapsMode() ? 'L' + Math.floor(et / 5) : ''].join('|');
+  const key = [sample ? 'sample' : 'live', id, fuel, w4 && w4[0], compTxt, sets.length, dmg.join(), driverName(id), prefs.carStatParts,
+               'L' + Math.floor(et / 5)].join('|');
   box.classList.remove('nodata');
   if (key === carStatShown) return;
   carStatShown = key;
   const band = { g: '#3ccf5a', a: '#ffb020', r: '#ff3b3b' };
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const row = (l, v, c) => '<div class="cs-row"><span class="lbl">' + l + '</span><b' + (c ? ' style="color:' + c + '"' : '') + '>' + esc(v) + '</b></div>';
+  const sec = (cls, hd, sub, body) => '<div class="cs-sec ' + cls + '"><div class="cs-hd">' + hd +
+                                      (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div><div class="cs-bd">' + body + '</div></div>';
   let h = '<div class="cs-name">' + esc(driverName(id)) + '</div>';
-  if (fuel !== '') {
-    const fl = sample ? (lapsMode() ? '9.5' : '') : lapsMode() ? lapsLeft(DATA.fuel, id, et, 0) : '';
-    h += fl !== '' ? row('Fuel', fl + ' laps · ' + fuel + '%', band[lapsBand(+fl)])
-                   : row('Fuel', fuel + '%', band[fuelBand(+fuel)]);
-    h += '<div class="cs-bar"><i style="width:' + Math.max(0, Math.min(100, +fuel)) + '%;background:' + band[fuelBand(+fuel)] + '"></i></div>';
+  // Damage only (the default, 2026-12-06): no fuel, no tyres on air.
+  const csAll = prefs.carStatParts === 'all';
+  box.classList.toggle('dmonly', !csAll);
+  if (csAll && fuel !== '') {
+    const f = Math.max(0, Math.min(100, +fuel));
+    // Laps the tank still holds, always (2026-12-05), from the car's use.
+    const fl = sample ? '9.5' : lapsLeft(DATA.fuel, id, et, 0);
+    h += sec('fu', 'Fuel', '', '<div><div class="fu-big" style="color:' + band[fuelBand(f)] + '">' + Math.round(f) + '%</div>' +
+             (fl !== '' ? '<div class="fu-sub">~<b style="color:' + band[lapsBand(+fl)] + '">' + esc(fl) + '</b> LAPS</div>' : '<div class="fu-sub">TANK</div>') + '</div>' +
+             '<div class="fu-gauge"><div class="mask" style="left:' + f + '%"></div><div class="mk" style="left:' + f + '%"></div></div>');
   }
-  // Tyres: the compound name(s) and the set number on one line, then the
-  // four tyres as on the car -- a ring in the compound's colour with the
-  // wear % left inside and a bar under it in the wear band's colour.
-  if (compTxt || sets.length)
-    h += row('Tyres', (compTxt || '') + (sets.length ? (compTxt ? ' · ' : '') + 'set ' + sets.length : ''));
-  if (w4 || comp) {
-    const fc = tyreColour(comp && comp.front), rc = tyreColour(comp && (comp.rear || comp.front));
-    const cols = [fc, fc, rc, rc];
-    h += '<div class="cs-tyres">' + corner.map((n, i) => {
+  // Tyres: a ring per corner, filled round by the wear left in the wear
+  // band's colour, the compound's letter in a badge of its colour inside.
+  if (csAll && (w4 || comp)) {
+    const fn = comp && comp.front, rn = comp && (comp.rear || comp.front);
+    const names = [fn, fn, rn, rn];
+    const sub = (compTxt || '') + (sets.length ? (compTxt ? ' · ' : '') + 'SET ' + sets.length : '');
+    h += sec('ty', 'Tyres', sub, corner.map((n, i) => {
       const v = w4 ? w4[i + 1] : null;
       const ll = v == null || !lapsMode() ? '' : sample ? ['7.1', '6.8', '4.2', '4.9'][i] : wear4LapsLeft(id, et, i);
       const wc = ll !== '' ? band[lapsBand(+ll)] : v == null ? '#666' : band[wearBand(v)];
-      return '<div class="cs-tyre"><span class="cnr">' + n + '</span>' +
-             '<span class="disc" style="border-color:' + cols[i] + ';color:' + wc + '"' +
-             (ll !== '' ? ' title="' + v + '% left"' : '') + '>' + (ll !== '' ? ll : v == null ? '' : v) + '</span>' +
-             '<span class="wb"><i style="width:' + (v == null ? 0 : v) + '%;background:' + wc + '"></i></span></div>';
-    }).join('') + '</div>';
+      const p = v == null ? 0 : Math.max(0, Math.min(100, v));
+      const cc = tyreColour(names[i] || ''), letter = (names[i] || '-').trim().charAt(0).toUpperCase() || '-';
+      // FL FR over RL RR, as on the car; the figure inside the ring.
+      return '<div class="tyre"><div class="t-lbl"><span>' + n + '</span></div>' +
+             '<div class="ring" style="background:conic-gradient(' + wc + ' ' + p + '%, rgba(255,255,255,0.1) 0)">' +
+             '<span class="cmp" style="border:0;color:' + wc + ';font-size:0.9em">' + (ll !== '' ? esc(ll) + 'L' : v == null ? '-' : p) + '</span>' +
+             '</div></div>';
+    }).join(''));
   }
-  if (haveDmg) h += row('Damage', dmg.length ? dmg.join(', ') : 'none', dmg.length ? '#ff3b3b' : null);
-  box.innerHTML = h;
+  // Damage: a top view of the car. Wheels, wings and body light up from
+  // the recorder's telemetry, else the replay's detached-part bits.
+  if (haveDmg) {
+    const OK = '#3ccf5a', HURT = '#ffb020', BAD = '#ff3b3b';
+    let wheel = [OK, OK, OK, OK], fw = OK, rw = OK, body = OK;
+    if (tele) {
+      const [, dent, flat, off] = tele;
+      const worst = Math.max(0, ...(dent || []));
+      if (worst) body = worst >= 2 ? BAD : HURT;
+      for (let i = 0; i < 4; i++) if (flat >> i & 1) wheel[i] = HURT;
+      if (off) wheel = wheel.map((c, i) => (off >> i & 1) || off === true ? BAD : c);
+    } else if (rep && rep[1]) {
+      const b = rep[1];
+      for (let i = 0; i < 4; i++) if (b >> i & 1) wheel[i] = BAD;
+      if (b >> 4 & 1) fw = BAD;
+      if (b >> 5 & 1) rw = BAD;
+      if (b & 0x3FFC0) body = HURT;
+    }
+    // A GT car from above: body in three zones (nose / cabin / tail, all
+    // the body colour), glass, roof, mirrors, splitter and rear wing, and
+    // four tyres -- each part filled soft and outlined in its own state.
+    const part = (c, d, o) => '<path d="' + d + '" fill="' + c + '" fill-opacity="' + (o || 0.28) + '" stroke="' + c + '" stroke-width="1.6" stroke-linejoin="round"/>';
+    const tyre = (c, x, y) => '<rect x="' + x + '" y="' + y + '" width="9" height="20" rx="3" fill="#101116" stroke="' + c + '" stroke-width="1.6"/>' +
+                              '<rect x="' + (x + 2.5) + '" y="' + (y + 3) + '" width="4" height="14" rx="1.5" fill="' + c + '" fill-opacity="0.85"/>';
+    // A GTE from above: a full-width body whose arches cover the tyres
+    // (only their tread shows, inside the arch), long nose, cabin set back,
+    // big rear wing on two pylons.
+    const svg = '<svg viewBox="0 0 64 128">' +
+      // body (nose to tail, arches swelling at both axles)
+      part(body, 'M20 6 Q32 2 44 6 Q53 9 56 20 Q59 30 57 40 Q55 48 54 58 L54 74 Q58 84 58 96 Q58 108 54 114 L10 114 Q6 108 6 96 Q6 84 10 74 L10 58 Q9 48 7 40 Q5 30 8 20 Q11 9 20 6 Z', 0.22) +
+      // tyres: tread visible inside the arches
+      tyre(wheel[0], 8, 20) + tyre(wheel[1], 47, 20) + tyre(wheel[2], 8, 86) + tyre(wheel[3], 47, 86) +
+      // splitter lip
+      part(fw, 'M18 4 Q32 0 46 4 L47 8 Q32 4 17 8 Z', 0.6) +
+      // windscreen, roof, rear screen
+      '<path d="M19 42 Q32 36 45 42 L43 54 L21 54 Z" fill="#9fd6ff" fill-opacity="0.35" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>' +
+      '<path d="M21 55 L43 55 L42 76 L22 76 Z" fill="#0d0e13" stroke="rgba(255,255,255,0.2)" stroke-width="1"/>' +
+      '<path d="M22 77 L42 77 L43 86 Q32 89 21 86 Z" fill="#9fd6ff" fill-opacity="0.2" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>' +
+      // mirrors
+      '<path d="M10 46 L4 47 L4 51 L10 51 Z" fill="' + body + '" fill-opacity="0.7"/><path d="M54 46 L60 47 L60 51 L54 51 Z" fill="' + body + '" fill-opacity="0.7"/>' +
+      // bonnet vents
+      '<path d="M24 22 L30 22 L30 30 L24 30 Z M34 22 L40 22 L40 30 L34 30 Z" fill="#0d0e13" fill-opacity="0.7"/>' +
+      // headlights, taillights
+      '<path d="M12 14 L20 9 L21 12 L14 17 Z" fill="#fff" fill-opacity="0.75"/><path d="M52 14 L44 9 L43 12 L50 17 Z" fill="#fff" fill-opacity="0.75"/>' +
+      '<rect x="12" y="110" width="12" height="2.5" rx="1" fill="#ff3b3b"/><rect x="40" y="110" width="12" height="2.5" rx="1" fill="#ff3b3b"/>' +
+      // rear wing on pylons
+      '<rect x="24" y="112" width="2" height="8" fill="#888"/><rect x="38" y="112" width="2" height="8" fill="#888"/>' +
+      part(rw, 'M5 118 L59 118 L59 125 L5 125 Z', 0.55) +
+      '</svg>';
+
+    h += sec('dm', 'Damage', '', svg + '<div class="dm-txt" style="color:' + (dmg.length ? BAD : OK) + '">' +
+             esc(dmg.length ? dmg.join(', ') : 'OK') + '</div>');
+  }
+  // Not innerHTML: that threw away the resize grips (2026-12-05).
+  clearContent(box);
+  box.insertAdjacentHTML('afterbegin', h);
   fitBox(box);
 }
 
@@ -9005,6 +9635,7 @@ function applyPositions() {
         el.style.height = (pos.h * stage.clientHeight / z) + 'px';
         // A box the user has sized must not be burst open by its contents.
         el.style.overflow = 'hidden';
+        if (id === 'wearbox') { el.dataset.fit = '1'; fitWear(); }
       }
 
       // Each panel carries its OWN scale, applied as zoom so that text,
@@ -9180,7 +9811,13 @@ document.getElementById('resetLayout').onclick = () => {
 // stage, not in pixels: the HUD-size control rescales everything under it,
 // and a pixel position would slide out of place the moment it was used.
 const logoEl = document.getElementById('logo');
+// The main logo as last set, so the rotation can come back to it.
+let mainLogo = { svg: null, uri: null }, logoTurn = 0, logo2 = { uri: null, every: 10 };
 function setLogo(svg, uri) {
+  mainLogo = { svg, uri };
+  if (!logoTurn) drawLogo(svg, uri);
+}
+function drawLogo(svg, uri) {
   for (const n of [...logoEl.childNodes]) if (!(n.classList && n.classList.contains('grip'))) n.remove();
   logoEl.insertAdjacentHTML('afterbegin',
     svg ? svg
@@ -9191,10 +9828,74 @@ function setLogo(svg, uri) {
            s.style.width = '100%'; s.style.height = 'auto'; }
 }
 setLogo(DATA.logoSvg, DATA.logo);
+// The tyre and fuel controls out of the page (see NO_TF): the label, the
+// control and its value cell, so the grid keeps its three columns.
+if (NO_TF) for (const id of Object.keys(NO_TF_OFF)) {
+  const el = document.getElementById(id);
+  if (!el) continue;
+  if (id === 'carStatParts') { el.remove(); continue; }
+  const lab = document.querySelector('label[for="' + id + '"]');
+  const out = el.nextElementSibling && el.nextElementSibling.tagName === 'OUTPUT' ? el.nextElementSibling : null;
+  for (const n of [lab, el, out]) if (n) n.style.display = 'none';
+}
+// Logo rotation (2026-12-05): a second logo, in prefs.logo2 (a PNG data
+// URI, scaled to 512 px at most), takes turns with the main one every
+// prefs.logoEvery s, crossfading in the same box.
+logoEl.style.transition = 'opacity 0.5s';
+setInterval(() => {
+  const every = Math.max(3, +logo2.every || 10);
+  const want = logo2.uri ? Math.floor(Date.now() / 1000 / every) % 2 : 0;
+  if (want === logoTurn) return;
+  logoEl.style.opacity = '0';
+  setTimeout(() => {
+    logoTurn = want;
+    if (want) drawLogo(null, logo2.uri); else drawLogo(mainLogo.svg, mainLogo.uri);
+    logoEl.style.opacity = '';
+  }, 500);
+}, 500);
+{
+  const f2 = document.getElementById('logo2File');
+  document.getElementById('logo2Pick').onclick = () => f2.click();
+  const ev = document.getElementById('logoEvery');
+  const post2 = async (job) => {
+    try {
+      const j = await (await fetch('/logo', { method: 'POST', body: JSON.stringify(job),
+                                              headers: { 'Content-Type': 'application/json' } })).json();
+      if (!j.ok) { alert(j.message || 'Could not change the second logo'); return; }
+      logo2 = { uri: j.uri2 || null, every: j.every2 || 10 };
+      ev.value = String(logo2.every);
+      try { profVersion = j.version; } catch (e) {}
+    } catch (e) { alert('HUD server not responding'); }
+  };
+  document.getElementById('logo2Clear').onclick = () => post2({ action: 'clear2' });
+  ev.value = '10';
+  ev.onchange = () => post2({ action: 'set2', every: +ev.value });
+  window.__logo2ev = ev;
+  f2.onchange = () => {
+    const f = f2.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 512 / Math.max(img.width, img.height));
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        post2({ action: 'set2', data: cv.toDataURL('image/png'), every: +ev.value });
+      };
+      img.src = rd.result;
+    };
+    rd.readAsDataURL(f);
+    f2.value = '';
+  };
+}
 if (SERVED) {
   // The logo as it is now, not as it was when the page was built.
   fetch('/logo', { cache: 'no-store' }).then(r => r.json())
-    .then(j => { if (j.svg || j.uri) setLogo(j.svg, j.uri); }).catch(() => {});
+    .then(j => { if (j.svg || j.uri) setLogo(j.svg, j.uri);
+                 logo2 = { uri: j.uri2 || null, every: j.every2 || 10 };
+                 if (window.__logo2ev) window.__logo2ev.value = String(logo2.every); }).catch(() => {});
   const file = document.getElementById('logoFile');
   document.getElementById('logoPick').onclick = () => file.click();
   const post = async (job) => {
@@ -9351,6 +10052,35 @@ applyPositions();
 if (SERVED && new URLSearchParams(location.search).get('follow') !== '0') {
   setFollowing(true);
 }
+
+// Connection badge: green connected (player version, the reel), amber the
+// tab hidden, red the player gone -- controls greyed, and the player's own
+// state reloaded when it is back (2026-12-05: the player runs everything).
+(function connBadge() {
+  // OBS too (badge hidden there): after a player restart it reconnects and
+  // reloads by itself instead of waiting for a source refresh (2026-12-05).
+  const b = document.createElement('div');
+  b.id = 'connBadge';
+  document.body.appendChild(b);
+  let fails = 0, down = false;
+  const set = (c, t) => { b.className = c; b.textContent = t; document.body.classList.toggle('offline', c === 'red'); };
+  async function tick() {
+    try {
+      const j = await (await fetch('/clock', { cache: 'no-store' })).json();
+      fails = 0;
+      if (down) { location.reload(); return; }
+      const d = j.director || {};
+      if (document.hidden) { set('amber', 'Tab hidden – Chrome may slow this page'); return; }
+      set('green', 'Connected · SkrHudPlayer ' + (j.version || '') +
+          (d.on ? ' · director running (shot ' + ((d.k || 0) + 1) + ' of ' + (d.reel ? d.reel.length : '?') + ')' : ''));
+    } catch (e) {
+      if (++fails >= 2) { down = true; set('red', 'Disconnected – reconnecting…'); }
+    }
+  }
+  setInterval(tick, 2000);
+  document.addEventListener('visibilitychange', tick);
+  tick();
+})();
 </script>
 </body>
 </html>

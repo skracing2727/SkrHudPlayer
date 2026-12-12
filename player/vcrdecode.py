@@ -913,10 +913,16 @@ def _decode(path, rate, progress, info, S):
             if et >= flag and cid not in finish:
                 finish[cid] = (et, lap + 1)
     last_finish = max((f[0] for f in finish.values()), default=None)
+    # Retired: the first garage visit after the car's last lap-line crossing
+    # (one that came back out after a repair is still racing).
+    last_sf = {}
+    for et, cid, lap in sf_all:
+        last_sf[cid] = max(et, last_sf.get(cid, -1e18))
     retired = {}
     for cid, g in S['garage'].items():
-        if cid in racers and g and (cid not in finish or g[0][0] < finish[cid][0]):
-            retired[cid] = g[0][0]
+        g0 = next((x[0] for x in g if x[0] > last_sf.get(cid, -1e18)), None) if g else None
+        if cid in racers and g0 is not None and (cid not in finish or g0 < finish[cid][0]):
+            retired[cid] = g0
 
     grid = next((st['order'] for st in states if st['order']), sorted(racers))
     start_place = {cid: grid.index(cid) + 1 if cid in grid else 0 for cid in racers}
@@ -1000,6 +1006,35 @@ def _decode(path, rate, progress, info, S):
     et_list = [round(e, 4) for e in ets.tolist()]
     etr = np.array(et_list, dtype=float)
     nfr = len(et_list)
+    # A pit spell with its way out recorded far too late (the Spa 24h had
+    # stops "2000 s in the pit lane": the car back racing for a stint while
+    # still counted in the lane). No pit lane is PIT_LANE_MAX metres long,
+    # so once the car has covered that much road since going in, it is out
+    # -- ended there. A car stood in its garage covers none: kept. 2026-12-05.
+    PIT_LANE_MAX = 1500.0
+    for cid in racers:
+        race = pit_race.get(cid) or []
+        if len(race) < 2:
+            continue
+        D = np.asarray(per[cid][0], dtype=float)
+        fixed = list(race)
+        for j in range(0, len(fixed) - 1, 2):
+            a, b = fixed[j], fixed[j + 1]
+            if b - a < 120:
+                continue
+            i0 = int(np.searchsorted(etr, a))
+            i1 = int(np.searchsorted(etr, b))
+            if i0 >= i1 or i0 >= len(D):
+                continue
+            far = np.nonzero(D[i0:i1] - D[i0] > PIT_LANE_MAX)[0]
+            if far.size:
+                # back to where it had covered a lane's length, roughly the exit
+                k = i0 + int(far[0])
+                near = np.nonzero(D[i0:k] - D[i0] > PIT_LANE_MAX * 0.5)[0]
+                cut = et_list[i0 + int(near[0])] if near.size else et_list[k]
+                nxt = fixed[j + 2] if j + 2 < len(fixed) else 1e18
+                fixed[j + 1] = round(min(cut, nxt - 0.001), 3)
+        pit_race[cid] = fixed
     ev_frames = {}
     for cid in racers:
         pens = S['pens'].get(cid, ())

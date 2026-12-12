@@ -141,7 +141,9 @@ def incidents(target, kinds):
         rows.append({'session': clock(e[0]), 'race': clock(e[0] - green), 'kind': e[1],
                      'driver': names.get(str(e[2])),
                      'other': names.get(str(e[3])) if e[3] is not None else None,
-                     'place': e[4], 'lap': e[5], 'detail': e[6] if len(e) > 6 else None})
+                     'place': e[4], 'lap': e[5], 'detail': e[6] if len(e) > 6 else None,
+                     'where': ({names.get(str(k), k): v for k, v in e[7].items()}
+                               if len(e) > 7 and isinstance(e[7], dict) else None)})
     return {'ok': True, 'race': s.get('race'), 'cached': s.get('cached'), 'version': s.get('version'),
             'green': green, 'count': len(rows), 'events': rows}
 
@@ -236,6 +238,12 @@ def main(argv):
         webbrowser.open(url)
         return out({'ok': True, 'url': url})
 
+    # Straight to the player, no page needed (2026-12-06: with the Chrome
+    # page gone, a runaway director could only be stopped through OBS).
+    if c == 'director' and rest and rest[0] == 'off':
+        return out(_req(port, '/director', {'action': 'stop', 'why': 'skrctl'}))
+    if c == 'rf2cmd':
+        return out(_req(port, '/rf2', {'op': 'cmd', 'cmd': rest[0].upper()}))
     a = {}
     if c == 'seek':
         a = {'et': clock_to_s(rest[0])}

@@ -1,0 +1,345 @@
+"""The circuit's own AI path (.aiw), read from the installed track's .mas, as
+a track map: exact, nothing to trace from the replay.
+
+A port of rF2SkrOverlay's src/TrackAiw.cpp (index of every layout's .gdb
+TrackName -> same-stem .aiw; branch 0 = racing loop, branch 1 = pit lane;
+several layouts with the name -> the one whose lap is within 5% and closest
+to the game's) and of its TrackMap.cpp BuildMapData/NormalizeLapDist (rotate
+so the smallest lap distance is first, force distances increasing, length =
+span + closing step). The MAS 2.90 table decode is copied from rF2SkrOverlay's
+hudmod/tools/mas2_extract.py (port of MAS2Reader.cs, github.com/nlhans/
+MAS2Extract), reading by seek so a 1 GB archive is not loaded whole.
+
+Read only: the .mas files are never written. The index of layouts and each
+track's extracted map are cached under <here>/work/aiwcache.
+"""
+import json
+import os
+import re
+import struct
+import zlib
+
+FTK = bytes([0x42,0xF8,0x95,0x20,0xDE,0x5F,0xC1,0x10,0xD9,0xC8,0xAE,0xD0,0x0F,0x0D,0x70,0xAB])
+FHK = bytes([
+0xB8,0xA8,0x8B,0x07,0x8A,0x0E,0xF2,0x11,0x68,0xFB,0xBC,0xDB,0x12,0xD0,0xB6,0xB3,0x9F,0x69,0x55,0x5F,0xC7,0xCA,0x61,0xAD,0x3C,0x56,
+0xC1,0xDF,0x46,0x13,0x28,0x1C,0x4B,0x20,0x3B,0x75,0xAC,0xE7,0x3E,0x9A,0xB1,0x8D,0xE1,0x6E,0x6F,0x14,0xC0,0x88,0x97,0x95,0x6B,0xB0,
+0xD7,0x64,0x17,0x30,0xA4,0xCE,0x66,0x9E,0x70,0x03,0x1E,0xEC,0xE9,0xDE,0x5A,0xB2,0x90,0xA2,0xBA,0x4A,0x2A,0xF8,0x6D,0xE6,0x23,0x59,
+0x7A,0xEE,0xF6,0xDA,0x3A,0x60,0xB5,0xFE,0x06,0x2B,0xEA,0xD4,0xE3,0x72,0x62,0x27,0xA1,0x4C,0x0B,0x3D,0x8F,0x34,0xEB,0x15,0x18,0x39,
+0xC5,0x22,0x58,0x94,0xF5,0x42,0xA3,0xC2,0x25,0x87,0x81,0x48,0x93,0x02,0xD6,0xC9,0x71,0x7D,0x35,0xBD,0xD3,0x09,0x9D,0x7F,0x53,0xCD,
+0xAE,0x21,0x4E,0x77,0xE8,0x43,0xD1,0xB9,0xFF,0x33,0xBB,0xF7,0x8C,0xB4,0xBF,0xD9,0xAB,0x4F,0x4D,0xE0,0x6A,0xD5,0xF3,0xD8,0xC6,0x08,
+0x83,0x1D,0xFA,0x05,0x41,0xCB,0xD2,0xF9,0xC3,0x84,0x65,0x40,0x49,0x54,0xCC,0xEF,0x0F,0xA6,0xA9,0xAF,0x5C,0x91,0x1A,0x36,0xBE,0x01,
+0x2F,0x16,0x1F,0xA5,0xFD,0x45,0x96,0x52,0x79,0xE5,0x10,0x1B,0x67,0x63,0x24,0x32,0x80,0x9C,0x2E,0x47,0x57,0x2D,0x8E,0x7E,0xE4,0x78,
+0xA0,0x99,0xDC,0xB7,0xFC,0x76,0xF4,0x19,0x3F,0xAA,0x5D,0x04,0x26,0x7C,0xF0,0xF1,0x37,0xA7,0xED,0x86,0xDD,0x98,0xC4,0x82,0x89,0x31,
+0x5B,0x74,0x0C,0x92,0x0D,0x6C,0x38,0xCF,0x51,0x2C,0x7B,0x44,0x50,0x0A,0x9B,0x5E,0x00,0x73,0x29,0x85,0xC8,0xE2])
+M64 = 0xFFFFFFFFFFFFFFFF
+CACHE_VERSION = 1      # the layout index
+MAP_VERSION = 2        # a track's map: 2 added 'road' (the radar's edges)
+
+
+def read_table(f):
+    """[(name, offset, csize, usize)] of an open MAS 2.90 archive, or None."""
+    head = f.read(124)
+    if len(head) < 124:
+        return None
+    ftype = bytes(b ^ (k >> 1) for b, k in zip(head[:16], FTK)).replace(b'\0', b'').strip()
+    if not ftype.startswith(b'GMOTOR_MAS_2.90'):
+        return None
+    s1, s2 = struct.unpack_from('<II', head, 16)
+    s1 = s1 + 64 if s1 < 64 else s1
+    s2 = s2 + 64 if s2 < 64 else s2
+    (bsize,) = struct.unpack_from('<i', head, 120)
+    if bsize <= 0 or bsize > (64 << 20):
+        return None
+    bf = f.read(bsize)
+    if len(bf) < bsize:
+        return None
+    hdr = bytearray(bsize)
+    gig = 0
+    for i in range(bsize):
+        ind = (i + i // 256) % 256
+        c = i & 0x3F
+        v = (FHK[ind] << c) & M64
+        vh = (gig | (s2 & (v >> 32))) & M64
+        vl = (i | (s1 & v)) & M64
+        v = (vl | (vh << 32)) & M64
+        hdr[i] = bf[i] ^ ((v >> c) & 0xFF)
+        gig = (i >> 32) & 0xFFFFFFFF
+    pos = 124 + bsize
+    files = []
+    for n in range(bsize // 256):
+        e = bytes(hdr[n * 256:n * 256 + 264]).ljust(264, b'\0')
+        name = e[16:144].split(b'\0')[0].decode('ascii', 'replace')
+        usize = struct.unpack_from('<I', e, 63 * 4)[0]
+        csize = struct.unpack_from('<I', e, 65 * 4)[0]   # into the next entry, as the original
+        files.append((name, pos, csize, usize))
+        pos += csize
+    return files
+
+
+def read_entry(f, off, cs, us):
+    if cs > (64 << 20) or us > (64 << 20):
+        return None
+    f.seek(off)
+    raw = f.read(cs)
+    try:
+        return zlib.decompress(raw) if cs != us else raw
+    except zlib.error:
+        return None
+
+
+def _stem(name):
+    return os.path.splitext(os.path.basename(name.replace('\\', '/')))[0].lower()
+
+
+def gdb_track_name(text):
+    """'TrackName = Monza // comment' from a .gdb."""
+    for line in text.splitlines():
+        line = line.split('//', 1)[0]
+        if '=' not in line:
+            continue
+        k, v = line.split('=', 1)
+        if k.strip(' \t"').lower() == 'trackname':
+            return v.strip(' \t\r"')
+    return ''
+
+
+def index_archive(path):
+    """[(track name, aiw entry)] of one archive."""
+    out = []
+    try:
+        with open(path, 'rb') as f:
+            files = read_table(f)
+            if not files:
+                return out
+            gdbs = [m for m in files if m[0].lower().endswith('.gdb')]
+            aiws = [m for m in files if m[0].lower().endswith('.aiw')]
+            for g in gdbs:
+                aiw = None
+                for a in aiws:
+                    if _stem(a[0]) == _stem(g[0]):
+                        aiw = a
+                if not aiw and len(aiws) == 1 and len(gdbs) == 1:
+                    aiw = aiws[0]
+                if not aiw:
+                    continue
+                body = read_entry(f, *g[1:])
+                if body is None:
+                    continue
+                name = gdb_track_name(body.decode('latin-1'))
+                if name:
+                    out.append((name, list(aiw)))
+    except OSError:
+        pass
+    return out
+
+
+def build_index(locations, cache_dir):
+    """Every layout under Installed\\Locations: [{track, mas, aiw}]. Archives
+    already indexed (same size and write time) come from the cache."""
+    idx_path = os.path.join(cache_dir, 'index.json')
+    old = {}
+    try:
+        with open(idx_path, encoding='utf-8') as f:
+            j = json.load(f)
+        if j.get('v') == CACHE_VERSION:
+            old = j.get('mas', {})
+    except (OSError, ValueError):
+        pass
+    new, changed = {}, False
+    for root, dirs, files in os.walk(locations):
+        for fn in files:
+            if not fn.lower().endswith('.mas'):
+                continue
+            p = os.path.join(root, fn)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            key = os.path.normcase(p)
+            o = old.get(key)
+            if o and o['size'] == st.st_size and o['mtime'] == st.st_mtime:
+                new[key] = o
+                continue
+            new[key] = {'path': p, 'size': st.st_size, 'mtime': st.st_mtime,
+                        'layouts': index_archive(p)}
+            changed = True
+    if changed or set(new) != set(old):
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(idx_path, 'w', encoding='utf-8') as f:
+                json.dump({'v': CACHE_VERSION, 'mas': new}, f)
+        except OSError:
+            pass
+    return [{'track': name, 'mas': e['path'], 'aiw': aiw}
+            for e in new.values() for name, aiw in e['layouts']]
+
+
+_NUM = r'\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)(?:\s*,\s*([-+0-9.eE]+))?'
+
+
+def parse_aiw(text):
+    """(loop, sectors, pit): branch 0 and branch 1 waypoints in file order,
+    each {x, z (world), px, pz, wl, wr, d}; 'sectors' the loop's wp_score
+    sector per point. As TrackAiw.cpp's ParseAiw."""
+    loop, sectors, pit = [], [], []
+    cur = None
+
+    def flush():
+        if cur is None or cur.get('s', -1) < 0 or cur.get('b') not in (0, 1):
+            return
+        if cur['b'] == 0:
+            loop.append(cur)
+            sectors.append(cur['s'])
+        else:
+            pit.append(cur)
+
+    for line in text.splitlines():
+        l = line.strip().lower()
+        if l.startswith('wp_pos=('):
+            flush()
+            m = re.match(_NUM, l[7:])
+            cur = None
+            if m and m.group(3) is not None:
+                cur = {'x': float(m.group(1)), 'y': float(m.group(2)), 'z': float(m.group(3)),
+                       'px': 0.0, 'pz': 0.0, 'wl': 0.0, 'wr': 0.0, 'd': 0.0, 's': -1, 'b': -1}
+        elif cur is None:
+            continue
+        elif l.startswith('wp_perp=('):
+            m = re.match(_NUM, l[8:])
+            if m and m.group(3) is not None:
+                cur['px'], cur['pz'] = float(m.group(1)), float(m.group(3))
+        elif l.startswith('wp_width=('):
+            m = re.match(_NUM, l[9:])
+            if m:
+                cur['wl'], cur['wr'] = float(m.group(1)), float(m.group(2))
+        elif l.startswith('wp_score=('):
+            m = re.match(_NUM, l[9:])
+            if m:
+                cur['s'], cur['d'] = int(float(m.group(1))), float(m.group(2))
+        elif l.startswith('wp_branchid=('):
+            try:
+                cur['b'] = int(l[13:].split(')')[0].split(',')[0])
+            except ValueError:
+                pass
+    flush()
+    return loop, sectors, pit
+
+
+def map_from_aiw(loop, sectors, pit, game_len):
+    """The player's map dict (as rec_map's), built as TrackMap.cpp's
+    BuildMapData: points in TinyPedal's (x, -z)."""
+    n = len(loop)
+    s1 = s2 = -1
+    for i in range(n):
+        prev = sectors[(i + n - 1) % n]
+        if sectors[i] == 1 and prev != 1:
+            s1 = i
+        if sectors[i] == 2 and prev != 2:
+            s2 = i
+    pts = [(w['x'], -w['z']) for w in loop]
+    dist = [w['d'] for w in loop]
+    # NormalizeLapDist: smallest distance first, then strictly increasing.
+    k = min(range(n), key=lambda i: dist[i])
+    if k:
+        pts, dist = pts[k:] + pts[:k], dist[k:] + dist[:k]
+        s1 = (s1 - k) % n if s1 >= 0 else -1
+        s2 = (s2 - k) % n if s2 >= 0 else -1
+    for i in range(1, n):
+        if dist[i] <= dist[i - 1]:
+            dist[i] = dist[i - 1] + 0.01
+    close = ((pts[0][0] - pts[-1][0]) ** 2 + (pts[0][1] - pts[-1][1]) ** 2) ** 0.5
+    length = (dist[-1] - dist[0]) + close
+    xs, zs = [q[0] for q in pts], [q[1] for q in pts]
+    m = {
+        'points': [[round(x, 2), round(z, 2)] for x, z in pts],
+        'dist': [round(v, 2) for v in dist],
+        'length': round(length, 2),
+        'gameLength': round(game_len or length, 2),
+        'offset': 0.0,
+        'closed': True,
+        'source': 'aiw',
+        # Where sectors 2 and 3 start: point index (the overlay's sector
+        # marks) and lap distance (the page's DATA.sectors).
+        'sectorIdx': [s1, s2],
+        'sectors': [round(dist[s1], 1), round(dist[s2], 1)] if s1 >= 0 and s2 >= 0 else None,
+        'extent': [round(min(xs), 1), round(min(zs), 1), round(max(xs), 1), round(max(zs), 1)],
+    }
+    if len(pit) > 4:
+        m['pit'] = {'points': [[round(w['x'], 2), round(-w['z'], 2)] for w in pit],
+                    'dist': [round(w['d'], 2) for w in pit]}
+    m['road'] = road_edges(loop, pit)
+    return m
+
+
+def road_edges(loop, pit):
+    """The road for the radar, as TrackAiw.cpp's ParseAiw fills Road::loop
+    and Road::pit: per waypoint, in RAW world (x, z) -- not the map's (x, -z)
+    -- [x, z, lx, lz, rx, rz], the edges being wp_pos -/+ wp_perp times the
+    wp_width left/right figures (the real road edges, i.e. track limits).
+    File order; the loop is closed."""
+    def pts(path):
+        return [[round(w['x'], 2), round(w['z'], 2),
+                 round(w['x'] - w['px'] * w['wl'], 2), round(w['z'] - w['pz'] * w['wl'], 2),
+                 round(w['x'] + w['px'] * w['wr'], 2), round(w['z'] + w['pz'] * w['wr'], 2)]
+                for w in path]
+    return {'loop': pts(loop), 'pit': pts(pit)}
+
+
+def _norm(s):
+    return re.sub(r'[\s_]+', ' ', (s or '').strip().lower())
+
+
+def load(track, game_len, rf2_root, cache_dir):
+    """(map dict, note) or (None, reason). 'track' is the name scoring (or
+    the replay) reports; 'game_len' rF2's lap length, 0 = unknown."""
+    if not track:
+        return None, 'no track name'
+    locations = os.path.join(rf2_root or '', 'Installed', 'Locations')
+    if not os.path.isdir(locations):
+        return None, 'no Installed\\Locations under %s' % rf2_root
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '_', track)
+    cfile = os.path.join(cache_dir, 'map_%s_%d.json' % (safe, int(round(game_len or 0))))
+    layouts = [l for l in build_index(locations, cache_dir) if _norm(l['track']) == _norm(track)]
+    if not layouts:
+        return None, 'no installed layout named %r has an AI path' % track
+    stamp = sorted([l['mas'], os.path.getmtime(l['mas'])] for l in layouts)
+    try:
+        with open(cfile, encoding='utf-8') as f:
+            j = json.load(f)
+        if j.get('v') == MAP_VERSION and j.get('stamp') == stamp:
+            return j['map'], j['note'] + ' (cached)'
+    except (OSError, ValueError, KeyError):
+        pass
+    best, best_err, why = None, 1e18, []
+    for l in layouts:
+        try:
+            with open(l['mas'], 'rb') as f:
+                body = read_entry(f, *l['aiw'][1:])
+        except OSError:
+            body = None
+        if body is None:
+            why.append('could not read %s' % l['aiw'][0])
+            continue
+        loop, sectors, pit = parse_aiw(body.decode('latin-1'))
+        if len(loop) < 20:
+            continue
+        max_d = max(w['d'] for w in loop)
+        err = abs(max_d - game_len) if game_len else 0.0
+        if game_len and err > 0.05 * game_len:
+            why.append('%s is a %.0f m lap, the game\'s is %.0f m' % (l['aiw'][0], max_d, game_len))
+            continue
+        if err < best_err:
+            best_err = err
+            best = (map_from_aiw(loop, sectors, pit, game_len), l, len(pit))
+    if not best:
+        return None, '; '.join(why) or 'AI path unreadable'
+    m, l, npit = best
+    note = 'map from the track\'s AI path %s in %s: %d points, %.0f m lap, pit lane %d points' % (
+        l['aiw'][0], os.path.basename(l['mas']), len(m['points']), m['length'], npit)
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(cfile, 'w', encoding='utf-8') as f:
+            json.dump({'v': MAP_VERSION, 'stamp': stamp, 'map': m, 'note': note}, f)
+    except OSError:
+        pass
+    return m, note
