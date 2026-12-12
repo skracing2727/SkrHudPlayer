@@ -1,5 +1,6 @@
 """SKR Studio: the new exe's window (Qt). Early shell: open a replay, see
 what the checked records give. Run: python app/main.py [replay.Vcr]"""
+import html
 import json
 import os
 import sys
@@ -17,16 +18,19 @@ from PySide6.QtWidgets import (QApplication, QSlider, QCheckBox, QLineEdit, QToo
                                QLabel, QMainWindow, QPlainTextEdit, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QMessageBox)
 
+import findrf2
+import offtrack
 import raceread
 import rf2
+sys.path.insert(0, HERE)
+import overlay_tab                     # before QApplication: Qt's web view needs that
 
-VERSION = '2026.12.12.2'
+VERSION = '2026.12.12.7'
 CORNERS = os.path.join(DATA, 'corners.json')
 CAMFILE = os.path.join(DATA, 'cameras.json')
 SETTINGS = os.path.join(DATA, 'settings.json')
 LOOP_BEFORE, LOOP_AFTER = 5.0, 5.0     # s around the event
 CHECKS = os.path.join(DATA, 'checks')
-REPLAYS = r'C:\Program Files (x86)\Steam\steamapps\common\rFactor 2\UserData\Replays'
 
 STYLE = """
 QWidget { background: #1b1e24; color: #e6e8ec; font-family: 'Segoe UI'; font-size: 10pt; }
@@ -40,6 +44,7 @@ QTableWidget { background: #20242b; alternate-background-color: #252a32; gridlin
 QHeaderView::section { background: #2c313a; padding: 5px; border: none; font-weight: 600; }
 QPlainTextEdit { background: #15171c; font-family: Consolas; font-size: 9pt; border: none; }
 QCheckBox::indicator { width: 16px; height: 16px; }
+QSplitter::handle { background: #2c313a; }
 """
 
 COLS = [('', 40), ('Reel', 44), ('Race time', 72), ('Lap', 38), ('What', 82), ('Event', 400), ('Checked', 74),
@@ -56,15 +61,15 @@ CAMS = [('outside', 'Outside (TV cameras)'),
         ('pass_behind', 'Always the car behind (switches at the pass)')]
 CAM_ICON = {'outside': '\U0001F4FA  Outside', 'onboard': '\U0001F3CE  On board', 'swing': '\U0001F3A5  Swing arm',
             'behind': '\u2B06  Car behind', 'pass_behind': '\u21C5  Always car behind'}
-KINDS = ['lights', 'start', 'first lap', 'pass', 'contact', 'wall', 'wheel off', 'wheel back', 'pit stop']
+KINDS = ['lights', 'start', 'first lap', 'pass', 'contact', 'wall', 'wheel off', 'wheel back', 'pit stop', 'off track']
 
 PLAY_OFF = 'QPushButton { padding: 0; font-size: 10pt; color: #2ed573; }'
 PLAY_ON = 'QPushButton { padding: 0; font-size: 10pt; color: #111; background: #f6c343; border-color: #f6c343; }'
 
 KIND_ICON = {'first lap': '\U0001F3C1', 'lights': '\U0001F6A6', 'start': '\U0001F3C1', 'pass': '\u21C5', 'contact': '\U0001F4A5',
-             'wall': '\U0001F9F1', 'wheel off': '\u2699', 'wheel back': '\u21BA', 'pit stop': '\U0001F527'}
+             'wall': '\U0001F9F1', 'wheel off': '\u2699', 'wheel back': '\u21BA', 'pit stop': '\U0001F527', 'off track': '\U0001F33F'}
 
-KIND_COLOR = {'contact': '#ff9f43', 'wall': '#ee5253', 'wheel off': '#ff4757', 'wheel back': '#7bed9f',
+KIND_COLOR = {'off track': '#f6c343', 'contact': '#ff9f43', 'wall': '#ee5253', 'wheel off': '#ff4757', 'wheel back': '#7bed9f',
               'pit stop': '#48dbfb', 'pass': '#a29bfe', 'start': '#2ed573', 'lights': '#ff6b6b'}
 
 
@@ -83,10 +88,38 @@ def save_settings(**kw):
         json.dump(d, f, indent=1)
 
 
+LENGTHS = os.path.join(DATA, 'replay_lengths.json')
+
+
+def replay_lengths():
+    """{replay name: length in s} of every replay opened here. rF2 tells only
+    the length of the replay it has loaded, not its name."""
+    try:
+        with open(LENGTHS, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def remember_length(name, length):
+    d = replay_lengths()
+    if d.get(name) != round(length, 3):
+        d[name] = round(length, 3)
+        with open(LENGTHS, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+
+
+def replay_by_length(length):
+    """The one remembered replay of this length, or None."""
+    hit = [n for n, v in replay_lengths().items() if abs(v - length) < 0.05]
+    return hit[0] if len(hit) == 1 else None
+
+
 class Loader(QThread):
     done = Signal(object, object, float)
     failed = Signal(str)
     note = Signal(str)
+    search = Signal(str)
 
     def __init__(self, path):
         super().__init__()
@@ -96,6 +129,9 @@ class Loader(QThread):
         try:
             t = time.time()
             race = raceread.read(self.path, progress=lambda n: self.note.emit('read %d MB' % (n >> 20)))
+            findrf2.find(self.path, self.search.emit)    # here, not in the window: the last resort is slow
+            race['tmap'] = raceread.track_map(race)
+            race['off'] = offtrack.find(race, race['tmap'])
             ev = raceread.events(race)
             self.done.emit(race, ev, time.time() - t)
         except Exception as e:
@@ -115,7 +151,7 @@ class Main(QMainWindow):
         self.open_btn.clicked.connect(self.pick)
         self.title = QLabel('No race open')
         self.title.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        self.unproven = QCheckBox('Show not-yet-watched (rear wheels)')
+        self.unproven = QCheckBox('Show not-yet-watched (rear wheels, off track)')
         self.unproven.setChecked(True)
         self.unproven.toggled.connect(self.fill)
         top.addWidget(self.open_btn)
@@ -123,6 +159,13 @@ class Main(QMainWindow):
         top.addWidget(self.title, 1)
         top.addWidget(self.unproven)
         lay.addLayout(top)
+        self.banner = QLabel('')             # over every tab: Studio and rF2 have different replays
+        self.banner.setTextFormat(Qt.RichText)
+        self.banner.setAlignment(Qt.AlignCenter)
+        self.banner.setWordWrap(True)
+        self.banner.setStyleSheet('background:#d62839; color:#fff; padding:12px; border-radius:6px;')
+        self.banner.hide()
+        lay.addWidget(self.banner)
         flt = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText('Filter: driver or text…')
@@ -188,6 +231,8 @@ class Main(QMainWindow):
         self.tabs.addTab(self.build_rules_tab(), 'Auto highlights')
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.overlay = overlay_tab.OverlayTab(DATA, load_settings, save_settings, self.say)
+        self.tabs.addTab(self.overlay, 'Overlay')
         self.tabs.addTab(self.log, 'Log')
         lay.addWidget(self.tabs, 1)
         bar = QHBoxLayout()
@@ -207,7 +252,7 @@ class Main(QMainWindow):
             bar.addWidget(b)
             if mode != 'picked':
                 self.list_play_btns = getattr(self, 'list_play_btns', []) + [b]
-        self.tabs.currentChanged.connect(lambda i: [b.setVisible(self.tabs.tabText(i) != 'Auto highlights')
+        self.tabs.currentChanged.connect(lambda i: [b.setVisible(self.tabs.tabText(i) not in ('Auto highlights', 'Overlay'))
                                                     for b in self.list_play_btns])
         self.reel_lbl = QLabel('')
         self.reel_lbl.setStyleSheet('color:#f6c343; font-weight:600;')
@@ -234,7 +279,7 @@ class Main(QMainWindow):
         self.log.appendPlainText('%s  %s' % (time.strftime('%H:%M:%S'), s))
 
     def pick(self):
-        p, _ = QFileDialog.getOpenFileName(self, 'Open replay', REPLAYS, 'rF2 replays (*.Vcr)')
+        p, _ = QFileDialog.getOpenFileName(self, 'Open replay', os.path.join(findrf2.find(deep=False) or '', 'UserData', 'Replays'), 'rF2 replays (*.Vcr)')
         if p:
             self.open(p)
 
@@ -244,6 +289,7 @@ class Main(QMainWindow):
         self.say('reading %s' % path)
         self.loader = Loader(path)
         self.loader.done.connect(self.loaded)
+        self.loader.search.connect(self.say)
         self.loader.failed.connect(self.failed)
         self.loader.start()
 
@@ -258,7 +304,7 @@ class Main(QMainWindow):
         self.events = ev
         self.verdicts = self.load_verdicts()
         self.fill_cameras()
-        self.tmap = raceread.track_map(race)
+        self.tmap = race['tmap']
         self.say(race.get('map_note', ''))
         for e in ev:
             e['dist'] = raceread.lap_dist(race, self.tmap, e['car'], e['t']) if e['car'] is not None else None
@@ -269,7 +315,9 @@ class Main(QMainWindow):
         self.fill_rule_cars()
         self.events = self.with_copies(ev)
         self.render_auto(self.rules()['minutes'] * 60)
+        self.overlay.set_race(race, self.events, self.tmap, lambda e: (self.verdicts.get(_key(e)) or {}).get('verdict'))
         name = os.path.splitext(os.path.basename(race['path']))[0]
+        remember_length(name, race['length'])
         self.title.setText('%s  ·  %s  ·  %d cars' % (name, race['track'], len(race['roster'])))
         from collections import Counter
         c = Counter(e['kind'] for e in ev)
@@ -467,6 +515,7 @@ def _verdict(self, e, ok):
              rf2_at=round(st['pos'], 2) if st.get('live') else None,
              when=time.strftime('%Y-%m-%d %H:%M:%S'), version=VERSION)
     self.verdicts[x['key']] = x
+    self.overlay.marked()
     with open(self.vfile(), 'w', encoding='utf-8') as f:
         json.dump(sorted(self.verdicts.values(), key=lambda v: v['et']), f, ensure_ascii=False, indent=1)
     self.say('verdict %s %s %s: %s%s' % (e['clock'], e['kind'], e['text'], x['verdict'].upper(),
@@ -488,8 +537,31 @@ def _show_verdict(self, i, e):
 Main.vfile, Main.load_verdicts, Main.verdict, Main.show_verdict = _vfile, _load_verdicts, _verdict, _show_verdict
 
 
+def _warn_replay(self, st):
+    """The red banner while rF2 plays another replay than the one open here."""
+    n = st.get('length') or 0
+    off = bool(self.race and st.get('live') and n and abs(n - self.race['length']) >= 1.0)
+    if off:
+        here = os.path.splitext(os.path.basename(self.race['path']))[0]
+        there = replay_by_length(n)
+        text = ('<span style="font-size:18pt;font-weight:700">NOT THE SAME REPLAY AS IN rF2</span><br>'
+                '<span style="font-size:12pt">Studio has <b>%s</b> &nbsp;·&nbsp; rF2 has %s<br>'
+                'Studio will not control rF2%s until both have the same one.</span>'
+                % (html.escape(here), '<b>%s</b>' % html.escape(there) if there
+                   else 'another replay, %d:%02d long' % divmod(round(n), 60),
+                   '' if self.overlay.obs_preview else ', and the overlay in OBS is empty,'))
+        if self.banner.text() != text:
+            self.banner.setText(text)
+    if self.banner.isHidden() == off:
+        self.banner.setVisible(off)
+
+
+Main.warn_replay = _warn_replay
+
+
 def _rf2_tick(self):
     st = rf2.status()
+    self.warn_replay(st)
     if not st.get('live'):
         self.rf2.setText('rF2: no replay playing (nothing will be sent)')
         self.play_btn.setEnabled(False)
@@ -1346,6 +1418,7 @@ def _save_map_view(self):
     d = load_settings().get('map_view') or {}
     d[self.race['track']] = dict(rot=self.track_view.rot, mirror=self.track_view.mirror)
     save_settings(map_view=d)
+    self.overlay.push()
     self.track_view.update()
 
 
@@ -1425,7 +1498,7 @@ Main.corner_at, Main.event_text, Main.add_corner_at, Main.copy_ai_prompt = _corn
 
 
 # ---------------------------------------------------------------- highlights rules
-RULE_KINDS = [('pass', 5), ('contact', 8), ('wall', 4), ('wheel off', 3), ('pit stop', 1)]
+RULE_KINDS = [('pass', 5), ('contact', 8), ('wall', 4), ('wheel off', 3), ('pit stop', 1), ('off track', 0)]
 RULES_DEFAULT = dict(minutes=3.0, first_lap=True, gap=1.0, top=10,
                      weights={k: w for k, w in RULE_KINDS}, nopass=0.0, focus=[], focus_mode='boost', boost=3.0)
 

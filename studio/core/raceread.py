@@ -9,8 +9,8 @@ b2=d[o+2]&0x7F, b3=(d[o+3]&0xF8)|5, payload at o+5.
 RECORDS USED
   car state     b3 0x05 len 65   x,y,z f32 at +41 (position);
                                  part-off bits (d[4]|d[5]<<8|d[6]<<16)&0x3FFFF:
-                                 bit 0 FL, bit 1 FR watched (Spa: Kutsak, Bell,
-                                 Schuto); bit 2 RL, bit 3 RR same record, not
+                                 bit 0 FL, bit 1 FR watched (Spa 24h);
+                                 bit 2 RL, bit 3 RR same record, not
                                  watched yet. Garage reset / pit repair clear it.
   contact       b3 0x25 b2 0x0c len 10   bytes 6-9 f32 time; same time on two
                                  cars = they hit each other. byte0 across the car
@@ -34,11 +34,18 @@ RECORDS USED
   crossing      b3 0x7d b2 0x0c len 16/19   f32 lap time, f32 ET, u8 lap,
                                  line = top 2 bits of next byte (0 = S/F).
 
-NOT USED (unproven): wings/debris bits, gaps, finish, retirements,
-off-track.
+  speed, gear, pedals  the car state record, see drive().
+  yellow posts  id 255 b3>>5==3 b2 0x10   byte, then pairs (post, bits). Both Mount
+                                 Panorama races: 8 of 8 yellow periods the
+                                 recorder saw, none extra.
+  suspension    b3 0x45 b2 0x34   the spec's name "suspension damage"; not
+                                 watched, kept in raw['susp'], not shown.
+
+NOT USED (unproven): wings/debris bits, finish, retirements.
 """
 import sys
 import gzip
+import math
 import struct
 from collections import defaultdict
 
@@ -63,12 +70,25 @@ def where(b0, b2):
     return ' '.join(x for x in (a, b) if x) or ''
 
 
+def drive(b, p, b2):
+    """(km/h, gear, throttle %, brake %, yaw) from one car record. Speed: the
+    three 14/12/14-bit velocities at byte 8 (1/32, 1/20, 1/32 m/s). Checked
+    12 Dec 2026 on the user's own telemetry: median error 0.03 km/h."""
+    v = int.from_bytes(b[p + 8:p + 13], 'little')
+    x, y, z = v & 0x3fff, v >> 14 & 0xfff, v >> 26 & 0x3fff
+    x, y, z = x - (x >> 13 << 14), y - (y >> 11 << 12), z - (z >> 13 << 14)
+    i = int.from_bytes(b[p:p + 4], 'little')
+    return (3.6 * math.sqrt((x / 32) ** 2 + (y / 20) ** 2 + (z / 32) ** 2), (b2 >> 1) - 8,
+            (i >> 11 & 63) / .63, (b[p + 36] & 63) / .63, struct.unpack_from('<f', b, p + 57)[0])
+
+
 def read(path, progress=None):
     head = vcrdecode.load_head(path, 64 << 20)
     info, start = vcrdecode.parse_header(head)
     roster = info['roster']
     raw = dict(lights=[], order=[], cross=defaultdict(list), parts=[],
-               contact=[], impact=[], pit=[], track=defaultdict(list))
+               contact=[], impact=[], pit=[], track=defaultdict(list),
+               drive=defaultdict(list), flags=[], susp=[])
     pos, bits_now, pit_now = {}, {}, {}
     total = 0
     with gzip.open(path, 'rb') as f:
@@ -105,6 +125,7 @@ def read(path, progress=None):
                         tr = raw['track'][cid]
                         if not tr or t - tr[-1][0] >= TRACK_STEP:
                             tr.append((t, x, z))
+                            raw['drive'][cid].append(drive(buf, p, b2))
                     bits = (buf[p + 4] | (buf[p + 5] << 8) | (buf[p + 6] << 16)) & 0x3FFFF
                     was = bits_now.get(cid, 0)
                     if bits != was:
@@ -121,6 +142,16 @@ def read(path, progress=None):
                     if v != pit_now.get(cid):
                         raw['pit'].append((t, cid, v, buf[p]))
                         pit_now[cid] = v
+                elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 6 and cid != 255:      # the exit
+                    if pit_now.get(cid) != 4:
+                        raw['pit'].append((t, cid, buf[p] & 15, buf[p]))
+                        pit_now[cid] = buf[p] & 15
+                elif b3 == 0x45 and b2 == 0x34 and cid != 255:
+                    raw['susp'].append((t, cid))
+                elif cid == 255 and b3 >> 5 == 3 and b2 == 0x10:
+                    v = bytes(buf[p:p + ln])
+                    if not raw['flags'] or raw['flags'][-1][1] != v:
+                        raw['flags'].append((t, v))
                 elif cid == 255 and b3 == 0x2d and b2 == 0x14 and ln == 3:
                     if not raw['lights'] or raw['lights'][-1][1] != buf[p]:
                         raw['lights'].append((t, buf[p]))
@@ -226,6 +257,12 @@ def events(race):
                             text='%s stops in the pit box' % name(cid),
                             raw='pit state byte 0x%02x' % byte, proven=True))
 
+    # Off track: all 4 wheels past the road edge, see offtrack.py.
+    for a, b, cid, side, m in race.get('off') or ():
+        out.append(dict(t=a, kind='off track', car=cid, other=None, off=b - a,
+                        text='%s goes off on the %s, %s' % (name(cid), side, 'for %.1f s' % (b - a) if b - a < 60 else 'and stays there'),
+                        raw='4 wheels past the edge, most %.1f m' % m, proven=False))
+
     # Passes: two cars swap places in rF2's own running
     # order between one ~4 s record and the next, after the green, neither in
     # the pit lane (pit state 1-4) at that moment.
@@ -266,7 +303,7 @@ def events(race):
         if e['kind'] == 'contact1':
             # Part of a paired contact of the same car within JOIN s: the
             # same hit, not a new one -- join it there (seen MP R1 2 105.06
-            # Nuno/Gustavo pair + Nuno alone at 105.08, nearest car Ruben).
+            # a pair + one car alone at 105.08, with a third nearest).
             p = next((q for q in paired if e['car'] in (q['car'], q['other'])
                       and abs(q['t'] - e['t']) <= JOIN), None)
             if p is not None:
@@ -354,8 +391,11 @@ def sector_at(race, cid, t):
 def track_map(race):
     """The track's AI path (rF2's own waypoints with their lap distance,
     wp_score), via the old project's trackaiw. None if not found."""
-    import os, trackaiw
-    root = r'C:\Program Files (x86)\Steam\steamapps\common\rFactor 2'
+    import os, trackaiw, findrf2
+    root = findrf2.find(race['path'], deep=False)      # the loader has already done the slow search
+    if not root:
+        race['map_note'] = 'rF2 was not found on this PC: no track map, corners or lap distances'
+        return None
     cache = os.path.join((os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'work', 'aiwcache')
     m, note = trackaiw.load(race['track'], 0, root, cache)
     race['map_note'] = note
