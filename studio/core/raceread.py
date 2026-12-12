@@ -37,6 +37,7 @@ RECORDS USED
 NOT USED (unproven): wings/debris bits, gaps, finish, retirements,
 off-track.
 """
+import sys
 import gzip
 import struct
 from collections import defaultdict
@@ -355,7 +356,7 @@ def track_map(race):
     wp_score), via the old project's trackaiw. None if not found."""
     import os, trackaiw
     root = r'C:\Program Files (x86)\Steam\steamapps\common\rFactor 2'
-    cache = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'work', 'aiwcache')
+    cache = os.path.join((os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'work', 'aiwcache')
     m, note = trackaiw.load(race['track'], 0, root, cache)
     race['map_note'] = note
     return m

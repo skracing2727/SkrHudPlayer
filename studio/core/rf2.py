@@ -14,6 +14,7 @@ Safety (rules from the old project):
   * after a replay load wait ~30 s before seeking (a 6 h jump 25 s after a
     load likely crashed rF2): the user is told, not enforced here.
 """
+import sys
 import os
 import time
 import urllib.request
@@ -44,7 +45,7 @@ def status():
                 rate=m.rate, age=age)
 
 
-LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'work', 'rf2_commands.log')
+LOG = os.path.join((os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'work', 'rf2_commands.log')
 
 
 def _put(path):

@@ -7,6 +7,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'core'))
+# Where settings and race data live: next to the exe when built, else the project folder.
+DATA = (os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QPainterPath
@@ -18,12 +20,12 @@ from PySide6.QtWidgets import (QApplication, QSlider, QCheckBox, QLineEdit, QToo
 import raceread
 import rf2
 
-VERSION = '2026.12.12.1'
-CORNERS = os.path.join(os.path.dirname(HERE), 'corners.json')
-CAMFILE = os.path.join(os.path.dirname(HERE), 'cameras.json')
-SETTINGS = os.path.join(os.path.dirname(HERE), 'settings.json')
+VERSION = '2026.12.12.2'
+CORNERS = os.path.join(DATA, 'corners.json')
+CAMFILE = os.path.join(DATA, 'cameras.json')
+SETTINGS = os.path.join(DATA, 'settings.json')
 LOOP_BEFORE, LOOP_AFTER = 5.0, 5.0     # s around the event
-CHECKS = os.path.join(os.path.dirname(HERE), 'checks')
+CHECKS = os.path.join(DATA, 'checks')
 REPLAYS = r'C:\Program Files (x86)\Steam\steamapps\common\rFactor 2\UserData\Replays'
 
 STYLE = """

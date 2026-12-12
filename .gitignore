@@ -34,3 +34,5 @@ Exports/
 *.bak-*
 *.log
 *.zip
+studio/dist/
+studio/build/
