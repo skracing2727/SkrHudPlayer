@@ -1,0 +1,754 @@
+{
+ "start": [
+  {
+   "en": "And they're off! Turn 1 is about to get crowded.",
+   "fr": "Et c’est parti ! Ça va bouchonner au premier virage.",
+   "es": "¡Arrancan! La curva 1 está a punto de llenarse de gente.",
+   "it": "Si parte! La prima curva sta per diventare molto affollata.",
+   "de": "Und los geht's! In Kurve 1 wird's gleich kuschelig.",
+   "pt": "E partiram! A curva 1 vai ficar apertadinha."
+  },
+  {
+   "en": "Lights out. Everyone remember where the brake pedal is, please.",
+   "fr": "Extinction des feux. On se rappelle tous où est la pédale de frein, merci.",
+   "es": "Se apagan los semáforos. Recuerden dónde está el freno, por favor.",
+   "it": "Semafori spenti. Ricordiamoci tutti dov'è il pedale del freno, grazie.",
+   "de": "Lichter aus. Alle wissen noch, wo die Bremse ist? Hoffentlich.",
+   "pt": "Luzes apagadas. Lembrete geral: existe um pedal que faz o carro parar."
+  },
+  {
+   "en": "The race is on. Optimism levels: maximum. Grip levels: cold.",
+   "fr": "La course est lancée. Optimisme : au max. Adhérence : au frigo.",
+   "es": "Comienza la carrera. Optimismo: al máximo. Agarre: congelado.",
+   "it": "Gara iniziata. Ottimismo: al massimo. Gomme: ancora fredde.",
+   "de": "Das Rennen läuft. Optimismus: maximal. Reifentemperatur: eher nicht.",
+   "pt": "Começou a corrida. Otimismo: no máximo. Aderência: pneus frios."
+  },
+  {
+   "en": "Here we go. May the odds be ever in your downforce.",
+   "fr": "C’est parti. Que l’appui aérodynamique soit avec vous.",
+   "es": "Allá vamos. Que la carga aerodinámica los acompañe.",
+   "it": "Ci siamo. Che il carico aerodinamico sia con voi.",
+   "de": "Auf geht's. Möge der Abtrieb mit euch sein.",
+   "pt": "Lá vamos nós. Que a sorte e o downforce estejam do lado de todos."
+  },
+  {
+   "en": "Lights out and away we go. Turn 1: the great sorting hat.",
+   "fr": "Feux éteints, c’est parti ! Le virage 1 va faire le tri.",
+   "es": "Luces fuera y a correr. La curva 1 decidirá quién es quién.",
+   "it": "Spenti i semafori, si va! Curva 1: il grande Cappello Parlante smista tutti.",
+   "de": "Lichter aus! Kurve 1, der Sprechende Hut, verteilt jetzt die Plätze.",
+   "pt": "Luzes apagadas e lá vão eles. A curva 1 é que vai pôr ordem nisto."
+  },
+  {
+   "en": "Racing has begun. Common sense will join us later, maybe.",
+   "fr": "La course commence. Le bon sens nous rejoindra plus tard, peut-être.",
+   "es": "Empezó la carrera. El sentido común se une más tarde, quizás.",
+   "it": "La gara è partita. Il buon senso ci raggiungerà più tardi, forse.",
+   "de": "Das Rennen läuft. Der gesunde Menschenverstand stößt später dazu. Vielleicht.",
+   "pt": "A corrida começou. O bom senso chega mais tarde, talvez."
+  },
+  {
+   "en": "Lights out! Everyone channel Senna at Donington '93, please.",
+   "fr": "Feux éteints ! On s’inspire tous de Senna à Donington 93, s’il vous plaît.",
+   "es": "¡Se apagan las luces! Todos a canalizar al Senna de Donington '93, por favor.",
+   "it": "Semafori spenti! Tutti in modalità Senna a Donington '93, per favore.",
+   "de": "Lichter aus! Bitte alle einmal Senna in Donington '93 spielen.",
+   "pt": "Luzes apagadas! Inspiração do dia: Senna em Donington '93."
+  },
+  {
+   "en": "Green flag! Somewhere Murray Walker is shouting 'GO GO GO!'",
+   "fr": "Drapeau vert ! Quelque part, Murray Walker hurle « GO GO GO ! »",
+   "es": "¡Bandera verde! En algún lugar, Murray Walker grita \"GO GO GO!\"",
+   "it": "Bandiera verde! Da qualche parte Murray Walker sta urlando 'GO GO GO!'",
+   "de": "Grüne Flagge! Irgendwo brüllt Murray Walker gerade „GO GO GO!“",
+   "pt": "Bandeira verde! Ouve-se Murray Walker gritar 'GO GO GO!'"
+  },
+  {
+   "en": "And they're off. Turn 1 is about to get very Grosjean at Spa.",
+   "fr": "C’est parti. Le premier virage va virer au Grosjean à Spa.",
+   "es": "¡Arrancan! La curva 1 está a punto de ponerse muy Grosjean en Spa.",
+   "it": "Si parte. La prima curva sta per diventare molto Grosjean a Spa.",
+   "de": "Und los. Kurve 1 wird gleich sehr Grosjean-in-Spa.",
+   "pt": "E partiram. A curva 1 ameaça um Grosjean em Spa."
+  }
+ ],
+ "pass": [
+  {
+   "en": "{driver} gets past {other}. Up to P{place}, and a little smug about it.",
+   "fr": "{driver} passe {other}. P{place}, et un petit sourire en coin.",
+   "es": "{driver} supera a {other}. Sube a P{place}, y con cierto aire de suficiencia.",
+   "it": "{driver} passa {other}. Ora è P{place}, e un pochino se la gode.",
+   "de": "{driver} schnappt sich {other}. P{place} – und ein bisschen selbstgefällig dabei.",
+   "pt": "{driver} passa {other}. Sobe para P{place}, com um sorriso de orelha a orelha."
+  },
+  {
+   "en": "{driver} goes by {other} like {other} stopped for a coffee.",
+   "fr": "{driver} double {other} comme si {other} s’était arrêté pour un café.",
+   "es": "{driver} pasa a {other} como si {other} hubiera parado a tomar un café.",
+   "it": "{driver} sfila {other} come se {other} si fosse fermato al bar per un caffè.",
+   "de": "{driver} fährt an {other} vorbei, als hätte {other} gerade Kaffeepause.",
+   "pt": "{driver} passa {other} como se {other} tivesse parado para um café."
+  },
+  {
+   "en": "{other} has just been shown the back of {driver}'s car.",
+   "fr": "{other} vient de faire connaissance avec l’arrière de la voiture de {driver}.",
+   "es": "{other} acaba de conocer muy de cerca la parte trasera de {driver}.",
+   "it": "A {other} tocca ammirare il posteriore della macchina di {driver}.",
+   "de": "{other} darf jetzt das Heck von {driver} bewundern.",
+   "pt": "{other} agora só vê a traseira do carro de {driver}."
+  },
+  {
+   "en": "{driver} with a move on {other}. Somebody frame that.",
+   "fr": "{driver} s’offre {other}. Qu’on encadre ça, vite.",
+   "es": "{driver} supera a {other}. Esa maniobra es para enmarcar.",
+   "it": "{driver} infila {other}. Qualcuno lo metta in cornice.",
+   "de": "{driver} mit dem Manöver gegen {other}. Das bitte einrahmen!",
+   "pt": "Que manobra de {driver} sobre {other}. Isto merece moldura."
+  },
+  {
+   "en": "{driver} looked at the gap, the gap looked back, and {driver} went for it.",
+   "fr": "{driver} a regardé l’ouverture, l’ouverture l’a regardé, et {driver} a plongé.",
+   "es": "{driver} miró el hueco, el hueco le devolvió la mirada, y {driver} se lanzó.",
+   "it": "{driver} ha guardato il varco, il varco l'ha guardato, e {driver} si è buttato.",
+   "de": "{driver} sah die Lücke. Die Lücke sah zurück. {driver} sagte: Jetzt!",
+   "pt": "{driver} viu o espaço, o espaço viu {driver}, e {driver} não pensou duas vezes."
+  },
+  {
+   "en": "{driver} through on {other}. That's going in the highlights. Oh wait, it is the highlights.",
+   "fr": "{driver} passe {other}. Ça ira dans le résumé. Ah, mais c’est déjà le résumé.",
+   "es": "{driver} pasa a {other}. Eso va al resumen. Ah, espera, esto ya es el resumen.",
+   "it": "{driver} passa {other}. Roba da rivedere al replay. Ah già, questo è il replay.",
+   "de": "{driver} an {other} vorbei. Das kommt in die Highlights. Moment – das SIND die Highlights.",
+   "pt": "{driver} passa {other}. Vai direto para os destaques. Ah, isto já são os destaques."
+  },
+  {
+   "en": "{other} waves {driver} through. Not on purpose.",
+   "fr": "{other} laisse passer {driver}. Pas exprès, hein.",
+   "es": "{other} le abre la puerta a {driver}. Sin querer.",
+   "it": "{other} fa passare {driver}. Non proprio di sua volontà.",
+   "de": "{other} winkt {driver} durch. Allerdings nicht absichtlich.",
+   "pt": "{other} abre caminho para {driver}. Sem querer."
+  },
+  {
+   "en": "{driver} takes P{place} from {other}. Polite? No. Effective? Yes.",
+   "fr": "{driver} prend la P{place} à {other}. Poli ? Non. Efficace ? Oui.",
+   "es": "{driver} le quita P{place} a {other}. ¿Educado? No. ¿Efectivo? Sí.",
+   "it": "{driver} strappa la P{place} a {other}. Educato? No. Efficace? Sì.",
+   "de": "{driver} nimmt {other} P{place} ab. Höflich? Nein. Wirksam? Absolut.",
+   "pt": "{driver} fica com o P{place} de {other}. Elegante? Não. Eficaz? Muito."
+  },
+  {
+   "en": "{driver} has decided {other}'s position looked better on them.",
+   "fr": "{driver} trouvait que la place de {other} lui irait mieux.",
+   "es": "{driver} decidió que la posición de {other} le quedaba mejor.",
+   "it": "{driver} ha deciso che la posizione di {other} gli stava meglio addosso.",
+   "de": "{driver} probiert den Platz von {other} an. Passt wie angegossen.",
+   "pt": "{driver} achou que a posição de {other} lhe ficava melhor."
+  },
+  {
+   "en": "{other} blinked. {driver} didn't.",
+   "fr": "{other} a cligné des yeux. {driver}, non.",
+   "es": "{other} parpadeó. {driver}, no.",
+   "it": "{other} ha battuto le ciglia. {driver} no.",
+   "de": "{other} hat geblinzelt. {driver} nicht.",
+   "pt": "{other} piscou. {driver} não."
+  },
+  {
+   "en": "{driver} passes {other}. Somewhere an engineer is doing a little dance.",
+   "fr": "{driver} passe {other}. Quelque part, un ingénieur esquisse un pas de danse.",
+   "es": "{driver} pasa a {other}. En algún box, un ingeniero se pone a bailar.",
+   "it": "{driver} supera {other}. Ai box un ingegnere sta facendo un balletto.",
+   "de": "{driver} überholt {other}. Irgendwo tanzt gerade ein Renningenieur.",
+   "pt": "{driver} passa {other}. Num box qualquer, um engenheiro dança de alegria."
+  },
+  {
+   "en": "{driver} sends it past {other}. Commitment level: total.",
+   "fr": "{driver} plonge sur {other}. Engagement : total, sans retour.",
+   "es": "{driver} se tira por {other}. Nivel de compromiso: total.",
+   "it": "{driver} si butta dentro su {other}. Convinzione: totale.",
+   "de": "{driver} zieht's gegen {other} durch. Hingabe: hundert Prozent.",
+   "pt": "{driver} vai com tudo para cima de {other}. Hesitação: zero."
+  },
+  {
+   "en": "{other} has been relegated to {driver}'s mirrors.",
+   "fr": "{other} n’existe plus que dans les rétros de {driver}.",
+   "es": "{other} pasa a vivir en los retrovisores de {driver}.",
+   "it": "{other} è stato retrocesso negli specchietti di {driver}.",
+   "de": "{other} ist ab sofort nur noch Deko im Rückspiegel von {driver}.",
+   "pt": "{other} passa a ser só uma imagem nos retrovisores de {driver}."
+  },
+  {
+   "en": "{driver} by {other}. That's P{place} and bragging rights.",
+   "fr": "{driver} devant {other}. P{place}, et de quoi frimer au dîner.",
+   "es": "{driver} supera a {other}. P{place} y derecho a presumir.",
+   "it": "{driver} su {other}. Vale la P{place} e il diritto di vantarsene al bar.",
+   "de": "{driver} vorbei an {other}. Das heißt P{place} und ordentlich was zum Angeben.",
+   "pt": "{driver} passa {other}. É P{place} e história para contar no jantar."
+  },
+  {
+   "en": "{driver} past {other}, Hakkinen-at-Spa style. Somebody find Zonta.",
+   "fr": "{driver} passe {other}, façon Häkkinen à Spa. Qu’on retrouve Zonta.",
+   "es": "{driver} pasa a {other} al estilo Häkkinen en Spa. Que alguien busque a Zonta.",
+   "it": "{driver} passa {other} alla Häkkinen di Spa. Qualcuno vada a cercare Zonta.",
+   "de": "{driver} an {other} vorbei, Häkkinen-in-Spa-Style. Wo ist eigentlich Zonta?",
+   "pt": "{driver} passa {other} ao estilo Hakkinen em Spa. Alguém encontre o Zonta."
+  },
+  {
+   "en": "{other}, on the radio: '{driver} is faster than you.' Fernando knows.",
+   "fr": "{other} à la radio : « {driver} is faster than you. » Fernando connaît.",
+   "es": "{other}, por radio: \"{driver} is faster than you\". Fernando sabe de eso.",
+   "it": "{other}, via radio: '{driver} is faster than you.' Fernando ne sa qualcosa.",
+   "de": "{other} am Funk: „{driver} is faster than you.“ Fernando kennt das.",
+   "pt": "{other}, no rádio: '{driver} is faster than you.' O Fernando sabe bem."
+  },
+  {
+   "en": "{driver} on {other}, Gilles Villeneuve style. No prisoners.",
+   "fr": "{driver} sur {other}, à la Gilles Villeneuve. Pas de quartier.",
+   "es": "{driver} sobre {other}, al estilo Gilles Villeneuve. Sin piedad.",
+   "it": "{driver} su {other} alla Gilles Villeneuve. Senza fare prigionieri.",
+   "de": "{driver} gegen {other}, ganz Gilles Villeneuve. Gefangene werden keine gemacht.",
+   "pt": "{driver} sobre {other}, à moda de Gilles Villeneuve. Sem piedade."
+  },
+  {
+   "en": "{driver} by {other}. Simply lovely, as Max would say.",
+   "fr": "{driver} devant {other}. Simply lovely, comme dirait Max.",
+   "es": "{driver} supera a {other}. \"Simply lovely\", como diría Max.",
+   "it": "{driver} su {other}. Simply lovely, come direbbe Max.",
+   "de": "{driver} an {other} vorbei. „Simply lovely“, würde Max sagen.",
+   "pt": "{driver} passa {other}. Simply lovely, como diria o Max."
+  }
+ ],
+ "passLead": [
+  {
+   "en": "{driver} takes the lead from {other}! The view is much better up there.",
+   "fr": "{driver} prend la tête devant {other} ! La vue est bien meilleure là-haut.",
+   "es": "¡{driver} le quita el liderato a {other}! Desde ahí arriba la vista es mucho mejor.",
+   "it": "{driver} strappa la testa a {other}! Da lassù il panorama è tutta un'altra cosa.",
+   "de": "{driver} schnappt {other} die Führung weg! Da vorn ist die Aussicht viel schöner.",
+   "pt": "{driver} passa {other} e assume a liderança! Lá da frente a vista é outra."
+  },
+  {
+   "en": "New leader: {driver}. {other} is now enjoying the scenery behind.",
+   "fr": "Nouveau leader : {driver}. {other} profite désormais du paysage, de derrière.",
+   "es": "Nuevo líder: {driver}. {other} ahora disfruta del paisaje desde atrás.",
+   "it": "Nuovo leader: {driver}. {other} ora si gode il paesaggio da dietro.",
+   "de": "Neu an der Spitze: {driver}. {other} genießt jetzt die Landschaft von hinten.",
+   "pt": "Novo líder: {driver}. {other} agora aprecia a paisagem lá de trás."
+  },
+  {
+   "en": "{driver} leads! {other} will be looking at that rear wing for a while.",
+   "fr": "{driver} mène ! {other} va avoir le temps d’étudier cet aileron arrière.",
+   "es": "¡{driver} lidera! {other} va a mirar ese alerón trasero un buen rato.",
+   "it": "{driver} in testa! {other} fisserà quell'alettone posteriore per un bel po'.",
+   "de": "{driver} führt! {other} wird den Heckflügel noch eine Weile studieren dürfen.",
+   "pt": "{driver} lidera! {other} vai decorar cada parafuso daquela traseira."
+  },
+  {
+   "en": "{driver} into the lead. Clean air, at last.",
+   "fr": "{driver} prend les commandes. De l’air pur, enfin !",
+   "es": "{driver} toma el liderato. Por fin, aire limpio.",
+   "it": "{driver} prende il comando. Aria pulita, finalmente.",
+   "de": "{driver} geht in Führung. Endlich saubere Luft.",
+   "pt": "{driver} assume a liderança. Finalmente, ar limpo."
+  },
+  {
+   "en": "{driver} takes the lead from {other}. Somewhere Ayrton nods.",
+   "fr": "{driver} prend la tête devant {other}. Quelque part, Ayrton approuve.",
+   "es": "{driver} le quita el liderato a {other}. En algún lugar, Ayrton asiente.",
+   "it": "{driver} strappa la testa a {other}. Da qualche parte Ayrton approva.",
+   "de": "{driver} übernimmt von {other} die Führung. Irgendwo nickt Ayrton.",
+   "pt": "{driver} passa {other} e assume a liderança. Com a assinatura de Ayrton."
+  },
+  {
+   "en": "{driver} leads! {other} just got Mansell'd round the outside.",
+   "fr": "{driver} mène ! {other} vient de se faire « manselliser » par l’extérieur.",
+   "es": "¡{driver} lidera! A {other} le acaban de hacer un Mansell por fuera.",
+   "it": "{driver} in testa! {other} si è preso un sorpasso all'esterno alla Mansell.",
+   "de": "{driver} führt! {other} wurde gerade außen herum gemanselt.",
+   "pt": "{driver} lidera! {other} acabou de levar um Mansell por fora."
+  }
+ ],
+ "contact": [
+  {
+   "en": "{driver} and {other} are now officially more than friends. Insurance will be in touch.",
+   "fr": "{driver} et {other} sont plus que des amis, désormais. L’assurance vous recontactera.",
+   "es": "{driver} y {other} ya son oficialmente más que amigos. El seguro los llamará.",
+   "it": "{driver} e {other}: ormai più che amici. L'assicurazione si farà sentire.",
+   "de": "{driver} und {other} sind sich nähergekommen. Die Versicherung meldet sich.",
+   "pt": "{driver} e {other} agora são oficialmente mais do que amigos. O seguro quer falar com eles."
+  },
+  {
+   "en": "{driver} saw a gap. The gap was {other}.",
+   "fr": "{driver} a vu un trou. Le trou, c’était {other}.",
+   "es": "{driver} vio un hueco. El hueco era {other}.",
+   "it": "{driver} ha visto un varco. Il varco era {other}.",
+   "de": "{driver} sah eine Lücke. Die Lücke hieß {other}.",
+   "pt": "{driver} viu um espaço. O espaço era {other}."
+  },
+  {
+   "en": "{driver} is confusing the racing line with the bumper car line.",
+   "fr": "{driver} confond trajectoire idéale et autos tamponneuses.",
+   "es": "{driver} cree que la trazada ideal pasa por encima de los demás.",
+   "it": "{driver} confonde la traiettoria ideale con l'autoscontro del luna park.",
+   "de": "{driver} verwechselt die Ideallinie mit dem Autoscooter.",
+   "pt": "{driver} confunde a trajetória ideal com os carrinhos de choque."
+  },
+  {
+   "en": "{driver} and {other} swapped paint. Neither asked for that colour.",
+   "fr": "{driver} et {other} échangent de la peinture. Personne n’a choisi la couleur.",
+   "es": "{driver} y {other} intercambian pintura. Ninguno pidió ese color.",
+   "it": "{driver} e {other} si scambiano vernice. Nessuno dei due aveva scelto quel colore.",
+   "de": "{driver} und {other} tauschen Lack. Die Farbe hat keiner bestellt.",
+   "pt": "{driver} e {other} trocaram tinta. Ninguém pediu aquela cor."
+  },
+  {
+   "en": "{driver} gave {other} a gentle nudge. Gentle by demolition derby standards.",
+   "fr": "{driver} donne un petit coup à {other}. Petit, version stock-car.",
+   "es": "{driver} le da un toque suave a {other}. Suave, para un derbi de demolición.",
+   "it": "{driver} dà un colpetto a {other}. Delicato, se sei un rinoceronte.",
+   "de": "{driver} gibt {other} einen sanften Schubs. Sanft nach Stockcar-Maßstäben.",
+   "pt": "{driver} deu um toque suave em {other}. Suave para um derby de demolição."
+  },
+  {
+   "en": "{other} has just been introduced to {driver}'s front bumper.",
+   "fr": "{other} vient de faire connaissance avec le pare-chocs de {driver}.",
+   "es": "A {other} le acaban de presentar el alerón delantero de {driver}.",
+   "it": "{other} ha appena fatto conoscenza con il paraurti anteriore di {driver}.",
+   "de": "{other} lernt gerade die Frontschürze von {driver} kennen.",
+   "pt": "{other} acaba de conhecer o para-choque dianteiro de {driver}."
+  },
+  {
+   "en": "Contact between {driver} and {other}. The stewards have put the kettle on.",
+   "fr": "Contact entre {driver} et {other}. Les commissaires taillent leurs crayons.",
+   "es": "Contacto entre {driver} y {other}. Los comisarios ya pusieron el café.",
+   "it": "Contatto tra {driver} e {other}. I commissari hanno messo su la moka.",
+   "de": "Kontakt zwischen {driver} und {other}. Die Rennleitung setzt schon mal Kaffee auf.",
+   "pt": "Toque entre {driver} e {other}. Os comissários já afiam o lápis."
+  },
+  {
+   "en": "{driver} tried the 'I'll just lean on them' overtake on {other}.",
+   "fr": "{driver} tente sur {other} le dépassement « je m’appuie un peu ».",
+   "es": "{driver} probó con {other} la clásica maniobra de \"me apoyo un poquito\".",
+   "it": "{driver} tenta su {other} il sorpasso 'mi appoggio un attimo'.",
+   "de": "{driver} probiert gegen {other} das Manöver „Ich lehn mich einfach an“.",
+   "pt": "{driver} tentou com {other} a velha técnica do 'encosto e logo se vê'."
+  },
+  {
+   "en": "Nobody asked {driver} to rearrange {other}'s bodywork.",
+   "fr": "Personne n’a demandé à {driver} de refaire la carrosserie de {other}.",
+   "es": "Nadie le pidió a {driver} que reorganizara la carrocería de {other}.",
+   "it": "Nessuno ha chiesto a {driver} di rimodellare la carrozzeria di {other}.",
+   "de": "Niemand hat {driver} gebeten, die Karosserie von {other} umzubauen.",
+   "pt": "Ninguém pediu a {driver} que redesenhasse o carro de {other}."
+  },
+  {
+   "en": "{driver} and {other} had a little cuddle. Not the romantic kind.",
+   "fr": "{driver} et {other} se font un câlin. Pas le genre romantique.",
+   "es": "{driver} y {other} se dieron un abrazo. No del tipo romántico.",
+   "it": "{driver} e {other} si sono scambiati un abbraccio. Non di quelli romantici.",
+   "de": "{driver} und {other} kuscheln kurz. Nicht die romantische Sorte.",
+   "pt": "{driver} e {other} deram um abraço. Não do tipo romântico."
+  },
+  {
+   "en": "{driver} to {other}: 'You were in my mirror, so you were in my way.'",
+   "fr": "{driver} à {other} : « Tu étais dans mon rétro, donc sur mon chemin. »",
+   "es": "{driver} a {other}: \"Estabas en mi retrovisor, o sea, en mi camino\".",
+   "it": "{driver} a {other}: 'Eri nel mio specchietto, quindi eri in mezzo.'",
+   "de": "{driver} zu {other}: „Du warst in meinem Spiegel, also warst du im Weg.“",
+   "pt": "{driver} para {other}: 'Se apareceu no retrovisor, estava no caminho.'"
+  },
+  {
+   "en": "{driver} knocks on {other}'s door. Nobody's home.",
+   "fr": "{driver} frappe à la portière de {other}. Il n’y a personne.",
+   "es": "{driver} llama a la puerta de {other}. No hay nadie en casa.",
+   "it": "{driver} bussa alla portiera di {other}. Non c'è nessuno in casa.",
+   "de": "{driver} klopft bei {other} an die Tür. Keiner zu Hause.",
+   "pt": "{driver} bate à porta de {other}. Não está ninguém em casa."
+  },
+  {
+   "en": "{driver} and {other}: rubbing is racing. Mostly rubbing, today.",
+   "fr": "{driver} et {other} : la course, c’est du contact. Surtout du contact, aujourd’hui.",
+   "es": "{driver} y {other}: el roce hace el cariño. Y hoy hay mucho cariño.",
+   "it": "{driver} e {other}: le sportellate fanno parte delle corse. Oggi, quasi solo quelle.",
+   "de": "{driver} und {other}: „Rubbing is racing“. Heute vor allem Rubbing.",
+   "pt": "{driver} e {other}: dizem que encostar faz parte. Hoje foi quase só encostar."
+  },
+  {
+   "en": "{driver} and {other}: very Senna and Prost at Suzuka. Very.",
+   "fr": "{driver} et {other} : très Senna-Prost à Suzuka. Très.",
+   "es": "{driver} y {other}: muy Senna y Prost en Suzuka. Muy.",
+   "it": "{driver} e {other}: molto Senna e Prost a Suzuka. Molto.",
+   "de": "{driver} und {other}: sehr Senna und Prost in Suzuka. Sehr.",
+   "pt": "{driver} e {other}: muito Senna e Prost em Suzuka. Muito mesmo."
+  },
+  {
+   "en": "{driver} on {other}: a little bit of Jerez '97 in there.",
+   "fr": "{driver} sur {other} : il y a un petit parfum de Jerez 97.",
+   "es": "{driver} sobre {other}: hay un poquito de Jerez '97 ahí.",
+   "it": "{driver} su {other}: c'è un pizzico di Jerez '97 lì dentro.",
+   "de": "{driver} gegen {other}: Da steckt ein bisschen Jerez '97 drin.",
+   "pt": "{driver} sobre {other}: há ali um cheirinho de Jerez '97."
+  },
+  {
+   "en": "{driver} and {other} doing a Hamilton and Rosberg. Not again, chaps.",
+   "fr": "{driver} et {other} nous refont Hamilton-Rosberg. Pas encore, les gars.",
+   "es": "{driver} y {other} haciendo un Hamilton y Rosberg. Otra vez no, chicos.",
+   "it": "{driver} e {other} fanno gli Hamilton e Rosberg. Di nuovo no, ragazzi.",
+   "de": "{driver} und {other} machen auf Hamilton und Rosberg. Nicht schon wieder, Jungs.",
+   "pt": "{driver} e {other} versão Hamilton e Rosberg. Outra vez não, rapazes."
+  },
+  {
+   "en": "{driver} into {other}. Mark Webber had a phrase: 'first-lap nutcase'.",
+   "fr": "{driver} dans {other}. Mark Webber avait un mot pour ça : « first-lap nutcase ».",
+   "es": "{driver} contra {other}. Mark Webber tenía una frase: \"first-lap nutcase\".",
+   "it": "{driver} addosso a {other}. Mark Webber aveva una definizione: 'first-lap nutcase'.",
+   "de": "{driver} in {other} rein. Mark Webber hätte da ein Wort: „first-lap nutcase“.",
+   "pt": "{driver} vai para cima de {other}. Mark Webber tinha uma expressão: 'first-lap nutcase'."
+  }
+ ],
+ "wall": [
+  {
+   "en": "{driver} has found the wall. The wall had been expecting them.",
+   "fr": "{driver} a trouvé le mur. Le mur l’attendait de pied ferme.",
+   "es": "{driver} encontró el muro. El muro llevaba rato esperando.",
+   "it": "{driver} ha trovato il muro. Il muro lo stava aspettando.",
+   "de": "{driver} hat die Mauer gefunden. Die Mauer hatte schon gewartet.",
+   "pt": "{driver} encontrou o muro. O muro já estava à espera."
+  },
+  {
+   "en": "{driver} hit the wall. The wall is fine, thanks for asking.",
+   "fr": "{driver} tape le mur. Le mur va bien, merci de demander.",
+   "es": "{driver} chocó contra el muro. El muro está bien, gracias por preguntar.",
+   "it": "{driver} ha colpito il muro. Il muro sta bene, grazie per l'interessamento.",
+   "de": "{driver} in der Mauer. Der Mauer geht's gut, danke der Nachfrage.",
+   "pt": "{driver} bateu no muro. O muro está bem, obrigado por perguntarem."
+  },
+  {
+   "en": "Breaking news: wall 1, {driver} 0.",
+   "fr": "Flash info : le mur 1, {driver} 0.",
+   "es": "Última hora: muro 1, {driver} 0.",
+   "it": "Ultim'ora: muro 1, {driver} 0.",
+   "de": "Eilmeldung: Mauer 1, {driver} 0.",
+   "pt": "Última hora: Muro 1, {driver} 0."
+  },
+  {
+   "en": "{driver} has discovered that the barrier does not brake for anyone.",
+   "fr": "{driver} découvre que le rail ne freine pour personne.",
+   "es": "{driver} descubrió que la barrera no frena por nadie.",
+   "it": "{driver} ha scoperto che le barriere non frenano per nessuno.",
+   "de": "{driver} stellt fest: Die Leitplanke bremst für niemanden.",
+   "pt": "{driver} descobriu que a barreira não se desvia para ninguém."
+  },
+  {
+   "en": "That's not a crash, that's a donation to the barrier fund, courtesy of {driver}.",
+   "fr": "Ce n’est pas un crash, c’est un don à la fondation des rails, signé {driver}.",
+   "es": "Eso no es un choque, es una donación de {driver} al fondo para barreras.",
+   "it": "Non è un incidente, è una donazione al fondo barriere offerta da {driver}.",
+   "de": "Kein Unfall, sondern eine Spende an den Leitplankenfonds. Danke, {driver}!",
+   "pt": "Não foi acidente, foi uma contribuição de {driver} para o fundo das barreiras."
+  },
+  {
+   "en": "{driver} took 'use every inch of the track' far too literally.",
+   "fr": "{driver} a pris « utiliser toute la largeur » un peu trop au pied de la lettre.",
+   "es": "{driver} se tomó demasiado al pie de la letra lo de usar cada centímetro de pista.",
+   "it": "{driver} ha preso 'usa tutta la pista' un po' troppo alla lettera.",
+   "de": "{driver} hat „jeden Zentimeter nutzen“ viel zu wörtlich genommen.",
+   "pt": "{driver} levou o 'usar a pista toda' a sério demais."
+  },
+  {
+   "en": "{driver} brakes late, they said. Not that late.",
+   "fr": "{driver} freine tard, disaient-ils. Pas si tard que ça.",
+   "es": "Dicen que {driver} frena tarde. Pero no tan tarde.",
+   "it": "{driver} frena tardi, dicevano. Ma non così tardi.",
+   "de": "Spät bremsen, haben sie zu {driver} gesagt. Aber doch nicht SO spät.",
+   "pt": "Dizem que {driver} entra forte nas curvas. Não tão forte assim."
+  },
+  {
+   "en": "The wall would like to file a complaint against {driver}.",
+   "fr": "Le mur souhaite porter plainte contre {driver}.",
+   "es": "El muro quiere presentar una queja formal contra {driver}.",
+   "it": "Il muro vorrebbe sporgere denuncia contro {driver}.",
+   "de": "Die Mauer möchte Beschwerde gegen {driver} einlegen.",
+   "pt": "O muro vai fazer queixa de {driver}."
+  },
+  {
+   "en": "{driver} checking the wall is bolted down. It is.",
+   "fr": "{driver} vérifie que le mur est bien fixé. Il l’est.",
+   "es": "{driver} comprueba que el muro está bien atornillado. Lo está.",
+   "it": "{driver} controlla che il muro sia ben fissato. Lo è.",
+   "de": "{driver} prüft, ob die Mauer festgeschraubt ist. Ist sie.",
+   "pt": "{driver} confirma que o muro está bem preso. Está."
+  },
+  {
+   "en": "NASA called, they want their trajectory back, {driver}.",
+   "fr": "La NASA a appelé, {driver} : elle veut récupérer sa trajectoire.",
+   "es": "Llamó la NASA, {driver}: quieren que les devuelvas la trayectoria.",
+   "it": "La NASA ha chiamato, rivuole la sua traiettoria, {driver}.",
+   "de": "Die NASA hat angerufen, {driver}: Sie hätte gern ihre Flugbahn zurück.",
+   "pt": "A NASA ligou, quer a trajetória de volta, {driver}."
+  },
+  {
+   "en": "{driver} just tried to lift off to the moon. Houston, we have a problem.",
+   "fr": "{driver} a tenté le décollage pour la Lune. Houston, on a un problème.",
+   "es": "{driver} intentó despegar rumbo a la Luna. Houston, tenemos un problema.",
+   "it": "{driver} ha tentato il decollo verso la Luna. Houston, abbiamo un problema.",
+   "de": "{driver} wollte gerade zum Mond abheben. Houston, wir haben ein Problem.",
+   "pt": "{driver} tentou partir rumo à Lua. Houston, temos um problema."
+  },
+  {
+   "en": "{driver} meets the wall. They will not be exchanging Christmas cards.",
+   "fr": "{driver} rencontre le mur. Pas sûr qu’ils s’envoient des cartes de vœux.",
+   "es": "{driver} se encuentra con el muro. No se mandarán tarjetas en Navidad.",
+   "it": "{driver} incontra il muro. Non si scambieranno gli auguri di Natale.",
+   "de": "{driver} trifft die Mauer. Weihnachtskarten schreibt man sich wohl keine.",
+   "pt": "{driver} conhece o muro. Não vão trocar cartões de Natal."
+  },
+  {
+   "en": "{driver} has redecorated the barrier. Abstract, very modern.",
+   "fr": "{driver} a redécoré le rail. Abstrait, très contemporain.",
+   "es": "{driver} redecoró la barrera. Arte abstracto, muy moderno.",
+   "it": "{driver} ha ridecorato la barriera. Arte astratta, molto moderna.",
+   "de": "{driver} hat die Leitplanke neu gestaltet. Abstrakt, sehr modern.",
+   "pt": "{driver} redecorou a barreira. Abstrato, muito moderno."
+  },
+  {
+   "en": "{driver} meets the wall. Pastor Maldonado sends his regards.",
+   "fr": "{driver} rencontre le mur. Pastor Maldonado vous passe le bonjour.",
+   "es": "{driver} se encuentra con el muro. Pastor Maldonado manda saludos.",
+   "it": "{driver} incontra il muro. Pastor Maldonado manda i suoi saluti.",
+   "de": "{driver} trifft die Mauer. Schöne Grüße von Pastor Maldonado.",
+   "pt": "{driver} encontra o muro. Pastor Maldonado manda cumprimentos."
+  },
+  {
+   "en": "{driver} hits the wall. Montreal's Wall of Champions has a new member.",
+   "fr": "{driver} tape le mur. Le Mur des Champions de Montréal a un nouveau membre.",
+   "es": "{driver} golpea el muro. El Muro de los Campeones de Montreal tiene nuevo miembro.",
+   "it": "{driver} contro il muro. Il Muro dei Campioni di Montréal ha un nuovo socio.",
+   "de": "{driver} in der Mauer. Die Wall of Champions in Montreal hat ein neues Mitglied.",
+   "pt": "{driver} bate no muro. O Muro dos Campeões de Montreal tem um novo sócio."
+  },
+  {
+   "en": "{driver} parks it in the barrier. Michael at Rascasse was subtler.",
+   "fr": "{driver} se gare dans le rail. Michael à la Rascasse était plus discret.",
+   "es": "{driver} lo estaciona en la barrera. Michael en la Rascasse fue más sutil.",
+   "it": "{driver} parcheggia nella barriera. Michael alla Rascasse fu più discreto.",
+   "de": "{driver} parkt in der Leitplanke. Michael in der Rascasse war unauffälliger.",
+   "pt": "{driver} estaciona na barreira. O Michael na Rascasse foi mais discreto."
+  }
+ ],
+ "off": [
+  {
+   "en": "{driver} is taking the scenic route.",
+   "fr": "{driver} prend l’itinéraire bis.",
+   "es": "{driver} toma la ruta panorámica.",
+   "it": "{driver} ha preso la strada panoramica.",
+   "de": "{driver} nimmt die landschaftlich reizvolle Route.",
+   "pt": "{driver} foi pelo caminho mais bonito."
+  },
+  {
+   "en": "{driver} went off and found the gravel. It has good reviews.",
+   "fr": "{driver} part dans le gravier. Il paraît qu’il est très bien noté.",
+   "es": "{driver} se salió y encontró la grava. Tiene muy buenas reseñas.",
+   "it": "{driver} è finito nella ghiaia. Dicono abbia ottime recensioni.",
+   "de": "{driver} besucht das Kiesbett. Soll ja gute Bewertungen haben.",
+   "pt": "{driver} saiu da pista e foi conhecer as pedrinhas. Dizem que têm boas avaliações."
+  },
+  {
+   "en": "{driver} is testing the grip levels of the grass. Verdict: low.",
+   "fr": "{driver} teste l’adhérence de l’herbe. Verdict : faible.",
+   "es": "{driver} prueba el agarre del césped. Veredicto: bajo.",
+   "it": "{driver} testa l'aderenza dell'erba. Verdetto: scarsa.",
+   "de": "{driver} testet den Grip auf dem Rasen. Ergebnis: mau.",
+   "pt": "{driver} testa a aderência na zona verde. Veredito: pouca."
+  },
+  {
+   "en": "{driver} invented a new corner. The FIA have not approved it.",
+   "fr": "{driver} invente un nouveau virage. La FIA ne l’a pas homologué.",
+   "es": "{driver} inventó una curva nueva. La FIA todavía no la aprueba.",
+   "it": "{driver} ha inventato una curva nuova. La FIA non l'ha ancora omologata.",
+   "de": "{driver} erfindet eine neue Kurve. Die FIA hat sie noch nicht abgenommen.",
+   "pt": "{driver} inventou uma curva nova. A FIA ainda não aprovou."
+  },
+  {
+   "en": "Track limits are a suggestion, according to {driver}.",
+   "fr": "Les limites de piste ? Une simple suggestion, selon {driver}.",
+   "es": "Según {driver}, los límites de pista son solo una sugerencia.",
+   "it": "I limiti della pista sono solo un consiglio, secondo {driver}.",
+   "de": "Tracklimits sind für {driver} eher eine Empfehlung.",
+   "pt": "Limites de pista são só uma sugestão, segundo {driver}."
+  },
+  {
+   "en": "{driver} has gone off to check the grass is still green. It is.",
+   "fr": "{driver} vérifie que l’herbe est toujours verte. Elle l’est.",
+   "es": "{driver} fue a comprobar que el césped sigue verde. Lo sigue.",
+   "it": "{driver} va a controllare che l'erba sia ancora verde. Lo è.",
+   "de": "{driver} schaut nach, ob das Gras noch grün ist. Ist es.",
+   "pt": "{driver} foi confirmar se o verde continua verde. Continua."
+  },
+  {
+   "en": "{driver} does a spot of off-roading. Wrong car for it.",
+   "fr": "{driver} fait un peu de tout-terrain. Pas avec la bonne voiture.",
+   "es": "{driver} se va de excursión todoterreno. Con el vehículo equivocado.",
+   "it": "{driver} si dà al fuoristrada. Macchina sbagliata, però.",
+   "de": "{driver} macht einen kleinen Offroad-Ausflug. Falsches Auto dafür.",
+   "pt": "{driver} arrisca um off-road. Não é bem o carro para isso."
+  },
+  {
+   "en": "{driver} just did a lap of the run-off area. Very thorough.",
+   "fr": "Visite complète du dégagement par {driver}. Très consciencieux.",
+   "es": "{driver} acaba de dar una vuelta por la escapatoria. Qué minuciosidad.",
+   "it": "{driver} ha appena fatto un giro completo della via di fuga. Molto scrupoloso.",
+   "de": "{driver} fährt einmal die komplette Auslaufzone ab. Sehr gründlich.",
+   "pt": "{driver} explorou cada metro fora da pista. Trabalho minucioso."
+  },
+  {
+   "en": "{driver} leaves the circuit. Not the race, just the circuit.",
+   "fr": "{driver} quitte la piste. Pas la course, juste la piste.",
+   "es": "{driver} abandona el circuito. La carrera no, solo el circuito.",
+   "it": "{driver} lascia il circuito. Non la gara, solo il circuito.",
+   "de": "{driver} verlässt die Strecke. Nicht das Rennen, nur die Strecke.",
+   "pt": "{driver} sai do circuito. Da corrida não, só do circuito."
+  },
+  {
+   "en": "{driver} goes exploring. Nothing of interest out there.",
+   "fr": "{driver} part en exploration. Rien à signaler là-bas.",
+   "es": "{driver} sale a explorar. No hay nada interesante por ahí.",
+   "it": "{driver} va in esplorazione. Là fuori non c'è niente di interessante.",
+   "de": "{driver} geht auf Erkundungstour. Da draußen gibt's nichts zu sehen.",
+   "pt": "{driver} vai explorar. Não há nada de interessante lá fora."
+  },
+  {
+   "en": "{driver} is on a gardening errand. Lawnmower mode activated.",
+   "fr": "{driver} tond la pelouse. Mode jardinier activé.",
+   "es": "{driver} está haciendo jardinería. Modo cortacésped activado.",
+   "it": "{driver} si improvvisa giardiniere. Modalità tosaerba attivata.",
+   "de": "{driver} hilft beim Rasenmähen aus. Mähroboter-Modus aktiviert.",
+   "pt": "{driver} decidiu fazer jardinagem. A 200 por hora."
+  },
+  {
+   "en": "The corner won that one. {driver} is regrouping.",
+   "fr": "Le virage a gagné celle-là. {driver} se remet les idées en place.",
+   "es": "Esta vez ganó la curva. {driver} se reagrupa.",
+   "it": "La curva ha vinto questo round. {driver} si sta riorganizzando.",
+   "de": "Die Kurve hat gewonnen. {driver} sortiert sich neu.",
+   "pt": "A curva levou a melhor. {driver} recompõe-se."
+  },
+  {
+   "en": "{driver} through the gravel. Pastor Maldonado has entered the chat.",
+   "fr": "{driver} dans le gravier. Pastor Maldonado vient de rejoindre la conversation.",
+   "es": "{driver} por la grava. Pastor Maldonado se unió al chat.",
+   "it": "{driver} nella ghiaia. Pastor Maldonado è entrato nella chat.",
+   "de": "{driver} durchs Kiesbett. Pastor Maldonado hat den Chat betreten.",
+   "pt": "{driver} sai pela zona das pedras. Pastor Maldonado entrou no chat."
+  },
+  {
+   "en": "{driver} goes off. Gone for an ice cream, Kimi-at-Monaco style.",
+   "fr": "{driver} sort. Parti chercher une glace, façon Kimi à Monaco.",
+   "es": "{driver} se sale. Se fue por un helado, al estilo Kimi en Mónaco.",
+   "it": "{driver} va fuori. Andato a prendersi un gelato, alla Kimi a Monaco.",
+   "de": "{driver} fliegt ab. Kurz ein Eis holen, wie Kimi in Monaco.",
+   "pt": "{driver} sai da pista. Foi comer uma sobremesa, à Kimi em Monte Carlo."
+  },
+  {
+   "en": "{driver} off track. Even Senna had the odd moment. Not that many.",
+   "fr": "{driver} hors piste. Même Senna avait ses moments. Pas beaucoup, cela dit.",
+   "es": "{driver} fuera de pista. Hasta Senna tenía algún despiste. No tantos.",
+   "it": "{driver} fuori pista. Anche Senna ogni tanto sbagliava. Ma non così spesso.",
+   "de": "{driver} neben der Strecke. Selbst Senna hatte mal einen Ausrutscher. Selten.",
+   "pt": "{driver} fora da pista. Até o Senna errava de vez em quando. Muito de vez em quando."
+  }
+ ],
+ "pit": [
+  {
+   "en": "{driver} drops in for a quick chat with the mechanics.",
+   "fr": "{driver} passe papoter avec les mécanos.",
+   "es": "{driver} pasa a charlar un momento con los mecánicos.",
+   "it": "{driver} passa a fare due chiacchiere con i meccanici.",
+   "de": "{driver} schaut kurz auf einen Plausch bei den Mechanikern vorbei.",
+   "pt": "{driver} passa no box para uma conversa rápida com os mecânicos."
+  },
+  {
+   "en": "{driver} in for service. Do they do coffee here?",
+   "fr": "{driver} à l’entretien. Le café est compris ?",
+   "es": "{driver} entra a servicio. ¿Aquí sirven café?",
+   "it": "{driver} dentro per il tagliando. Ci scappa anche un espresso?",
+   "de": "{driver} zum Service. Gibt's hier auch Kaffee?",
+   "pt": "{driver} entra para revisão. Será que servem café?"
+  },
+  {
+   "en": "{driver} pits. Wait for the green light -- Massa, Singapore, remember?",
+   "fr": "{driver} aux stands. On attend le feu vert : Massa, Singapour, souvenez-vous.",
+   "es": "{driver} entra a boxes. Esperen la luz verde: Massa, Singapur, ¿se acuerdan?",
+   "it": "{driver} ai box. Aspettate il verde -- Massa, Singapore, ve lo ricordate?",
+   "de": "{driver} an der Box. Auf Grün warten – Massa, Singapur, schon vergessen?",
+   "pt": "{driver} no box. Esperem pela luz verde -- Massa, Singapura, quem esquece?"
+  },
+  {
+   "en": "Box, box, {driver}. Hammer time is over. For now.",
+   "fr": "Box, box, {driver}. Fin de la hammer time. Pour l’instant.",
+   "es": "Box, box, {driver}. Se acabó el hammer time. Por ahora.",
+   "it": "Box, box, {driver}. L'hammer time è finito. Per ora.",
+   "de": "Box, box, {driver}. Hammer time ist vorbei. Vorerst.",
+   "pt": "Box, box, {driver}. Acabou o hammer time. Por enquanto."
+  }
+ ],
+ "fast": [
+  {
+   "en": "Fastest lap for {driver}! Someone found the go-faster button.",
+   "fr": "Meilleur tour pour {driver} ! Quelqu’un a trouvé le bouton turbo.",
+   "es": "¡Vuelta rápida para {driver}! Alguien encontró el botón de ir más rápido.",
+   "it": "Giro veloce per {driver}! Qualcuno ha trovato il tasto turbo.",
+   "de": "Schnellste Runde für {driver}! Da hat jemand den Turbo-Knopf gefunden.",
+   "pt": "Volta mais rápida para {driver}! Alguém encontrou o botão do turbo."
+  },
+  {
+   "en": "{driver} sets the fastest lap. The stopwatch needs a lie down.",
+   "fr": "{driver} signe le meilleur tour. Le chrono a besoin de s’allonger.",
+   "es": "{driver} marca la vuelta rápida. El cronómetro necesita recostarse.",
+   "it": "{driver} firma il giro più veloce. Il cronometro deve sdraiarsi un attimo.",
+   "de": "{driver} fährt die schnellste Runde. Die Stoppuhr muss sich erst mal hinlegen.",
+   "pt": "{driver} faz a volta mais rápida. O relógio precisa de descansar."
+  },
+  {
+   "en": "Purple sectors for {driver}. Show-off.",
+   "fr": "Secteurs violets pour {driver}. Frimeur, va.",
+   "es": "Sectores morados para {driver}. Qué manera de presumir.",
+   "it": "Settori viola per {driver}. Esibizionista.",
+   "de": "Lila Sektoren für {driver}. Angeber.",
+   "pt": "Setores roxos para {driver}. Que exibição."
+  },
+  {
+   "en": "{driver} with the fastest lap. Please tell the rest of the field it's a race.",
+   "fr": "Meilleur tour pour {driver}. Prévenez les autres qu’on est en course.",
+   "es": "{driver} con la vuelta rápida. Que alguien le avise al resto que esto es una carrera.",
+   "it": "{driver} con il giro veloce. Qualcuno avvisi gli altri che è una gara.",
+   "de": "Schnellste Runde für {driver}. Sagt dem Rest bitte, dass das ein Rennen ist.",
+   "pt": "{driver} com a volta mais rápida. Alguém avise o pelotão que isto é uma corrida."
+  },
+  {
+   "en": "Fastest lap: {driver}. Somebody check that car for rockets.",
+   "fr": "Meilleur tour : {driver}. Vérifiez qu’il n’y a pas une fusée là-dedans.",
+   "es": "Vuelta rápida: {driver}. Que alguien revise si ese bólido lleva cohetes.",
+   "it": "Giro più veloce: {driver}. Controllate se ha i razzi su quella macchina.",
+   "de": "Schnellste Runde: {driver}. Bitte mal das Auto auf Raketen untersuchen.",
+   "pt": "Volta mais rápida: {driver}. Alguém verifique se aquele carro tem foguetes."
+  },
+  {
+   "en": "Fastest lap for {driver}. It's hammer time!",
+   "fr": "Meilleur tour pour {driver}. It’s hammer time !",
+   "es": "Vuelta rápida para {driver}. It's hammer time!",
+   "it": "Giro veloce per {driver}. It's hammer time!",
+   "de": "Schnellste Runde für {driver}. It's hammer time!",
+   "pt": "Volta mais rápida para {driver}. It's hammer time!"
+  },
+  {
+   "en": "Fastest lap: {driver}. Purple. Senna-in-the-rain purple.",
+   "fr": "Meilleur tour : {driver}. Violet. Violet Senna-sous-la-pluie.",
+   "es": "Vuelta rápida: {driver}. Morado. Morado de Senna bajo la lluvia.",
+   "it": "Giro veloce: {driver}. Viola. Viola da Senna sotto la pioggia.",
+   "de": "Schnellste Runde: {driver}. Lila. Senna-im-Regen-Lila.",
+   "pt": "Volta mais rápida: {driver}. Roxo. Roxo Senna na chuva."
+  }
+ ]
+}

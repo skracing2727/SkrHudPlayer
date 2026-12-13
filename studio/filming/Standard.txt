@@ -1,0 +1,99 @@
+# SKR Studio filming style: Standard
+# One setting per line. Words after a # are notes. A setting left out has the Standard value.
+# Cameras: outside, on board, swing arm, car behind, always behind.
+
+# The reel as a whole
+[highlights]
+length                 = 3 min               # how long the reel may be
+shortest view          = 5 s                 # no clip and no camera is on screen for less
+merge overlapping      = yes                 # events that overlap in time and are close on track share one clip
+merge distance         = 100 m               # how close the cars must be for that
+time before event      = 1.5 s               # in a shared clip: the event is on screen at least this long before its moment
+time after event       = 1.5 s               # and this long after it
+focus drivers          = boost               # the drivers ticked in Auto highlights: boost their events, or show only theirs
+focus boost            = 3                   # their event weights are multiplied by this
+
+# How often each camera is used in the reel: 6 and 2 give three times as many of the first.
+# All 0 = the camera set at each kind of event below
+[camera mix]
+outside                = 0                   # the TV cameras along the track
+on board               = 0                   # from the car, looking forward
+swing arm              = 0                   # chase camera on the car
+car behind             = 0                   # from the car behind, looking forward
+always behind          = 0                   # passes only: from the car behind, switches at the pass
+
+# The first lap, from the green light
+[first lap]
+show                   = yes                 # always goes into the reel first
+before                 = 5 s                 # the clip starts this long before the green light
+length                 = whole lap           # how much of the lap after the green light
+camera                 = outside
+start on p1            = yes                 # the leader first; no = straight to the closest battle
+time on p1             = until sector 1
+battle gap             = 1 s                 # then the closest battle, if the gap is under this
+battle top             = 10                  # among this many leading cars
+
+# The finish: the winner of the race, and of every class, crossing the line
+[finish]
+show                   = yes                 # always goes into the reel; the comment card names the winner at the line
+before                 = 8 s                 # the clip starts this long before the winner crosses the line
+after                  = 7 s                 # and ends this long after it
+camera                 = outside
+
+# Passes
+[pass]
+weight                 = 5                   # how soon it is picked for the reel: 0 = never, higher = first
+before                 = 5 s                 # the clip starts this long before the event
+after                  = 5 s                 # and ends this long after it
+camera                 = outside             # used when the [camera mix] is all 0
+not in the first       = 0 s                 # no passes this long after the green light
+tv while side by side  = yes                 # on board you cannot see a car beside you: the TV camera shows that part
+side by side along     = 5 m                 # side by side = no further apart than this along the track
+side by side across    = 15 m                # and than this across it
+
+# Contacts between cars
+[contact]
+weight                 = 8                   # how soon it is picked for the reel: 0 = never, higher = first
+before                 = 5 s                 # the clip starts this long before the event
+after                  = 5 s                 # and ends this long after it
+camera                 = car behind          # used when the [camera mix] is all 0
+
+# Contacts with a wall
+[wall]
+weight                 = 4                   # how soon it is picked for the reel: 0 = never, higher = first
+before                 = 5 s                 # the clip starts this long before the event
+after                  = 5 s                 # and ends this long after it
+camera                 = outside             # used when the [camera mix] is all 0
+
+# Lost wheels
+[wheel off]
+weight                 = 3                   # how soon it is picked for the reel: 0 = never, higher = first
+before                 = 5 s                 # the clip starts this long before the event
+after                  = 5 s                 # and ends this long after it
+camera                 = outside             # used when the [camera mix] is all 0
+
+# Cars off the track
+[off track]
+weight                 = 0                   # how soon it is picked for the reel: 0 = never, higher = first
+before                 = 5 s                 # the clip starts this long before the event
+after                  = 5 s                 # and ends this long after it
+camera                 = outside             # used when the [camera mix] is all 0
+
+# Pit stops
+[pit stop]
+weight                 = 1                   # how soon it is picked for the reel: 0 = never, higher = first
+two clips              = yes                 # one clip until the car stops, one as it rejoins; no = one clip round the pit entry
+stop before            = 5 s                 # first clip: from this long before the car stops, until it stops
+stop camera            = on board
+rejoin before          = 5 s                 # second clip: from this long before the car leaves the pit lane
+rejoin after           = 5 s                 # until this long after
+rejoin camera          = outside
+before                 = 5 s                 # only with two clips = no
+after                  = 5 s                 # only with two clips = no
+camera                 = outside             # only with two clips = no
+
+# Everything else in the Events list, when you play it or tick it
+[other events]
+before                 = 5 s
+after                  = 5 s
+camera                 = outside

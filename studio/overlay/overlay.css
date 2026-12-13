@@ -8,6 +8,12 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 .el .dim{opacity:.62}
 .el .acc{color:var(--acc)}
 .chip{border:1px solid currentColor;border-radius:.25em;padding:.02em .35em;font-size:.82em;opacity:.8}
+.el .in.logo{padding:0}.logo img{width:100%;height:100%;display:block;border-radius:inherit;pointer-events:none}
+.el .in.say{justify-content:flex-start;align-items:stretch;white-space:normal;padding:0 .7em 0 0;gap:.6em}
+.say>i{flex:none;width:6px;border-radius:3px 0 0 3px}
+.say>div{align-self:center;line-height:1.2;overflow-wrap:anywhere}.say b{font-weight:700}
+.say em{display:block;font-size:.8em;opacity:.85;margin-top:.15em}
+.say u{text-decoration:none;font-style:normal;font-weight:700;font-size:.72em;border:1px solid currentColor;border-radius:.2em;padding:0 .3em;margin-right:.5em;opacity:.85}
 /* tower */
 .tw{position:absolute;inset:0}
 .tr{position:absolute;left:0;right:0;display:flex;align-items:center;border-bottom:1px solid rgba(255,255,255,.12);box-sizing:border-box;transition:top .45s ease}
@@ -28,6 +34,8 @@ body.edit .el{cursor:move;outline:1px dashed rgba(255,255,255,.22)}
 body.edit .el.hid{opacity:.35}
 body.edit .el.lock{cursor:default}
 body.edit .el.sel{outline:none}
+.x{display:none;position:absolute;right:10px;top:10px;z-index:9;width:28px;height:28px;border-radius:50%;background:#e5484d;color:#fff;font:700 24px/26px 'Segoe UI';text-align:center;cursor:pointer;box-shadow:0 0 0 2px rgba(0,0,0,.45)}
+body.edit .el:hover>.x,body.edit .el.sel>.x{display:block}
 .box{position:absolute;box-sizing:border-box;border:2px solid #2f9bff;pointer-events:none}
 .h{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #2f9bff;border-radius:3px;box-sizing:border-box;pointer-events:auto}
 .tag{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;background:#2f9bff;color:#fff;font:600 18px 'Segoe UI';padding:2px 8px;border-radius:4px;white-space:nowrap}
@@ -37,7 +45,7 @@ body.edit #stage{outline:2px solid #3b414c}
 .el .in.card{flex-direction:column;align-items:stretch;justify-content:space-evenly;padding:.3em .7em;gap:.2em}
 .card .ttl{display:flex;align-items:center;gap:.5em;border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:.25em}
 .card .ttl>i{width:5px;height:1.2em;border-radius:2px}
-.card .row{display:flex;align-items:center;gap:1.1em}
+.card .row{display:flex;align-items:center;gap:.8em}
 .card .big{display:flex;align-items:baseline;gap:.25em;min-width:3em}.card .big b{font-size:2.2em;line-height:1}.card .big:nth-child(2){min-width:2.2em}
 .card small,.card em{opacity:.62;font-style:normal;font-size:.8em}
 .card .col{display:flex;flex-direction:column;gap:.15em}.card .col.w{flex:1}.card .col.w span{display:flex;align-items:center;gap:.4em;font-size:.85em}
@@ -46,3 +54,6 @@ body.edit #stage{outline:2px solid #3b414c}
 .log div{display:flex;align-items:center;gap:.6em;padding:0 .6em;box-sizing:border-box;border-bottom:1px solid rgba(255,255,255,.1);overflow:hidden}
 .el svg.dmg{position:static;width:auto;height:1.35em;display:inline-block;vertical-align:middle;overflow:visible}
 .card svg.dmg{height:3.5em;flex:none}
+.bdg{display:inline-block;border-radius:.22em;padding:.12em .4em;margin-right:.45em;color:#fff;font-size:.66em;font-weight:700;line-height:1.15;vertical-align:.12em;text-shadow:0 0 2px rgba(0,0,0,.5)}
+.tr.cls{background:rgba(255,255,255,.07);padding-left:.5em}.tr.cls .bdg{font-size:.78em}
+.card .ttl .bdg{margin-left:.5em;vertical-align:middle}

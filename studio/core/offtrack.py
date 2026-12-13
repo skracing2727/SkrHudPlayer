@@ -4,7 +4,12 @@ road edges from the track's own AIW file. The wheel positions on the car are
 ASSUMED (WHEELBASE, WIDTH below): neither file gives them.
 
 Not counted: the pit lane, before the green, after the car's finish."""
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
+
+import pitstops
 
 WHEELBASE, WIDTH = 2.6, 1.6     # m, assumed: a GT car's wheel centres
 MIN_T = 0.3                     # s: shorter is noise of 10 positions a second
@@ -40,8 +45,8 @@ def _side(px, pz, road):
 def car(race, road, cid):
     """t, metres the LEAST far wheel is past the edge, side, for one car."""
     tr, dr = race['raw']['track'][cid], race['raw']['drive'][cid]
-    t, x, z = np.array(tr, float).T
-    yaw = np.array([d[4] for d in dr]) + np.pi
+    t, x, z = (tr.col(k).astype(float) for k in range(3))
+    yaw = dr.col(4).astype(float) + np.pi
     mid, side = _side(x, z, road)
     i = np.flatnonzero(mid > 0)              # all 4 wheels past the edge needs the middle past it
     out = np.full(len(t), -1.0)
@@ -72,22 +77,18 @@ def find(race, tmap):
     lead = max((x[1] for rows in r['cross'].values() for x in rows if x[2] == 0), default=0)
     flag = min((x[0] for rows in r['cross'].values() for x in rows if x[2] == 0 and x[1] == lead), default=race['length'])
     out = []
-    for cid in r['track']:
-        if race['roster'].get(cid, {}).get('safetyCar') or cid not in race['roster'] or len(r['track'][cid]) < 10:
-            continue
-        t, m, side = car(race, road, cid)
+    ids = [c for c in r['track'] if c in race['roster'] and not race['roster'][c].get('safetyCar') and len(r['track'][c]) >= 10]
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        cars = list(pool.map(lambda c: car(race, road, c), ids))
+    for cid, (t, m, side) in zip(ids, cars):
         end = next((x[0] for x in r['cross'].get(cid, ()) if x[2] == 0 and x[0] >= flag), race['length'] if not done else max(done))
         ok = (m > 0) & (t > green) & (t < end)
         if len(pit) > 1 and ok.any():
             i = np.flatnonzero(ok)
-            xy = np.array(r['track'][cid], float)[i, 1:3]
-            inlane, _ = _side(xy[:, 0], xy[:, 1], pit)
+            inlane, _ = _side(*(r['track'][cid].col(k).astype(float)[i] for k in (1, 2)), pit)
             ok[i[inlane < 3.0]] = False         # and the tarmac where it joins the road
-        v = 0
-        pits = sorted((tt, vv) for tt, c, vv, _ in r['pit'] if c == cid)
-        for n, (tt, vv) in enumerate(pits):
-            if vv in (2, 3, 4):
-                ok[(t >= tt) & (t < (pits[n + 1][0] if n + 1 < len(pits) else 1e9))] = False
+        for a, b in pitstops.lane(race).get(cid, ()):
+            ok[(t >= a) & (t < b)] = False
         runs = []
         for i in np.flatnonzero(ok):
             if runs and t[i] - runs[-1][1] <= JOIN:

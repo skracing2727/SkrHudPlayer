@@ -1,9 +1,11 @@
 """SKR Studio: the new exe's window (Qt). Early shell: open a replay, see
 what the checked records give. Run: python app/main.py [replay.Vcr]"""
 import html
+import ctypes
 import json
 import os
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,29 +13,39 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'core'))
 # Where settings and race data live: next to the exe when built, else the project folder.
 DATA = (os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QPainterPath
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QPainterPath, QIcon
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (QApplication, QSlider, QCheckBox, QLineEdit, QToolButton, QMenu, QDoubleSpinBox, QInputDialog, QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
-                               QLabel, QMainWindow, QPlainTextEdit, QPushButton, QTableWidget,
+                               QLabel, QMainWindow, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QMessageBox)
 
+import comments
+import directing
 import findrf2
 import offtrack
+import racecache
+import radar
 import raceread
+import reel
 import rf2
+import filming
 sys.path.insert(0, HERE)
+import direction_tab
+import filming_tab
+import script_tab
+import tips
 import overlay_tab                     # before QApplication: Qt's web view needs that
 
-VERSION = '2026.12.12.7'
+VERSION = '2026.12.13.1'
 CORNERS = os.path.join(DATA, 'corners.json')
 CAMFILE = os.path.join(DATA, 'cameras.json')
 SETTINGS = os.path.join(DATA, 'settings.json')
-LOOP_BEFORE, LOOP_AFTER = 5.0, 5.0     # s around the event
 CHECKS = os.path.join(DATA, 'checks')
 
 STYLE = """
 QWidget { background: #1b1e24; color: #e6e8ec; font-family: 'Segoe UI'; font-size: 10pt; }
+QToolTip { background: #f4f6fa; color: #14171d; border: 1px solid #6cb6ff; padding: 7px; font-size: 11pt; }
 QPushButton { background: #2c313a; border: 1px solid #3b414c; border-radius: 6px; padding: 7px 16px; }
 QPushButton:hover { background: #363c47; }
 QPushButton:disabled { color: #6b7280; }
@@ -47,12 +59,13 @@ QCheckBox::indicator { width: 16px; height: 16px; }
 QSplitter::handle { background: #2c313a; }
 """
 
-COLS = [('', 40), ('Reel', 44), ('Race time', 72), ('Lap', 38), ('What', 82), ('Event', 400), ('Checked', 74),
+COLS = [('', 40), ('Reel', 44), ('Race time', 72), ('Lap', 38), ('What', 82), ('Event', 400), ('Card', 420), ('Checked', 74),
         ('Your verdict', 90), ('', 176), ('Raw record', 120), ('ET', 62)]
 C = {n: i for i, (n, _) in enumerate(COLS)}
+SEEN_FROM_BEHIND = 80       # m: further ahead, a car is too small in the view from the car behind
 C['Loop'] = 0
 C['Pick'] = 1
-C['buttons'] = 8
+C['buttons'] = 9
 # Camera choices per event (saved with its clip).
 CAMS = [('outside', 'Outside (TV cameras)'),
         ('onboard', 'On board the car, looking forward'),
@@ -66,10 +79,10 @@ KINDS = ['lights', 'start', 'first lap', 'pass', 'contact', 'wall', 'wheel off',
 PLAY_OFF = 'QPushButton { padding: 0; font-size: 10pt; color: #2ed573; }'
 PLAY_ON = 'QPushButton { padding: 0; font-size: 10pt; color: #111; background: #f6c343; border-color: #f6c343; }'
 
-KIND_ICON = {'first lap': '\U0001F3C1', 'lights': '\U0001F6A6', 'start': '\U0001F3C1', 'pass': '\u21C5', 'contact': '\U0001F4A5',
+KIND_ICON = {'moment': '\U0001F3AC', 'first lap': '\U0001F3C1', 'lights': '\U0001F6A6', 'start': '\U0001F3C1', 'pass': '\u21C5', 'contact': '\U0001F4A5',
              'wall': '\U0001F9F1', 'wheel off': '\u2699', 'wheel back': '\u21BA', 'pit stop': '\U0001F527', 'off track': '\U0001F33F'}
 
-KIND_COLOR = {'off track': '#f6c343', 'contact': '#ff9f43', 'wall': '#ee5253', 'wheel off': '#ff4757', 'wheel back': '#7bed9f',
+KIND_COLOR = {'moment': '#ffffff', 'off track': '#f6c343', 'contact': '#ff9f43', 'wall': '#ee5253', 'wheel off': '#ff4757', 'wheel back': '#7bed9f',
               'pit stop': '#48dbfb', 'pass': '#a29bfe', 'start': '#2ed573', 'lights': '#ff6b6b'}
 
 
@@ -128,10 +141,8 @@ class Loader(QThread):
     def run(self):
         try:
             t = time.time()
-            race = raceread.read(self.path, progress=lambda n: self.note.emit('read %d MB' % (n >> 20)))
-            findrf2.find(self.path, self.search.emit)    # here, not in the window: the last resort is slow
-            race['tmap'] = raceread.track_map(race)
-            race['off'] = offtrack.find(race, race['tmap'])
+            race = racecache.load(self.path, progress=lambda n: self.note.emit('read %d %%' % round(100 * n)),
+                                  ready=lambda: findrf2.find(self.path, self.search.emit))    # here, not in the window: the last resort is slow
             ev = raceread.events(race)
             self.done.emit(race, ev, time.time() - t)
         except Exception as e:
@@ -144,6 +155,7 @@ class Main(QMainWindow):
         self.setWindowTitle('SKR Studio %s' % VERSION)
         self.resize(1250, 780)
         self.race, self.events, self.loader, self.verdicts = None, [], None, {}
+        self.open_styles()
         root = QWidget()
         lay = QVBoxLayout(root)
         top = QHBoxLayout()
@@ -151,13 +163,12 @@ class Main(QMainWindow):
         self.open_btn.clicked.connect(self.pick)
         self.title = QLabel('No race open')
         self.title.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        self.unproven = QCheckBox('Show not-yet-watched (rear wheels, off track)')
+        self.unproven = QCheckBox('Show not-yet-watched (rear wheels)')
         self.unproven.setChecked(True)
         self.unproven.toggled.connect(self.fill)
         top.addWidget(self.open_btn)
         top.addSpacing(12)
         top.addWidget(self.title, 1)
-        top.addWidget(self.unproven)
         lay.addLayout(top)
         self.banner = QLabel('')             # over every tab: Studio and rF2 have different replays
         self.banner.setTextFormat(Qt.RichText)
@@ -194,10 +205,13 @@ class Main(QMainWindow):
         self.count = QLabel('')
         flt.addWidget(self.search, 1)
         flt.addWidget(self.show_hidden)
-        flt.addWidget(self.count)
-        lay.addLayout(flt)
+        flt.addWidget(self.unproven)
+        self.clear_btn = QPushButton('Clear reel')
+        self.clear_btn.setToolTip('Untick every event in the Reel column (asks first)')
+        self.clear_btn.clicked.connect(self.clear_picks)
+        top.addWidget(self.count)
+        top.addWidget(self.clear_btn)
         chips.addStretch(1)
-        lay.addLayout(chips)
 
         self.tabs = QTabWidget()
         # Column order. Loop marks the looping row; Before/After are the
@@ -212,7 +226,9 @@ class Main(QMainWindow):
         h.setSectionResizeMode(QHeaderView.Interactive)     # every column: drag the edge
         h.setStretchLastSection(False)
         widths = [c[1] for c in COLS]
-        saved = load_settings().get('columns6') or []
+        saved = load_settings().get('columns7') or []
+        if not saved and load_settings().get('columns6'):       # from before there was a Card column
+            saved = load_settings()['columns6'][:C['Card']] + [COLS[C['Card']][1]] + load_settings()['columns6'][C['Card']:]
         for i, w in enumerate(widths):
             self.table.setColumnWidth(i, saved[i] if i < len(saved) and saved[i] > 10 else w)
         h.setSectionResizeMode(C['Event'], QHeaderView.Stretch)   # takes the spare width: no sideways scroll
@@ -222,18 +238,38 @@ class Main(QMainWindow):
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setWordWrap(False)
         h.sectionResized.connect(self.columns_changed)
-        self.tabs.addTab(self.table, 'Events')
+        self.events_page = QWidget()            # the filter is part of the list: under the tab bar, with it
+        ep = QVBoxLayout(self.events_page)
+        ep.setContentsMargins(6, 8, 6, 0)
+        ep.addLayout(flt)
+        ep.addLayout(chips)
+        ep.addWidget(self.table, 1)
+        self.tabs.addTab(self.events_page, 'Events')
+        self.tabs.currentChanged.connect(lambda i: self.show_cards() if self.tabs.widget(i) is self.events_page else None)
         self.frame = FocusFrame(self.table.viewport())
         self.table.verticalScrollBar().valueChanged.connect(self.place_frame)
         h.sectionResized.connect(self.place_frame)
         self.tabs.addTab(self.build_cameras_tab(), 'Cameras')
         self.tabs.addTab(self.build_corners_tab(), 'Corners')
         self.tabs.addTab(self.build_rules_tab(), 'Auto highlights')
+        self.dir_tab = direction_tab.DirectionTab(self)
+        self.script_tab = script_tab.ScriptTab(self, DATA)
+        self.tabs.addTab(self.script_tab, 'Scripted highlights')
+        self.tabs.addTab(self.dir_tab, 'Rules')
+        self.film_tab = filming_tab.FilmingTab(self)
+        self.tabs.addTab(self.film_tab, 'Filming style')
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.overlay = overlay_tab.OverlayTab(DATA, load_settings, save_settings, self.say)
+        self.overlay.turned = self.map_turned
+        self.overlay.clip = lambda: (self.loop or {}).get('play')
         self.tabs.addTab(self.overlay, 'Overlay')
+        self.build_video_row()
         self.tabs.addTab(self.log, 'Log')
+        self.arrange_tabs()
+        self.listed = ''
+        self.tabs.currentChanged.connect(lambda *_: self.show_filter())
+        self.show_filter()
         lay.addWidget(self.tabs, 1)
         bar = QHBoxLayout()
         self.rf2 = QLabel('rF2: …')
@@ -243,17 +279,32 @@ class Main(QMainWindow):
         self.pause_btn.clicked.connect(self.stop_loop)
         self.loop = None                  # dict(a, b, e, shots, stage) while looping
         bar.addWidget(self.rf2, 1)
-        for label, mode, tip in (('\u25b6 Play picked', 'picked', 'Play the events ticked in the Reel column, top to bottom'),
+        for label, mode, tip in (('\u25b6 Play video', 'picked', 'Play the events ticked in the Reel column, top to bottom, and show the Overlay tab'),
                                  ('\u25b6 Play all', 'all', 'Play every event in the list as it is filtered, top to bottom'),
                                  ('\u25b6 Play all from selected', 'from', 'Play the list from the selected event down')):
             b = QPushButton(label)
             b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, m=mode: self.play_reel(m))
+            b.clicked.connect((lambda *_: self.play_picked()) if mode == 'picked' else (lambda _=False, m=mode: self.play_reel(m)))
             bar.addWidget(b)
             if mode != 'picked':
                 self.list_play_btns = getattr(self, 'list_play_btns', []) + [b]
-        self.tabs.currentChanged.connect(lambda i: [b.setVisible(self.tabs.tabText(i) not in ('Auto highlights', 'Overlay'))
+        self.tabs.currentChanged.connect(lambda i: [b.setVisible(self.tabs.tabText(i) not in ('Auto highlights', 'Scripted highlights', 'Overlay'))
                                                     for b in self.list_play_btns])
+        self.merge_box = QCheckBox('Merge overlapping, cars within')
+        self.merge_box.setChecked(self.film['highlights', 'merge overlapping'])
+        self.merge_m = QSpinBox()
+        self.merge_m.setRange(5, 2000)
+        self.merge_m.setSuffix(' m')
+        self.merge_m.setValue(round(self.film['highlights', 'merge distance']))
+        self.merge_m.setEnabled(self.merge_box.isChecked())
+        for x in (self.merge_box, self.merge_m):
+            x.setToolTip('Events whose clips overlap in time, with the same car or cars this close on track,\n'
+                         'play as one clip instead of going back for each. The camera moves from one to the next.\n'
+                         'Each event gets its own turn on screen; where they are too close in time, the replay goes back for the next one.\n'
+                         'The first lap and copies always stay on their own.')
+            bar.addWidget(x)
+        self.merge_box.toggled.connect(self.merge_changed)
+        self.merge_m.valueChanged.connect(self.merge_changed)
         self.reel_lbl = QLabel('')
         self.reel_lbl.setStyleSheet('color:#f6c343; font-weight:600;')
         bar.addWidget(self.reel_lbl)
@@ -268,7 +319,101 @@ class Main(QMainWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
         self.setCentralWidget(root)
+        self.explain()
+        self.show_rules()
+        self.film_tab.refresh()
         self.say('SKR Studio %s. Only checked records are read; see core/raceread.py.' % VERSION)
+
+    def arrange_tabs(self):
+        """Tabs can be dragged to another place; the order is kept."""
+        bar = self.tabs.tabBar()
+        names = lambda: [self.tabs.tabText(i) for i in range(self.tabs.count())]
+        usual = names()
+
+        def order(want):
+            for n in reversed([x for x in want if x in usual]):     # a tab that is new since then stays after these
+                bar.moveTab(names().index(n), 0)
+        order(load_settings().get('tabs') or [])
+        self.tabs.setCurrentIndex(0)
+        self.tabs.setMovable(True)
+        bar.tabMoved.connect(lambda *_: save_settings(tabs=names()))
+        bar.setContextMenuPolicy(Qt.CustomContextMenu)
+
+        def menu(pos):
+            m = QMenu(self)
+            m.addAction('Tabs in the usual order', lambda: order(usual))
+            m.exec(bar.mapToGlobal(pos))
+        bar.customContextMenuRequested.connect(menu)
+
+    def show_filter(self):
+        """The count on the top line: of the list too, on the Events tab."""
+        on = self.tabs.currentWidget() is self.events_page
+        self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.count.setText((self.listed if on else '') + '%d in the reel' % len(self.picks()) if self.race else '')
+        if self.tabs.currentWidget() is self.overlay:       # also when the reel changes while this tab is open
+            self.show_video()
+
+    def build_video_row(self):
+        """Over the overlay: the video that is ready, and the buttons to play it."""
+        box = QWidget()
+        box.setObjectName('video')
+        box.setStyleSheet('#video { background:#20303a; border:1px solid #2f6f86; border-radius:6px; }')
+        h = QHBoxLayout(box)
+        h.setContentsMargins(10, 6, 10, 6)
+        self.video_lbl = QLabel('')
+        self.video_lbl.setTextFormat(Qt.PlainText)
+        self.video_lbl.setStyleSheet('background:transparent; font-size:11pt')
+        h.addWidget(self.video_lbl, 1)
+        self.video_btn = QPushButton('\u25b6 Play video')
+        self.video_btn.setToolTip('Plays every clip of your video in rF2, from the first to the last, with this overlay in OBS. Start recording in OBS first if you want to keep it.')
+        self.video_btn.setStyleSheet('QPushButton { font-weight:bold; padding:7px 22px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#6b7280; }')
+        self.video_btn.clicked.connect(lambda *_: self.play_picked())
+        self.video_stop = QPushButton('\u25a0 Stop')
+        self.video_stop.setToolTip('Stops the video and pauses rF2.')
+        self.video_stop.clicked.connect(lambda *_: self.stop_loop())
+        h.addWidget(self.video_btn)
+        h.addWidget(self.video_stop)
+        self.overlay.layout().insertWidget(0, box)
+        self.tabs.currentChanged.connect(lambda i: self.show_video() if self.tabs.widget(i) is self.overlay else None)
+
+    def show_video(self):
+        n = [e for e in self.events if _key(e) in self.picks() and _key(e) not in self.hidden()] if self.race else []
+        if n:
+            s = sum(b - a for a, b, _ in self.plan([(e, self.picks()[_key(e)]) for e in n], False))
+            self.video_lbl.setText('Your video: %d events, %d:%02d minutes. Check the layout below, then play it.' % (len(n), s // 60, s % 60))
+        else:
+            self.video_lbl.setText('No video yet: use a script, pick a reel in Auto highlights, or tick events.' if self.race else 'Open a replay first.')
+        self.video_btn.setEnabled(bool(n))
+
+    def explain(self):
+        """A pop-up that says what it does, on everything (app/tips.py has the texts)."""
+        for i in range(self.tabs.count()):
+            self.tabs.setTabToolTip(i, '<qt><b>%s</b><br>%s<br><i>Drag to move this tab. Right-click: the usual order.</i></qt>' % (self.tabs.tabText(i), tips.TABS.get(self.tabs.tabText(i), '')))
+        for n, c in C.items():
+            if n in tips.COLUMNS:
+                self.table.horizontalHeaderItem(c).setToolTip('<qt>%s</qt>' % tips.COLUMNS[n])
+        for x, t in ((self.search, 'Type a driver\'s name or a word: the list shows only events with it.'),
+                     (self.log, tips.TABS['Log']), (self.cam_car, 'The car that the "Try" buttons show.'),
+                     (self.corner_text, 'The corners of this track, one per line. You can change the names.'),
+                     (self.r_min, 'How long the video should be. The rules stop choosing when it is full.'),
+                     (self.r_lap, 'How much of the first lap is shown, in seconds from the green light.'),
+                     (self.r_p1s, 'How long the camera stays on the leader before it goes to the closest battle.'),
+                     (self.r_gap, 'Two cars count as a battle when they are this close at a sector line.'),
+                     (self.r_top, 'Only battles among these places are looked at.'),
+                     (self.r_nopass, 'In the first seconds everybody passes everybody. Passes before this time are not chosen.'),
+                     (self.r_mode, 'What the ticked drivers below get: more chance to be chosen, or only their events.'),
+                     (self.r_boost, 'How much more the events of the ticked drivers count.')):
+            tips.put(x, t)
+        for k, s in self.r_w.items():
+            tips.put(s, 'How much a "%s" counts. 0 = never in the video, 10 = chosen first.' % k)
+        for k, s in self.r_c.items():
+            tips.put(s, 'How often this camera is used, compared with the others. 0 = never. All at 0 = the usual camera of each event.')
+        tips.sweep(self)
+
+    def play_picked(self):
+        self.play_reel('picked')
+        if self.reel:                        # it started: watch it there
+            self.tabs.setCurrentWidget(self.overlay)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -276,6 +421,8 @@ class Main(QMainWindow):
             QTimer.singleShot(0, self.place_frame)
 
     def say(self, s):
+        if threading.current_thread() is not threading.main_thread():
+            return                           # a rule set asking for a plan: not news
         self.log.appendPlainText('%s  %s' % (time.strftime('%H:%M:%S'), s))
 
     def pick(self):
@@ -313,9 +460,11 @@ class Main(QMainWindow):
         if fl:
             ev.insert(next((n for n, e in enumerate(ev) if e['t'] > fl['t']), len(ev)), fl)
         self.fill_rule_cars()
-        self.events = self.with_copies(ev)
+        self.script_tab.race_opened()
+        self.place_moments()
         self.render_auto(self.rules()['minutes'] * 60)
-        self.overlay.set_race(race, self.events, self.tmap, lambda e: (self.verdicts.get(_key(e)) or {}).get('verdict'))
+        self.overlay.set_race(race, self.events, self.tmap, lambda e: (self.verdicts.get(_key(e)) or {}).get('verdict'),
+                              words=self.all_words, corner=lambda e: self.corner_at(e.get('dist')) if self.use_corners.isChecked() else '', key=_key)
         name = os.path.splitext(os.path.basename(race['path']))[0]
         remember_length(name, race['length'])
         self.title.setText('%s  ·  %s  ·  %d cars' % (name, race['track'], len(race['roster'])))
@@ -333,7 +482,8 @@ class Main(QMainWindow):
                 and (e['kind'] in kinds or e['kind'] not in KINDS)
                 and (not q or q in e['text'].lower() or q in e['kind'])
                 and (self.show_hidden.isChecked() or _key(e) not in hidden)]
-        self.count.setText('%d of %d events  ·  %d in the reel' % (len(rows), len(self.events), len(self.picks())))
+        self.listed = '%d of %d events  ·  ' % (len(rows), len(self.events))
+        self.show_filter()
         self.rows = rows
         self.row_ev = []
         for e in rows:
@@ -420,9 +570,54 @@ class Main(QMainWindow):
                     if it:
                         it.setForeground(QColor('#5c6370'))
             self.table.setCellWidget(i, C['buttons'], cell)
+        self.show_cards()
+        tips.sweep(self.table)
         if self.loop:
             self.mark_loop(self.loop['e'])
         QTimer.singleShot(0, self.place_frame)
+
+
+def _card(self, e, by, o):
+    """(text, whose) of the comment card at this event, as overlay.js chooses it."""
+    x = by.get((round(e['t'], 2), e['kind'], e['car'], e.get('other')))
+    if not x:
+        return '', 'No card at this event. Open the event (double-click) to write one.'
+    if x['own']:
+        base = _key({k: v for k, v in e.items() if k != 'copy'})
+        return x['own'] + ('  /  ' + x['alt'] if x['alt'] else ''), 'Your own comment' if base in self.words() else 'Written by the script or the rules'
+    if o.get('only') or not (o.get('kinds') or {}).get(e['kind'], True):
+        return '', 'The overlay shows no card for this kind of event (Overlay tab, comment bar)'
+    if o.get('jokes') and x['joke'] and x['roll'] < o.get('share', 0):
+        j = x['joke']
+        langs = [c for c in j if c != 'en']
+        code = '' if o.get('lang') == 'none' else (langs[x['pick'] % len(langs)] if langs else '') if o.get('lang') == 'random' else o.get('lang')
+        return j['en'] + ('  /  ' + j[code] if j.get(code) else ''), 'A joke'
+    return x['say'], 'Studio\'s own line'
+
+
+CARD_COLOR = {'Your own comment': '#2ed573', 'Written by the script or the rules': '#6cb6ff', 'A joke': '#f6c343'}
+
+
+def _show_cards(self):
+    """The Card column: what the comment card says at each event in the list."""
+    el = getattr(self.overlay, 'layout_d', dict(elements={}))['elements'].get('comment') or {}
+    on = bool(el.get('on'))
+    self.table.horizontalHeaderItem(C['Card']).setText('Card' if on else 'Card (switched off in the overlay)')
+    by = {}
+    for x in getattr(self.overlay, 'cards', None) or ():
+        if not x['told']:
+            by[x['t'], x['kind'], x['car'], x['other']] = x
+    for i, e in enumerate(getattr(self, 'row_ev', ())):
+        if e is None:
+            continue
+        text, whose = self.card(e, by, el.get('opts') or {})
+        it = QTableWidgetItem(text or '\u2014')
+        it.setToolTip(html.escape(text) + ('<br>' if text else '') + '<i>' + html.escape(whose) + '</i>')
+        it.setForeground(QColor(CARD_COLOR.get(whose, '#9aa3b2') if text and on else '#5c6370'))
+        self.table.setItem(i, C['Card'], it)
+
+
+Main.card, Main.show_cards = _card, _show_cards
 
 
 def _key(e):
@@ -464,7 +659,7 @@ def _duplicate(self, e):
     lst.append(dict(of=of, n=n, clock=e['clock'], kind=e['kind'], text=e['text']))
     with open(self.dfile(), 'w', encoding='utf-8') as f:
         json.dump(lst, f, ensure_ascii=False, indent=1)
-    self.events = self.with_copies(self.base_events)
+    self.place_moments()
     self.say('copy %d of %s %s made' % (n, e['clock'], e['kind']))
     bar = self.table.verticalScrollBar().value()
     self.fill()
@@ -480,7 +675,7 @@ def _delete_copy(self, e):
         json.dump(lst, f, ensure_ascii=False, indent=1)
     if self.loop and self.loop['e'] is e:
         self.stop_loop()
-    self.events = self.with_copies(self.base_events)
+    self.place_moments()
     self.say('copy %d of %s %s deleted' % (e['copy'], e['clock'], e['kind']))
     bar = self.table.verticalScrollBar().value()
     self.fill()
@@ -560,6 +755,7 @@ Main.warn_replay = _warn_replay
 
 
 def _rf2_tick(self):
+    self.style_tick()
     st = rf2.status()
     self.warn_replay(st)
     if not st.get('live'):
@@ -612,10 +808,43 @@ def _loops(self):
     return self._loops_d
 
 
-def _clip(self, e):
+def _wfile(self):
+    return self.vfile()[:-5] + '.comments.json'
+
+
+def _words(self):
+    """{event key: dict(text, alt)}: your own comments for this race."""
+    if getattr(self, '_words_for', None) != self.race['path']:
+        try:
+            with open(self.wfile(), encoding='utf-8') as f:
+                self._words_d = json.load(f)
+        except Exception:
+            self._words_d = {}
+        self._words_for = self.race['path']
+    return self._words_d
+
+
+def _own_camera(self, e):
+    """The camera you chose on this event, or None. Clips saved before the
+    'cam_set' mark count as chosen only if theirs is not the usual camera."""
     v = self.loops().get(_key(e)) or {}
-    return dict(before=v.get('before', LOOP_BEFORE), after=v.get('after', e.get('dur', LOOP_AFTER)),
-                camera=v.get('camera', 'behind' if e['kind'] == 'contact' else 'outside'))
+    usual = 'behind' if e['kind'] == 'contact' else 'outside'
+    return v.get('camera') if v.get('cam_set', v.get('camera') != usual) else None
+
+
+def _clip(self, e, pick=None):
+    """dict(before, after, camera, film): your own choice on the event, else the
+    direction's (pick, or the one saved with the Reel tick), else the style's."""
+    v = self.loops().get(_key(e)) or {}
+    p = (self.picks().get(_key(e)) or {}) if pick is None else pick
+    f = lambda k: self.film[e['kind'] if (e['kind'], k) in filming.KNOWN else 'other events', k]
+    if e['kind'] == 'first lap':
+        after = min(e['dur'], f('length') or e['dur'])
+    else:
+        after = e.get('dur', f('after'))
+    cam = self.own_camera(e) or p.get('cam') or f('camera')
+    before, after = v.get('before', p.get('before', f('before'))), v.get('after', p.get('after', after))
+    return dict(before=before, after=max(after, reel.LEAST - before), camera=cam, film=p.get('film'))
 
 
 def _loop_times(self, e):
@@ -623,10 +852,30 @@ def _loop_times(self, e):
     return c['before'], c['after']
 
 
-def _shots(self, e, clip):
+def _shots(self, e, clip, start=None, end=None):
+    """The cameras of this event's clip, or of its turn from start to end. On
+    board, a car alongside is out of view: while the two cars of a pass are
+    side by side the TV camera shows them, unless you chose the camera on this
+    event yourself. No view is shorter than reel.LEAST."""
+    if e.get('part'):
+        return [(start,) + tuple(x[1:]) for x in self.plain_shots(e, dict(before=e['t'] - start, after=0, camera=e['part_cam']))[:1]]
+    out = self.plain_shots(e, clip)
+    start = out[0][0] if start is None else start
+    end = e['t'] + clip['after'] if end is None else end
+    car = e['car'] if clip.get('film') is None else clip['film']
+    tv = self.view_for('outside', car)
+    if e['kind'] == 'pass' and self.film['pass', 'tv while side by side'] and e['other'] is not None and not self.own_camera(e) and any(x[2] != tv for x in out):
+        span = radar.beside(self.race, e['car'], e['other'], start, end)
+        if span:
+            out = radar.tv_while_beside(out, span, car, tv, start, end, reel.LEAST)
+    return reel.steady(out, end)
+
+
+def _plain_shots(self, e, clip):
     """[(from time, car slot, rF2 camera type)] for this event's clip."""
     a = e['t'] - clip['before']
-    car = e['car']
+    film = clip.get('film')
+    car = e['car'] if film is None else film
     cam = clip['camera']
     fwd = lambda s: self.view_for('forward', s)
     if e['kind'] == 'first lap':
@@ -638,11 +887,11 @@ def _shots(self, e, clip):
     if cam == 'pass_behind' and e['kind'] == 'pass' and e['other'] is not None:
         # before the pass the passer is the car behind; from the pass on, the passed car
         return [(a, car, fwd(car)), (e['t'], e['other'], fwd(e['other']))]
-    if cam in ('behind', 'pass_behind') and e.get('hitter') is not None:
+    if cam in ('behind', 'pass_behind') and e.get('hitter') is not None and film is None:
         # a rear-end contact: the car behind is the one that hit (its front
         # on the other's rear, from the contact record itself)
         return [(a, e['hitter'], fwd(e['hitter']))]
-    if cam == 'behind' and e['kind'] == 'contact' and car is not None and e['other'] is not None:
+    if cam == 'behind' and e['kind'] == 'contact' and film is None and car is not None and e['other'] is not None:
         # the two cars in the contact: whichever is further back in rF2's running order
         order = _order_at(self.race, e['t'])
         if car in order and e['other'] in order:
@@ -650,26 +899,32 @@ def _shots(self, e, clip):
             return [(a, b, fwd(b))]
     if cam in ('behind', 'pass_behind') and car is not None:
         b = raceread.behind(self.race, car, a)
-        if b is not None:
+        # the next car in the order can be half a lap back, or parked: then
+        # the car this is about is not in its view (yours is kept as you set it)
+        far = None if b is None or self.own_camera(e) else radar.apart(self.race, car, b, max(a, e['t']))
+        if b is not None and (far is None or far <= SEEN_FROM_BEHIND):
             return [(a, b, fwd(b))]
-        self.say('no car behind %s at %.1f s: outside camera instead' % (car, a))
     return [(a, car, self.view_for('outside', car))]
 
 
 def _options_row(self, i, e):
     """The options line under the clicked event: clip in/out and camera."""
     self.table.setSpan(i, 0, 1, self.table.columnCount())
-    self.table.setRowHeight(i, 44)
+    self.table.setRowHeight(i, 84)
     clip = self.clip(e)
     w = QWidget()
     w.setStyleSheet('QWidget { background: #262b34; } QLabel { color: #9aa3b2; }')
-    hl = QHBoxLayout(w)
-    hl.setContentsMargins(24, 4, 12, 4)
+    two = QVBoxLayout(w)
+    two.setContentsMargins(24, 4, 12, 4)
+    two.setSpacing(4)
+    hl = QHBoxLayout()
+    two.addLayout(hl)
     hl.setSpacing(8)
     spins = {}
     for n in ('before', 'after'):
         hl.addWidget(QLabel('Start' if n == 'before' else 'End'))
         sp = QDoubleSpinBox()
+        sp.setToolTip('How many seconds before the event the clip starts' if n == 'before' else 'How many seconds after the event the clip ends')
         sp.setRange(0.0, 120.0)
         sp.setSingleStep(1.0)
         sp.setDecimals(1)
@@ -698,12 +953,18 @@ def _options_row(self, i, e):
     if cb.checkedButton() is None and cb.buttons():
         cb.buttons()[0].setChecked(True)
     cb.currentData = lambda: cb.checkedButton().property('cam')
+    if self.shots(e, clip) != self.plain_shots(e, clip):
+        tv = QLabel('TV while the cars are side by side. Click a camera to use only that one.')
+        tv.setStyleSheet('color: #f6c343')
+        hl.addWidget(tv)
+        cb.buttonClicked.connect(lambda *_: tv.hide())
     hl.addStretch(1)
 
-    def save(*_):
+    def save(*_, cam=False):
         d = self.loops()
+        cam = cam or self.own_camera(e) is not None
         d[_key(e)] = dict(before=spins['before'].value(), after=spins['after'].value(),
-                          camera=cb.currentData(), clock=e['clock'], kind=e['kind'], text=e['text'])
+                          camera=cb.currentData(), cam_set=cam, clock=e['clock'], kind=e['kind'], text=e['text'])
         with open(self.lfile(), 'w', encoding='utf-8') as f:
             json.dump(d, f, ensure_ascii=False, indent=1)
         c = self.clip(e)
@@ -713,7 +974,38 @@ def _options_row(self, i, e):
             e['clock'], e['kind'], c['before'], c['after'], c['camera']))
     for sp in spins.values():
         sp.valueChanged.connect(save)
-    cb.buttonClicked.connect(save)
+    cb.buttonClicked.connect(lambda *_: save(cam=True))
+    # your own words for the overlay's comment bar
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    two.addLayout(row)
+    row.addWidget(QLabel('Comment'))
+    mine = self.words().get(_key(e)) or {}
+    told = self.picks().get(_key(e)) or {}          # the script's words, when it has some
+    boxes = {}
+    for k, hint, tip, wide in (('text', told.get('say') or comments.plain(e, self.corner_at(e.get('dist')) if self.use_corners.isChecked() else '') or 'Your own comment',
+                                'Shown in the overlay\'s comment bar at this event, instead of the usual line or a joke', 3),
+                               ('alt', told.get('say2') or 'Second line, for example in another language (optional)', 'Shown smaller, under the comment', 2)):
+        t = boxes[k] = QLineEdit(mine.get(k, ''))
+        t.setPlaceholderText(hint)
+        t.setToolTip(tip)
+        row.addWidget(t, wide)
+
+    def save_words():
+        d, new = self.words(), {k: t.text().strip() for k, t in boxes.items()}
+        if new == {k: (d.get(_key(e)) or {}).get(k, '') for k in new}:
+            return
+        if new['text']:
+            d[_key(e)] = dict(new, clock=e['clock'], kind=e['kind'])
+        else:
+            d.pop(_key(e), None)
+        with open(self.wfile(), 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        self.overlay.marked()
+        self.show_cards()
+        self.say('comment %s %s: %s' % (e['clock'], e['kind'], new['text'] or 'removed'))
+    for t in boxes.values():
+        t.editingFinished.connect(save_words)
     self.table.setCellWidget(i, 0, w)
 
 
@@ -822,37 +1114,101 @@ def _picks(self):
 def _pick_event(self, e, on):
     d, k = self.picks(), _key(e)
     if on:
-        d[k] = dict(et=round(e['t'], 2), clock=e['clock'], kind=e['kind'], text=e['text'])
+        d[k] = dict(et=round(e['t'], 2), clock=e['clock'], kind=e['kind'], text=e['text'], **(dict(moment=e) if e['kind'] == 'moment' else {}))
     else:
         d.pop(k, None)
     with open(self.pfile(), 'w', encoding='utf-8') as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
     n = len([r for r in self.row_ev if r is not None])
-    self.count.setText('%d of %d events  ·  %d in the reel' % (n, len(self.events), len(d)))
+    self.listed = '%d of %d events  ·  ' % (n, len(self.events))
+    self.show_filter()
 
 
-Main.pfile, Main.picks, Main.pick_event = _pfile, _picks, _pick_event
+def _clear_picks(self):
+    """Untick the whole Reel column, also events the filter does not show.
+    Your clips, cameras, comments and verdicts stay."""
+    n = len(self.picks())
+    if not n or QMessageBox.question(self, 'Clear reel', 'Untick all %d events in the Reel column?\n\n'
+                                     'Clip times, cameras, comments and verdicts stay.' % n) != QMessageBox.Yes:
+        return
+    self._picks_d = {}
+    with open(self.pfile(), 'w', encoding='utf-8') as f:
+        json.dump({}, f)
+    self.auto_at = None
+    self.place_moments()
+    self.render_auto()
+    self.fill()
+    self.say('reel cleared: %d events unticked' % n)
+
+
+Main.pfile, Main.picks, Main.pick_event, Main.clear_picks = _pfile, _picks, _pick_event, _clear_picks
 
 
 def _columns_changed(self, *_):
-    save_settings(columns6=[self.table.columnWidth(i) for i in range(self.table.columnCount())])
+    save_settings(columns7=[self.table.columnWidth(i) for i in range(self.table.columnCount())])
 
 
 Main.columns_changed = _columns_changed
 Main.options_row, Main.toggle_options, Main.mark_loop = _options_row, _toggle_options, _mark_loop
-Main.clip, Main.shots = _clip, _shots
+Main.wfile, Main.words = _wfile, _words
+Main.own_camera, Main.clip, Main.shots, Main.plain_shots = _own_camera, _clip, _shots, _plain_shots
 
 
 Main.lfile, Main.loops, Main.loop_times = _lfile, _loops, _loop_times
 
 
-def _play_reel(self, mode):
+def _parts(self, e, pick=None):
+    """[(event, from, to)]: the reel clips of an event. One, but a pit stop
+    has two (user, 12 Dec 2026): until the car stops, then as it rejoins the
+    track. Times and cameras: the filming style. Not if you set its clip or camera."""
+    s = e.get('stop')
+    p = (self.picks().get(_key(e)) or {}) if pick is None else pick
+    f = lambda k: self.film['pit stop', k]
+    if e['kind'] == 'pit stop' and s and f('two clips') and not self.loops().get(_key(e)) and not {'before', 'after', 'film'} & set(p):
+        out = [(dict(e, part='in', part_cam=f('stop camera')), s['box'] - max(f('stop before'), reel.LEAST), s['box'])]
+        back = s['out'] or s['go']
+        if back is not None:
+            out.append((dict(e, part='out', part_cam=f('rejoin camera'), at=back), back - f('rejoin before'), back + max(f('rejoin after'), reel.LEAST - f('rejoin before'))))
+        return [x for x in out if x[0]['part'] == p.get('part')] or out
+    c = self.clip(e, p)
+    return [(e, e['t'] - c['before'], e['t'] + c['after'])]
+
+
+Main.parts = _parts
+
+
+def _reel_groups(self, events):
+    items = []
+    for e in events:
+        items += self.parts(e)
+    return reel.groups(self.race, items, self.film_merge(), self.comment_time())
+
+
+def _comment_time(self):
+    """How long the overlay's comment bar keeps each comment, in seconds."""
+    return getattr(self.overlay, 'layout_d', dict(elements={}))['elements'].get('comment', {}).get('opts', {}).get('hold', 5)
+
+
+Main.comment_time = _comment_time
+
+
+def _merge_changed(self, *_):
+    self.merge_m.setEnabled(self.merge_box.isChecked())
+    self.save_rules()
+    if self.race and not self.style_loading:
+        self.render_auto()
+
+
+Main.reel_groups, Main.merge_changed = _reel_groups, _merge_changed
+
+
+def _play_reel(self, mode, start=None):
     if not self.race:
         return
     listed = [r for r in self.row_ev if r is not None]
     if mode == 'picked':
         p = self.picks()
-        reel = [e for e in self.events if _key(e) in p and _key(e) not in self.hidden()]
+        evs = [e for e in self.events if _key(e) in p and _key(e) not in self.hidden()]
     elif mode == 'from':
         row = self.table.currentRow()
         e0 = self.row_ev[row] if 0 <= row < len(self.row_ev) else None
@@ -861,23 +1217,33 @@ def _play_reel(self, mode):
         if e0 is None:
             self.say('play from selected: click an event first')
             return
-        reel = listed[listed.index(e0):]
+        evs = listed[listed.index(e0):]
     else:
-        reel = listed
-    if not reel:
+        evs = listed
+    if not evs:
         self.say('nothing to play (%s)' % mode)
         return
-    self.reel = dict(events=reel, i=0, mode=mode)
-    self.say('reel %s: %d events, %s to %s' % (mode, len(reel), reel[0]['clock'], reel[-1]['clock']))
-    self.reel_start(0, cue=True)
+    clips = self.reel_groups(evs)
+    self.reel = dict(clips=clips, i=0, mode=mode)
+    self.say('reel %s: %d events in %d clips, %s to %s' % (mode, len(evs), len(clips), evs[0]['clock'], evs[-1]['clock']))
+    i = next((i for i, g in enumerate(clips) if any(_key(e) == start for e in g['ev'])), 0)
+    self.auto_at = None
+    self.reel_start(i, cue=True)
+
+
+def _on_show(marks):
+    """The clip for the overlay, [(from, event)]: its comment bar speaks of the
+    event on screen only. None for the first lap: there it goes by the time."""
+    if marks[0][1]['kind'] == 'first lap':
+        return None
+    return [[round(t, 2), [round(e['t'], 2), e['kind'], e['car'], e['other'], e.get('part')]] for t, e in marks]
 
 
 def _reel_start(self, i, cue=False):
     R = self.reel
     R['i'] = i
-    e = R['events'][i]
-    c = self.clip(e)
-    a, b = e['t'] - c['before'], e['t'] + c['after']
+    g = R['clips'][i]
+    e, a, b = g['ev'][0], g['a'], g['b']
     st = rf2.status()
     if cue:
         why = rf2.cue(a, None, self.race['length'])
@@ -888,14 +1254,16 @@ def _reel_start(self, i, cue=False):
     elif not (a - 0.5 <= st.get('pos', -1) <= a + 3.0):
         self.send(lambda: rf2.seek(a))       # next clip is not right after this one: jump
         self.loop_hold = time.monotonic() + 1.5
-    self.loop = dict(a=a, b=b, e=e, shots=self.shots(e, c), stage=-1, reel=True)
+    shots, marks = reel.shots(g, self.comment_time(), lambda x, a, b: self.shots(x, self.clip(x), a, b))
+    self.loop = dict(a=a, b=b, e=e, shots=shots, marks=marks, stage=-1, reel=True, play=_on_show(marks))
+    self.show_shot(self.loop, 0)             # with the jump, not after it: the overlay speaks of this clip already
     if cue:
         self.send(rf2.play)
         self.loop_hold = time.monotonic() + 1.5
     self.mark_loop(e)
-    self.reel_lbl.setText('REEL %d/%d' % (i + 1, len(R['events'])))
+    self.reel_lbl.setText('REEL %d/%d' % (i + 1, len(R['clips'])))
     self.mark_auto_line(e)
-    self.say('reel %d/%d: %s %s %s' % (i + 1, len(R['events']), e['clock'], e['kind'], e['text']))
+    self.say('reel %d/%d: %s' % (i + 1, len(R['clips']), '  +  '.join('%s %s %s' % (x['clock'], x['kind'], x['text']) for x in g['ev'])))
 
 
 Main.play_reel, Main.reel_start = _play_reel, _reel_start
@@ -906,7 +1274,8 @@ def _start_loop(self, e):
     self.reel_lbl.setText('')
     c = self.clip(e)
     a, b = e['t'] - c['before'], e['t'] + c['after']
-    self.loop = dict(a=a, b=b, e=e, shots=self.shots(e, c), stage=-1)
+    self.loop = dict(a=a, b=b, e=e, shots=self.shots(e, c), stage=-1, play=_on_show([(a, e)]))
+    self.show_shot(self.loop, 0)             # before it plays, not a moment into the clip
     self.send(rf2.play)
     self.loop_hold = time.monotonic() + 1.5
     self.mark_loop(e)
@@ -914,6 +1283,8 @@ def _start_loop(self, e):
 
 
 def _stop_loop(self):
+    if self.loop and self.loop.get('reel'):
+        self.auto_at = _key(self.loop['e'])       # where to continue from
     if self.loop:
         self.say('loop stopped')
     self.loop = None
@@ -922,6 +1293,21 @@ def _stop_loop(self):
     self.mark_loop(None)
     self.mark_auto_line(None)
     self.send(rf2.pause)
+
+
+def _show_shot(self, L, stage):
+    _, slot, cam = L['shots'][stage]
+
+    def go():
+        if slot is not None:
+            rf2.focus(slot)
+        rf2.view(cam)
+    self.send(go)
+    L['stage'] = stage
+    self.say('camera: %s on %s' % (cam, self.race['roster'].get(slot, {}).get('driver', slot)))
+
+
+Main.show_shot = _show_shot
 
 
 def _loop_tick(self, st):
@@ -933,7 +1319,7 @@ def _loop_tick(self, st):
     pos = st['pos']
     if L.get('reel') and pos >= L['b']:
         R = self.reel
-        if R and R['i'] + 1 < len(R['events']):
+        if R and R['i'] + 1 < len(R['clips']):
             self.reel_start(R['i'] + 1)
         else:
             self.say('reel finished')
@@ -941,21 +1327,18 @@ def _loop_tick(self, st):
         return
     if pos >= L['b'] or pos < L['a'] - 2.0:
         self.send(lambda: rf2.seek(L['a']))
-        L['stage'] = -1
+        self.show_shot(L, 0)         # with the jump; nothing is sent if rF2 is on that car and camera already
         self.loop_hold = time.monotonic() + 1.5
         return
+    on = [e for t, e in L.get('marks', ()) if t <= pos]
+    if on and on[-1] is not L['e']:          # a merged clip: the next of its events is on
+        L['e'] = on[-1]
+        self.mark_loop(L['e'])
+        self.mark_auto_line(L['e'])
     # the camera for this moment of the clip
     stage = max(i for i, sh in enumerate(L['shots']) if i == 0 or pos >= sh[0])
     if stage != L['stage']:
-        _, slot, cam = L['shots'][stage]
-        def go(slot=slot, cam=cam):
-            if slot is not None:
-                rf2.focus(slot)
-            rf2.view(cam)
-        self.send(go)
-        L['stage'] = stage
-        name = self.race['roster'].get(slot, {}).get('driver', slot)
-        self.say('camera: %s on %s' % (cam, name))
+        self.show_shot(L, stage)
     if st['rate'] < 0.05:
         self.send(rf2.play)          # paused in rF2 itself: keep the loop going
 
@@ -1357,7 +1740,7 @@ def _build_corners_tab(self):
     row = QHBoxLayout()
     self.use_corners = QCheckBox('Use corner names in events')
     self.use_corners.setChecked(bool(load_settings().get('use_corners', True)))
-    self.use_corners.toggled.connect(lambda on: (save_settings(use_corners=on), self.fill()))
+    self.use_corners.toggled.connect(lambda on: (save_settings(use_corners=on), self.fill(), self.overlay.marked()))
     ab = QPushButton('Copy AI prompt')
     ab.setToolTip('Copies a request for this track\'s corner list to paste into any AI; paste its answer on the right and Save')
     ab.clicked.connect(self.copy_ai_prompt)
@@ -1412,6 +1795,7 @@ def _save_corners(self):
     self.corner_text.setPlainText('\n'.join('%g %s' % (d, n) for d, n in lst))
     self.track_view.set(self.tmap, lst)
     self.fill()
+    self.overlay.marked()
 
 
 def _save_map_view(self):
@@ -1430,6 +1814,17 @@ def _rotate_to(self, v):
         self.save_map_view()
 
 
+def _map_turned(self, rot, mirror):
+    """From the map's settings on the Overlay tab."""
+    if self.race:
+        self.track_view.rot, self.track_view.mirror = rot, mirror
+        self.rot_slider.blockSignals(True)
+        self.rot_slider.setValue(int(rot * 2) % 720)
+        self.rot_slider.blockSignals(False)
+        self.rot_val.setText('%.1f\u00b0' % rot)
+        self.save_map_view()
+
+
 def _turn_map(self, deg):
     if self.race:
         self.track_view.rot = (self.track_view.rot + deg) % 360
@@ -1442,6 +1837,7 @@ def _flip_map(self):
         self.save_map_view()
 
 
+Main.map_turned = _map_turned
 Main.save_map_view, Main.turn_map, Main.flip_map, Main.rotate_to = _save_map_view, _turn_map, _flip_map, _rotate_to
 
 
@@ -1498,16 +1894,104 @@ Main.corner_at, Main.event_text, Main.add_corner_at, Main.copy_ai_prompt = _corn
 
 
 # ---------------------------------------------------------------- highlights rules
-RULE_KINDS = [('pass', 5), ('contact', 8), ('wall', 4), ('wheel off', 3), ('pit stop', 1), ('off track', 0)]
-RULES_DEFAULT = dict(minutes=3.0, first_lap=True, gap=1.0, top=10,
-                     weights={k: w for k, w in RULE_KINDS}, nopass=0.0, focus=[], focus_mode='boost', boost=3.0)
+RULE_KINDS = [(k, filming.KNOWN[k, 'weight'][1]) for k in ('pass', 'contact', 'wall', 'wheel off', 'pit stop', 'off track')]
+CAM_WORD = {v: k for k, v in filming.CAMERAS.items()}
+STYLES = os.path.join(DATA, 'filming')
 
 
 def _rules(self):
-    r = dict(RULES_DEFAULT)
-    r.update(load_settings().get('rules') or {})
-    r['weights'] = dict(RULES_DEFAULT['weights'], **(r.get('weights') or {}))
-    return r
+    """The filming style's rules for the reel, with the focus drivers (those
+    belong to the race, not to the style)."""
+    f = self.film
+    return dict(minutes=f['highlights', 'length'], focus_mode=f['highlights', 'focus drivers'], boost=f['highlights', 'focus boost'],
+                first_lap=f['first lap', 'show'], lap_len=f['first lap', 'length'], p1=f['first lap', 'start on p1'],
+                p1_s=f['first lap', 'time on p1'], gap=f['first lap', 'battle gap'], top=f['first lap', 'battle top'],
+                nopass=f['pass', 'not in the first'], weights={k: f[k, 'weight'] for k, _ in RULE_KINDS},
+                cams={k: f['camera mix', CAM_WORD[k]] for k, _ in CAMS},
+                focus=(load_settings().get('rules') or {}).get('focus') or [])
+
+
+def _open_styles(self):
+    """The filming folder and the style used last. Rules set before there were
+    styles become a style of your own, once."""
+    self.styles, self.film, self.style_loading = filming.Folder(STYLES), filming.defaults(), False
+    st = load_settings()
+    name = st.get('filming')
+    if not name:
+        name, r = filming.STANDARD, st.get('rules')
+        if r or 'reel_merge' in st or 'reel_merge_m' in st:
+            name = self.styles.free('My style')
+            self.styles.save(name, filming.write(_old_rules(r or {}, st), name))
+        save_settings(filming=name)
+    if name not in self.styles.names():
+        name = filming.STANDARD
+    self.style_name, self.style_seen, self.style_bad, self.style_notes = name, None, [], []
+    self.read_style()
+
+
+def _old_rules(r, st):
+    """The rules of settings.json (before 2026.12.12.24) as style values."""
+    v = {}
+    for k, old in {('highlights', 'length'): 'minutes', ('highlights', 'focus drivers'): 'focus_mode', ('highlights', 'focus boost'): 'boost',
+                   ('first lap', 'show'): 'first_lap', ('first lap', 'length'): 'lap_len', ('first lap', 'start on p1'): 'p1',
+                   ('first lap', 'time on p1'): 'p1_s', ('first lap', 'battle gap'): 'gap', ('first lap', 'battle top'): 'top',
+                   ('pass', 'not in the first'): 'nopass'}.items():
+        if old in r:
+            v[k] = r[old]
+    v.update({(k, 'weight'): x for k, x in (r.get('weights') or {}).items() if (k, 'weight') in filming.KNOWN})
+    v.update({('camera mix', CAM_WORD[k]): x for k, x in (r.get('cams') or {}).items() if k in CAM_WORD})
+    if 'reel_merge' in st:
+        v['highlights', 'merge overlapping'] = bool(st['reel_merge'])
+    if 'reel_merge_m' in st:
+        v['highlights', 'merge distance'] = st['reel_merge_m']
+    return v
+
+
+def _read_style(self):
+    """Read the style's file if it changed. True if its rules are new. With a
+    mistake in it, the last rules that worked stay."""
+    seen = self.style_name, self.styles.stamp(self.style_name)
+    if seen == self.style_seen:
+        return False
+    self.style_seen = seen
+    try:
+        self.style_text = self.styles.load(self.style_name)
+        v, bad, self.style_notes = filming.read(self.style_text)
+    except OSError as e:
+        self.style_bad, self.style_notes = ['The file cannot be read: %s' % e], []
+        return True
+    self.style_bad = bad
+    if not bad:
+        self.film = v
+        reel.LEAST, reel.LEAD, reel.TAIL = v['highlights', 'shortest view'], v['highlights', 'time before event'], v['highlights', 'time after event']
+        radar.ALONG, radar.ACROSS = v['pass', 'side by side along'], v['pass', 'side by side across']
+    return True
+
+
+def _style_tick(self):
+    """Pick up a style file that was saved, here or in another program."""
+    if not self.read_style():
+        return
+    self.show_rules()
+    self.film_tab.refresh()
+    if self.style_bad:
+        self.say('filming style "%s" has a mistake, the last good rules stay: %s' % (self.style_name, self.style_bad[0]))
+    else:
+        self.say('filming style "%s" in use' % self.style_name)
+        if self.race:
+            self.render_auto()
+            self.fill()
+
+
+def _pick_style(self, name):
+    if name != self.style_name:
+        self.style_name = name
+        save_settings(filming=name)
+        self.style_seen = None
+    self.style_tick()
+
+
+Main.open_styles, Main.read_style, Main.style_tick, Main.pick_style = _open_styles, _read_style, _style_tick, _pick_style
 
 
 def _order_at(race, t):
@@ -1535,21 +2019,22 @@ def _make_first_lap(self, race, ev):
         return None
     name = race['roster'].get(lead, {}).get('driver', 'slot %s' % lead)
     return dict(t=g, kind='first lap', car=lead, other=None, lap=1, clock=st['clock'], dur=end - g,
-                text='Complete first lap: %s leads, camera on the closest battles at each sector line' % name,
+                text='First lap: %s leads' % name,
                 raw='lights frame 6 at %.2f; %s S/F crossing at %.2f' % (g, name, end), proven=True)
 
 
 def _first_lap_shots(self, e, a, cam):
-    """Leader first; at each sector line the leader crosses, the chasing car
-    of the smallest gap among the top N (gap = difference of the two cars'
-    crossing times at that line, from the crossing records), if within the
-    gap limit. Otherwise the leader."""
+    """The leader (P1) first, if that is switched on, until the set time or
+    the first sector line. Then the closest battle: the chasing car of the
+    smallest gap among the top N (gap = difference of the two cars' crossing
+    times at a sector line, from the crossing records). Each sector line the
+    leader crosses gives a new one; before the first line, that first line's."""
     r = self.rules()
     race, lead = self.race, e['car']
     view = (lambda s: self.view_for('forward', s)) if cam == 'onboard' else \
            (lambda s: 'swing') if cam == 'swing' else (lambda s: self.view_for('outside', s))
-    shots = [(a, lead, view(lead))]
     end = e['t'] + e['dur']
+    lines = []                                  # (time, [(gap, chasing car), ...] smallest first)
     for c in sorted(race['raw']['cross'].get(lead, [])):
         et, line = c[0], c[2]
         if not (e['t'] + 5 < et < end - 1) or line not in (1, 2):
@@ -1560,15 +2045,23 @@ def _first_lap_shots(self, e, a, cam):
             x = [k[0] for k in race['raw']['cross'].get(cid, []) if k[2] == line and e['t'] < k[0] < end + 60]
             if x:
                 times[cid] = min(x)
-        best = None
-        for i in range(1, len(order)):
-            p, q = order[i - 1], order[i]
-            if p in times and q in times:
-                gap = times[q] - times[p]
-                if 0 <= gap <= r['gap'] and (best is None or gap < best[0]):
-                    best = (gap, q)
-        slot = best[1] if best else lead
-        if slot != shots[-1][1]:
+        gaps = [(times[q] - times[p], q) for p, q in zip(order, order[1:]) if p in times and q in times and times[q] >= times[p]]
+        lines.append((et, sorted(gaps)))
+    if r['p1']:
+        shots = [(a, lead, view(lead))]
+        start = e['t'] + r['p1_s'] if r['p1_s'] else (lines[0][0] if lines else end)
+    else:
+        shots, start = [], a
+    for et in [start] + [x[0] for x in lines if x[0] > start]:
+        past = [x for x in lines if x[0] <= et] or lines[:1]
+        gaps = past[-1][1] if past else []
+        if gaps and gaps[0][0] <= r['gap']:
+            slot = gaps[0][1]
+        elif r['p1']:
+            slot = lead                         # no battle close enough: back to P1
+        else:
+            slot = shots[-1][1] if shots else gaps[0][1] if gaps else lead
+        if not shots or slot != shots[-1][1]:
             shots.append((et, slot, view(slot)))
     return shots
 
@@ -1591,6 +2084,24 @@ def _build_rules_tab(self):
         return sp
 
     row = QHBoxLayout()
+    row.addWidget(QLabel('<b>Rules</b>'))
+    self.r_rules = QComboBox()
+    self.r_rules.setMinimumWidth(200)
+    self.r_rules.setToolTip('Who chooses the clips. Standard: by the event weights below. Everyone: the same time on screen for each driver')
+    self.r_rules.activated.connect(lambda *_: self.dir_tab.choose(self.r_rules.currentText()))
+    row.addWidget(self.r_rules)
+    for label, tip, do in (('Load rules\u2026', 'Rules from a file. They stay in this list, for every race', lambda: self.dir_tab.load_rules()),
+                           ('See or change them', 'Opens the Rules tab', lambda: self.tabs.setCurrentWidget(self.dir_tab))):
+        b = QPushButton(label)
+        b.setToolTip(tip)
+        b.clicked.connect(lambda _=False, do=do: do())
+        row.addWidget(b)
+    self.r_msg = QLabel('')
+    self.r_msg.setTextFormat(Qt.PlainText)
+    row.addWidget(self.r_msg, 1)
+    left.addLayout(row)
+    left.addSpacing(8)
+    row = QHBoxLayout()
     row.addWidget(QLabel('<b>Length of the highlights</b>'))
     self.r_min = spin(0.5, 60, 0.5, r['minutes'], ' min')
     row.addWidget(self.r_min)
@@ -1598,13 +2109,32 @@ def _build_rules_tab(self):
     left.addLayout(row)
 
     left.addSpacing(8)
-    self.r_first = QCheckBox('Show the complete first lap (green light to the leader crossing the line)')
+    self.r_first = QCheckBox('Show the first lap, from the green light')
     self.r_first.setChecked(r['first_lap'])
     self.r_first.toggled.connect(self.save_rules)
     left.addWidget(self.r_first)
     row = QHBoxLayout()
     row.addSpacing(24)
-    row.addWidget(QLabel('Camera on the leader; at each sector line switch to the closest battle within'))
+    row.addWidget(QLabel('Length after the start'))
+    self.r_lap = spin(0, 900, 5, r['lap_len'], ' s', 0)
+    self.r_lap.setSpecialValueText('whole lap')
+    row.addWidget(self.r_lap)
+    row.addSpacing(16)
+    self.r_p1 = QCheckBox('Start on P1, for')
+    self.r_p1.setToolTip('Off: the camera goes straight to the closest battle')
+    self.r_p1.setChecked(r['p1'])
+    self.r_p1.toggled.connect(self.save_rules)
+    row.addWidget(self.r_p1)
+    self.r_p1s = spin(0, 300, 5, r['p1_s'], ' s', 0)
+    self.r_p1s.setSpecialValueText('until sector 1')
+    self.r_p1s.setEnabled(r['p1'])
+    self.r_p1.toggled.connect(self.r_p1s.setEnabled)
+    row.addWidget(self.r_p1s)
+    row.addStretch(1)
+    left.addLayout(row)
+    row = QHBoxLayout()
+    row.addSpacing(24)
+    row.addWidget(QLabel('Then the closest battle, new at each sector line, within'))
     self.r_gap = spin(0.1, 5, 0.1, r['gap'], ' s')
     row.addWidget(self.r_gap)
     row.addWidget(QLabel('among the top'))
@@ -1627,41 +2157,69 @@ def _build_rules_tab(self):
     left.addLayout(row)
 
     left.addSpacing(8)
-    left.addWidget(QLabel('<b>Weights</b> (0 = never use this type; higher = picked first)'))
-    self.r_w = {}
-    for k, _ in RULE_KINDS:
-        row = QHBoxLayout()
-        lb = QLabel('%s  %s' % (KIND_ICON.get(k, ''), k))
-        lb.setMinimumWidth(130)
-        row.addWidget(lb)
-        sl = QSlider(Qt.Horizontal)
-        sl.setRange(0, 10)
-        sl.setValue(int(r['weights'].get(k, 0)))
-        val = QLabel(str(sl.value()))
-        val.setMinimumWidth(24)
-        sl.valueChanged.connect(lambda v, val=val: (val.setText(str(v)), self.save_rules()))
-        row.addWidget(sl, 1)
-        row.addWidget(val)
-        self.r_w[k] = sl
-        left.addLayout(row)
+    both = QHBoxLayout()
+    left.addLayout(both)
+
+    def sliders(title, tip, items, weights):
+        col = QVBoxLayout()
+        both.addLayout(col, 1)
+        head = QLabel(title)
+        head.setToolTip(tip)
+        col.addWidget(head)
+        got = {}
+        for k, label in items:
+            row = QHBoxLayout()
+            lb = QLabel(label)
+            lb.setMinimumWidth(130)
+            row.addWidget(lb)
+            sl = QSlider(Qt.Horizontal)
+            sl.setRange(0, 10)
+            sl.setValue(int(weights.get(k, 0)))
+            val = QLabel(str(sl.value()))
+            val.setMinimumWidth(24)
+            sl.valueChanged.connect(lambda v, val=val: (val.setText(str(v)), self.save_rules()))
+            row.addWidget(sl, 1)
+            row.addWidget(val)
+            got[k] = sl
+            col.addLayout(row)
+        col.addStretch(1)
+        return got
+    self.r_w = sliders('<b>Event weights</b> (0 = never, higher = picked first)', 'Which events go in the reel',
+                       [(k, '%s  %s' % (KIND_ICON.get(k, ''), k)) for k, _ in RULE_KINDS], r['weights'])
+    self.r_whead = both.itemAt(both.count() - 1).layout().itemAt(0).widget()
+    both.addSpacing(24)
+    self.r_c = sliders('<b>Camera weights</b> (all 0 = the usual cameras)',
+                       'How often each camera is used in the reel: 6 and 2 give three times as many of the first. '
+                       'A camera you set on an event yourself is kept.',
+                       [(k, CAM_ICON[k]) for k, _ in CAMS], r['cams'])
 
     left.addSpacing(8)
     row = QHBoxLayout()
     pb = QPushButton('\u2728 Pick the reel')
-    pb.setToolTip('Ticks Reel on the events the rules choose (replaces the current ticks)')
+    pb.setToolTip('Ticks Reel on the events that the rules choose (replaces the current ticks)')
     pb.setStyleSheet('font-weight:bold; padding:6px 16px')
     pb.clicked.connect(self.auto_pick)
     row.addWidget(pb)
+    self.r_from = QPushButton('\u25b6 Play from here')
+    self.r_from.setToolTip('Click a line below, then this: the picked events play from that one on.\nOr double-click the line. Also works while it plays.')
+    self.r_from.setEnabled(False)
+    self.r_from.clicked.connect(lambda: self.play_reel('picked', self.auto_at))
+    row.addWidget(self.r_from)
     row.addStretch(1)
     left.addLayout(row)
     self.r_out = QPlainTextEdit()
     self.r_out.setReadOnly(True)
+    self.r_out.setToolTip('Click a line to choose where to continue, double-click to play from it')
+    self.r_out.viewport().setCursor(Qt.PointingHandCursor)
+    self.r_out.viewport().installEventFilter(self)
+    self.auto_at = None                  # key of the line chosen in the list
     self.r_out.setStyleSheet('font-family: Consolas; font-size: 9pt;')
     left.addWidget(self.r_out, 1)
 
     right = QVBoxLayout()
     outer.addLayout(right, 1)
-    right.addWidget(QLabel('<b>Focus cars</b> (tick drivers to favour)'))
+    self.r_fhead = QLabel('<b>Focus cars</b> (tick drivers to favour)')
+    right.addWidget(self.r_fhead)
     row = QHBoxLayout()
     self.r_mode = QComboBox()
     self.r_mode.addItem('Boost their events \u00d7', 'boost')
@@ -1680,6 +2238,7 @@ def _build_rules_tab(self):
     sa.setWidgetResizable(True)
     sa.setWidget(holder)
     right.addWidget(sa, 1)
+    self.r_focus_box = sa
     self.r_cars = {}
     return w
 
@@ -1697,136 +2256,323 @@ def _fill_rule_cars(self):
         cb = QCheckBox(nm)
         cb.setChecked(nm in focus)
         cb.toggled.connect(self.save_rules)
+        cb.setToolTip('Tick to favour the events of this driver.')
         self.r_cars[cid] = cb
         self.r_cars_box.addWidget(cb)
     self.r_cars_box.addStretch(1)
 
 
 def _save_rules(self, *_):
-    if not hasattr(self, 'r_cars'):
+    if not hasattr(self, 'rules_shown') or self.style_loading:
         return
     old = self.rules()
     focus = set(old['focus'])
+    if old['lap_len'] != self.r_lap.value() and self.race:
+        # the length set here wins over one saved on the event before
+        fl = next((e for e in self.events if e['kind'] == 'first lap' and not e.get('copy')), None)
+        if fl and (self.loops().get(_key(fl)) or {}).pop('after', None) is not None:
+            with open(self.lfile(), 'w', encoding='utf-8') as f:
+                json.dump(self.loops(), f, ensure_ascii=False, indent=1)
     for cid, cb in self.r_cars.items():
         (focus.add if cb.isChecked() else focus.discard)(cb.text())
-    save_settings(rules=dict(minutes=self.r_min.value(), first_lap=self.r_first.isChecked(),
-                             gap=self.r_gap.value(), top=int(self.r_top.value()),
-                             weights={k: sl.value() for k, sl in self.r_w.items()},
-                             nopass=self.r_nopass.value(),
-                             focus=sorted(focus), focus_mode=self.r_mode.currentData(),
-                             boost=self.r_boost.value()))
+    if focus != set(old['focus']):
+        save_settings(rules=dict(load_settings().get('rules') or {}, focus=sorted(focus)))
+    now = self.rule_values()
+    new = {k: v for k, v in now.items() if v != self.rules_shown.get(k)}
+    if not new:
+        return
+    self.rules_shown = now
+    self.change_style(new)
+
+
+def _rule_values(self):
+    """What the controls show, as style values."""
+    v = {('highlights', 'length'): self.r_min.value(), ('highlights', 'focus drivers'): self.r_mode.currentData(),
+         ('highlights', 'focus boost'): self.r_boost.value(), ('highlights', 'merge overlapping'): self.merge_box.isChecked(),
+         ('highlights', 'merge distance'): self.merge_m.value(), ('first lap', 'show'): self.r_first.isChecked(),
+         ('first lap', 'length'): self.r_lap.value(), ('first lap', 'start on p1'): self.r_p1.isChecked(),
+         ('first lap', 'time on p1'): self.r_p1s.value(), ('first lap', 'battle gap'): self.r_gap.value(),
+         ('first lap', 'battle top'): self.r_top.value(), ('pass', 'not in the first'): self.r_nopass.value()}
+    v.update({(k, 'weight'): sl.value() for k, sl in self.r_w.items()})
+    v.update({('camera mix', CAM_WORD[k]): sl.value() for k, sl in self.r_c.items()})
+    return v
+
+
+def _show_rules(self):
+    """Set the controls to the style. What they show is remembered: only a
+    control you move yourself is written to the file."""
+    r = self.rules()
+    self.style_loading = True
+    try:
+        for c, v in ((self.r_min, r['minutes']), (self.r_lap, r['lap_len']), (self.r_p1s, r['p1_s']), (self.r_gap, r['gap']), (self.r_top, r['top']),
+                     (self.r_nopass, r['nopass']), (self.r_boost, r['boost']), (self.merge_m, round(self.film['highlights', 'merge distance']))):
+            c.setValue(v)
+        for c, v in ((self.r_first, r['first_lap']), (self.r_p1, r['p1']), (self.merge_box, self.film['highlights', 'merge overlapping'])):
+            c.setChecked(v)
+        self.r_mode.setCurrentIndex(self.r_mode.findData(r['focus_mode']))
+        for sl, w in ((self.r_w, r['weights']), (self.r_c, r['cams'])):
+            for k, x in sl.items():
+                x.setValue(round(w[k]))
+        self.rules_shown = self.rule_values()
+    finally:
+        self.style_loading = False
+
+
+def _change_style(self, new):
+    """Write these settings to the style's file. Standard stays as it is: a
+    change to it makes a style of your own."""
+    if self.style_bad:
+        self.say('not saved: the filming style "%s" has a mistake in it, see the Filming style tab' % self.style_name)
+        self.show_rules()
+        return
+    if self.style_name == filming.STANDARD:
+        name = self.styles.free('My style')
+        self.styles.save(name, filming.put(filming.write(self.film, name), new))
+        self.style_name = name
+        save_settings(filming=name)
+        self.say('Standard stays as it is: your change is in the new filming style "%s"' % name)
+    else:
+        self.styles.save(self.style_name, filming.put(self.style_text, new))
+    self.film_tab.typed(new)
+    self.read_style()
+    self.film_tab.refresh()
+
+
+Main.rule_values, Main.show_rules, Main.change_style = _rule_values, _show_rules, _change_style
+
+
+def _race_view(self):
+    """The race as a rule set or an AI's direction sees it."""
+    focus = {cid for cid, cb in self.r_cars.items() if cb.isChecked()}
+    hidden = set(self.hidden())
+    wrong = {k for k, v in self.verdicts.items() if (v or {}).get('verdict') == 'wrong'}
+    out = lambda e: bool({_key(e), _key(dict(e, copy=0))} & (hidden | wrong))       # you hid it or marked it wrong
+    return directing.Race(self.race, self.events, self.film, focus, plan=self.plan, clip=self.clip, own_camera=self.own_camera, hidden=out)
+
+
+def _plan(self, picks, with_shots=True):
+    """[(from, to, shots)] of the reel these picks make, as it will play."""
+    by = {_key(e): p for e, p in picks}
+    items = [x for e, p in picks for x in self.parts(e, p)]
+    out = []
+    for g in reel.groups(self.race, items, self.film_merge(), self.comment_time()):
+        shots = reel.shots(g, self.comment_time(), lambda x, a, b: self.shots(x, self.clip(x, by[_key(x)]), a, b))[0] if with_shots else []
+        out.append((g['a'], g['b'], shots))
+    return out
+
+
+def _film_merge(self):
+    return self.film['highlights', 'merge distance'] if self.film['highlights', 'merge overlapping'] else None
+
+
+def _rules_use(self, name, text):
+    """Only the settings the chosen rules look at can be changed; the others
+    are grey, and say why."""
+    no = ' \u2014 not used by the rules "%s"' % name
+    w, f = "'weight'" in text or '"weight"' in text, 'r.focus' in text
+    for sl in self.r_w.values():
+        sl.setEnabled(w)
+    self.r_whead.setText('<b>Event weights</b>' + (' (0 = never, higher = picked first)' if w else html.escape(no)))
+    for x in (self.r_mode, self.r_boost, self.r_focus_box):
+        x.setEnabled(f)
+    self.r_fhead.setText('<b>Focus cars</b>' + (' (tick drivers to favour)' if f else html.escape(no)))
+    self.r_nopass.setEnabled('not in the first' in text)
+    self.r_nopass.setToolTip('' if 'not in the first' in text else 'Not used by the rules "%s"' % name)
+
+
+Main.rules_use = _rules_use
+
+
+def _auto_msg(self, s, bad=False):
+    """What the rules say, next to their name in Auto highlights."""
+    self.r_msg.setText('  '.join(s.split('\n')[:2] if bad else s.split('\n')[:1])[:160])
+    self.r_msg.setStyleSheet('color: %s; padding-left: 8px' % ('#ff8f8f' if bad else '#9aa3b2'))
+
+
+def _shares(self, cuts):
+    """How long the reel of these cuts is, and how long each driver is filmed."""
+    r, show, total, n = self.race_view(), {}, 0.0, 0
+    for a, b, shots in self.plan(cuts):
+        total, n = total + b - a, n + 1
+        for (t, car, _), end in zip(shots, [x[0] for x in shots[1:]] + [b]):
+            show[car] = show.get(car, 0) + end - max(a, t)
+    return ['%d clips, %.1f minutes. On screen:' % (n, total / 60)] + [
+        '%4.0f s  %s' % (show.get(c, 0), r.name(c)) for c in sorted(r.cars, key=lambda c: -show.get(c, 0))]
+
+
+def _reel_cuts(self):
+    """The reel as a script's cuts, in play order: what it shows now, written out."""
+    r, p, out = self.race_view(), self.picks(), []
+    ids, words = {_key(e): i for i, e in r._all.items()}, self.all_words()
+    for e in self.events:
+        k = _key(e)
+        if k not in p or k in self.hidden():
+            continue
+        c, own, cut = self.clip(e), self.loops().get(k), {}
+        if e['kind'] == 'moment':
+            cut.update(at=e['clock'], title=e['text'])
+        else:
+            cut.update(event=ids[k], at=e['clock'])
+        car = e['car'] if c['film'] is None else c['film']
+        if car in r.cars:
+            cut['film'] = r.name(car)
+        if len(self.parts(e)) > 1 or p[k].get('part'):      # a pit stop in two clips: those follow the filming style
+            if p[k].get('part'):
+                cut['part'] = p[k]['part']
+        else:
+            cut.update(camera=directing.CAM_WORD[c['camera']], before=round(c['before'], 1), after=round(c['after'], 1))
+        if e.get('late'):
+            cut['late'] = True
+        w = words.get(k) or {}
+        for a, b in (('comment', 'text'), ('comment2', 'alt')):
+            if w.get(b):
+                cut[a] = w[b]
+        out.append(cut)
+    return out
+
+
+Main.auto_msg, Main.shares, Main.reel_cuts = _auto_msg, _shares, _reel_cuts
 
 
 def _auto_pick(self):
-    if not self.race:
-        return
-    r = self.rules()
-    focus = {cid for cid, cb in self.r_cars.items() if cb.isChecked()}
-    hidden = self.hidden()
-    limit = r['minutes'] * 60
-    chosen, used, lines = [], 0.0, []
-    fl = next((e for e in self.events if e['kind'] == 'first lap' and not e.get('copy')), None)
-    span = None
-    if r['first_lap'] and fl:
-        c = self.clip(fl)
-        span = (fl['t'] - c['before'], fl['t'] + c['after'])
-        chosen.append((fl, span, None))
-        used += span[1] - span[0]
-    green = next((e['t'] for e in self.events if e['kind'] == 'start'), None)
-    cands = []
-    for e in self.events:
-        w = r['weights'].get(e['kind'], 0)
-        base = _key(dict(e, copy=0))
-        if w <= 0 or _key(e) in hidden or base in hidden:
-            continue
-        if any((self.verdicts.get(k) or {}).get('verdict') == 'wrong' for k in (_key(e), base)):
-            continue                       # you marked it wrong (or the original of this copy)
-        if e['kind'] == 'pass' and r['nopass'] and green is not None and e['t'] < green + r['nopass']:
-            continue                       # passes switched off for this long after the green
-        mine = bool(focus & {e['car'], e['other']})
-        if focus and r['focus_mode'] == 'only' and not mine:
-            continue
-        score = w * (r['boost'] if (focus and mine and r['focus_mode'] == 'boost') else 1)
-        c = self.clip(e)
-        iv = (e['t'] - c['before'], e['t'] + c['after'])
-        if span and iv[0] < span[1] and iv[1] > span[0]:
-            continue                       # inside the first lap clip already
-        cands.append((-score, e['t'] + 0.001 * e.get('copy', 0), e, iv, score))
-    cands.sort(key=lambda x: (x[0], x[1]))
-    for _, _, e, iv, score in cands:
-        ln = iv[1] - iv[0]
-        if used + ln > limit:
-            continue
-        base = _key(dict(e, copy=0))
-        if any(iv[0] < b - min(ln, b - a) / 2 and iv[1] > a + min(ln, b - a) / 2
-               for x, (a, b), _ in chosen if _key(dict(x, copy=0)) != base):
-            # overlaps another chosen clip by more than half (a copy may repeat its own original)
-            continue                       # overlaps a chosen clip by more than half
-        chosen.append((e, iv, score))
-        used += ln
+    """Pick the reel: run the rules chosen above."""
+    self.dir_tab.run()
+
+
+def _set_reel(self, cuts, what):
+    """The checked cuts become the Reel ticks. Asks before it replaces any."""
     if self.picks() and QMessageBox.question(self, 'Pick the reel',
             'Replace the %d events now ticked for the reel?' % len(self.picks())) != QMessageBox.Yes:
-        return
+        return False
     d = {}
-    for e, iv, score in chosen:
-        d[_key(e)] = dict(et=round(e['t'], 2), clock=e['clock'], kind=e['kind'], text=e['text'], auto=score)
+    for e, p in cuts:
+        d[_key(e)] = dict(et=round(e['t'], 2), clock=e['clock'], kind=e['kind'], text=e['text'], **p)
+    if os.path.exists(self.pfile()):
+        os.replace(self.pfile(), self.pfile()[:-5] + '.before.json')         # the ticks of before, just in case
     with open(self.pfile(), 'w', encoding='utf-8') as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
     self._picks_d = d
-    self.render_auto(limit)
-    self.say('reel picked by the rules: %d clips, %.0f s' % (len(chosen), used))
+    self.auto_at = None
+    self.place_moments()
+    self.render_auto(self.film['highlights', 'length'] * 60)
     self.fill()
+    clips = self.plan(cuts, False)
+    self.say('reel by %s: %d events in %d clips, %.0f s' % (what, len(cuts), len(clips), sum(b - a for a, b, _ in clips)))
+    return True
+
+
+def _place_moments(self):
+    """The events list with the moments of the direction in use (they are
+    saved with the ticks), and the overlay's comments with its lines."""
+    more = [p['moment'] for p in self.picks().values() if p.get('moment')]
+    self.events = self.with_copies(sorted(self.base_events + more, key=lambda e: e['t']) if more else self.base_events)
+    self.overlay.events = self.events
+    if self.overlay.race is self.race:
+        self.overlay.marked()
+
+
+def _all_words(self):
+    """The overlay's own lines per event: the direction's, yours first."""
+    said = {k: dict(text=p['say'], alt=p.get('say2', '')) for k, p in self.picks().items() if p.get('say')}
+    return dict(said, **self.words())
+
+
+Main.race_view, Main.plan, Main.film_merge, Main.set_reel, Main.place_moments, Main.all_words = _race_view, _plan, _film_merge, _set_reel, _place_moments, _all_words
 
 
 def _render_auto(self, limit=None):
     """The reel (Reel ticks) as a list, one line per clip, in play order."""
     p = self.picks()
     rows = []
-    for e in self.events:
-        if _key(e) in p:
-            c = self.clip(e)
-            rows.append((e, c['before'] + c['after'], p[_key(e)].get('auto')))
+    clips = self.reel_groups([e for e in self.events if _key(e) in p])
+    for g in clips:
+        for k, e in enumerate(g['ev']):
+            rows.append((e, 0 if k else g['b'] - g['a'], p[_key(e)].get('auto')))
     used = sum(r[1] for r in rows)
-    out = ['%d clips, %.0f s%s' % (len(rows), used, (' of %.0f s' % limit) if limit else ''),
-           '%-8s %7s  %-10s %-6s %s' % ('Time', 'Length', 'Type', 'Score', 'Event   (score = type weight, x boost for focus cars; first lap always goes in first)')]
+    out = ['%d clips%s, %.0f s%s' % (len(clips), ' with %d events' % len(rows) if len(rows) > len(clips) else '', used, (' of %.0f s' % limit) if limit else ''),
+           '%-8s %7s  %-10s %-6s %-18s %s' % ('Time', 'Length', 'Type', 'Score', 'Camera', 'Event   (score = type weight, x boost for focus cars; first lap always goes in first; * = camera you set)')]
     self.r_lines = {}
+    green = next((e['t'] for e in self.events if e['kind'] == 'start'), 0.0)
     for e, ln, score in rows:
-        self.r_lines[_key(e)] = len(out)
-        out.append('%-8s %5.1f s  %-10s %-6s %s' % (e['clock'], ln, e['kind'],
-                   'always' if e['kind'] == 'first lap' else ('' if score is None else '%g' % score), self.event_text(e)))
+        self.r_lines.setdefault(_key(e), len(out))
+        mine = self.own_camera(e)
+        out.append('%-8s %s  %-10s %-6s %-18s %s' % (raceread.clock(e['at'] - green) if 'at' in e else e['clock'], '%5.1f s' % ln if ln else ' merged', e['kind'],
+                   'always' if e['kind'] == 'first lap' else ('' if score is None else '%g' % score),
+                   CAM_ICON[e.get('part_cam') or self.clip(e)['camera']].split('  ')[1] + (' *' if mine else ''),
+                   ('rejoins: ' if e.get('part') == 'out' else '') + self.event_text(e)))
     self.r_out.setPlainText('\n'.join(out))
     self.r_out.setLineWrapMode(QPlainTextEdit.NoWrap)
+    self.mark_auto_line(self.loop['e'] if self.loop and self.loop.get('reel') else None)
 
 
 Main.render_auto = _render_auto
 
 
 def _mark_auto_line(self, e):
-    """Highlight the playing clip's line in the Auto highlights list."""
+    """In the Auto highlights list: the clip that plays in yellow, the line
+    chosen to continue from in blue."""
     from PySide6.QtGui import QTextCursor, QTextFormat
     from PySide6.QtWidgets import QTextEdit
-    n = (getattr(self, 'r_lines', None) or {}).get(_key(e)) if e else None
-    if n is None:
-        self.r_out.setExtraSelections([])
+    lines, out = getattr(self, 'r_lines', None) or {}, []
+    for key, back, text in ((self.auto_at, '#2f6fed', '#ffffff'), (_key(e) if e else None, '#f6c343', '#111111')):
+        if key not in lines:
+            continue
+        sel = QTextEdit.ExtraSelection()
+        sel.format.setBackground(QColor(back))
+        sel.format.setForeground(QColor(text))
+        sel.format.setProperty(QTextFormat.FullWidthSelection, True)
+        sel.cursor = QTextCursor(self.r_out.document().findBlockByNumber(lines[key]))
+        out.append(sel)
+    self.r_out.setExtraSelections(out)
+    self.r_from.setEnabled(self.auto_at in lines)
+    if e and _key(e) in lines:
+        self.r_out.setTextCursor(out[-1].cursor)
+        self.r_out.centerCursor()
+
+
+def _auto_click(self, pos, play):
+    """A click on a line of the Auto highlights list."""
+    n = self.r_out.cursorForPosition(pos).blockNumber()
+    key = next((k for k, v in (getattr(self, 'r_lines', None) or {}).items() if v == n), None)
+    if key is None:
         return
-    cur = QTextCursor(self.r_out.document().findBlockByNumber(n))
-    sel = QTextEdit.ExtraSelection()
-    sel.format.setBackground(QColor('#f6c343'))
-    sel.format.setForeground(QColor('#111111'))
-    sel.format.setProperty(QTextFormat.FullWidthSelection, True)
-    sel.cursor = cur
-    self.r_out.setExtraSelections([sel])
-    self.r_out.setTextCursor(cur)
-    self.r_out.centerCursor()
+    if play:
+        self.play_reel('picked', key)
+        return
+    self.auto_at = key
+    L = self.loop
+    bar = self.r_out.verticalScrollBar().value()
+    self.mark_auto_line(L['e'] if L and L.get('reel') else None)
+    self.r_out.verticalScrollBar().setValue(bar)
 
 
+def _event_filter(self, obj, ev):
+    r = getattr(self, 'r_out', None)
+    if r is not None and obj is r.viewport() and ev.type() in (QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) and ev.button() == Qt.LeftButton:
+        double = ev.type() == QEvent.MouseButtonDblClick
+        now = time.monotonic()
+        if double or now - getattr(self, '_dbl', 0) > 0.6:       # not the release that ends a double click
+            pos = ev.position().toPoint()
+            QTimer.singleShot(0, lambda: self.auto_click(pos, double))
+        if double:
+            self._dbl = now
+    return QMainWindow.eventFilter(self, obj, ev)
+
+
+Main.auto_click, Main.eventFilter = _auto_click, _event_filter
 Main.mark_auto_line = _mark_auto_line
 Main.rules, Main.make_first_lap, Main.first_lap_shots = _rules, _make_first_lap, _first_lap_shots
 Main.build_rules_tab, Main.fill_rule_cars, Main.save_rules, Main.auto_pick = _build_rules_tab, _fill_rule_cars, _save_rules, _auto_pick
 
 
 def main():
+    try:                                     # its own taskbar button, not Python's
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('SKR.Studio')
+    except (AttributeError, OSError):
+        pass
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'skr.ico')))
+    app.setStyle(tips.Quick(app.style().objectName()))
     app.setStyleSheet(STYLE)
     w = Main()
     w.show()

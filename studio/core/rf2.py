@@ -16,6 +16,7 @@ Safety (rules from the old project):
 """
 import sys
 import os
+import threading
 import time
 import urllib.request
 
@@ -43,6 +44,29 @@ def status():
     return dict(live=age < 3.0, pos=m.pos(), length=b.get('replayLength'),
                 driver=b.get('replayDriver'), lap=b.get('lapNumber'),
                 rate=m.rate, age=age)
+
+
+_cam = dict(v=None, at=0.0, want=0.0, run=False)
+
+
+def _watch_camera():
+    while time.monotonic() - _cam['want'] < 3:
+        v = _active()
+        if v is not None:
+            _cam.update(v=v, at=time.monotonic())
+        time.sleep(0.15)
+    _cam['run'] = False
+
+
+def camera_now():
+    """The camera rF2 shows right now, whoever chose it: GET activeCamera,
+    0 on board, 1 cockpit, 2 nose, 3 swingman, 4 trackside, 5 spectator.
+    None = not known. Only asked while somebody calls this."""
+    _cam['want'] = time.monotonic()
+    if not _cam['run']:
+        _cam['run'] = True
+        threading.Thread(target=_watch_camera, daemon=True).start()
+    return _cam['v'] if time.monotonic() - _cam['at'] < 1.5 else None
 
 
 LOG = os.path.join((os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'work', 'rf2_commands.log')
@@ -79,7 +103,7 @@ def cue(t, slot, length):
     _put('replayCommand/VCRCOMMAND_STOP')
     _put('replayTime/%.2f' % max(0.0, t))
     if slot is not None:
-        _put('focus/%d' % slot)
+        focus(slot)
     # A seek restarts playback (seen 12 Dec 2026: 766 -> 768 s in 2 s after
     # STOP + seek), so pause again after it.
     time.sleep(0.3)
@@ -128,12 +152,37 @@ def camera(kind, group=1, advance=False):
 
 
 def focus(slot):
+    """Camera to this car. Not sent if rF2 is on it already: selecting the
+    same car again sets its camera up again, seen as a flicker."""
+    if _get('focus') == slot:
+        return
     return _put('focus/%d' % slot)
+
+
+INDEX = {'SCV_COCKPIT': 1, 'SCV_NOSECAM': 2, 'SCV_SWINGMAN': 3, 'SCV_TRACKSIDE': 4}      # as activeCamera counts them
+_last = dict(view=None)
+
+
+def _get(what):
+    try:
+        with urllib.request.urlopen(BASE + what, timeout=1) as r:
+            return int(r.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _active():
+    return _get('activeCamera')
 
 
 def view(name):
     """Show a named view (see VIEWS) on the car rF2 is focused on."""
     kind, group, steps = VIEWS[name]
+    # Already on it: say nothing. A car change keeps the camera (measured 12 Dec
+    # 2026), and selecting the same one again sets it up twice in one cut.
+    if not steps and _last['view'] == name and _active() == INDEX.get(kind, -1):
+        return
+    _last['view'] = name
     camera(kind, group, False)
     for _ in range(steps):
         time.sleep(0.15)

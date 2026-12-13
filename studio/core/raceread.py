@@ -46,9 +46,16 @@ NOT USED (unproven): wings/debris bits, finish, retirements.
 import sys
 import gzip
 import math
+import os
 import struct
+import subprocess
+import sys
+import tempfile
 from collections import defaultdict
 
+import numpy as np
+
+import pitstops
 import vcrdecode
 
 F32 = struct.Struct('<f')
@@ -70,6 +77,9 @@ def where(b0, b2):
     return ' '.join(x for x in (a, b) if x) or ''
 
 
+PEDAL = np.array([i / .63 for i in range(64)])       # 6 bits -> %
+
+
 def drive(b, p, b2):
     """(km/h, gear, throttle %, brake %, yaw) from one car record. Speed: the
     three 14/12/14-bit velocities at byte 8 (1/32, 1/20, 1/32 m/s). Checked
@@ -82,25 +92,154 @@ def drive(b, p, b2):
             (i >> 11 & 63) / .63, (b[p + 36] & 63) / .63, struct.unpack_from('<f', b, p + 57)[0])
 
 
-def read(path, progress=None):
-    head = vcrdecode.load_head(path, 64 << 20)
-    info, start = vcrdecode.parse_header(head)
-    roster = info['roster']
-    raw = dict(lights=[], order=[], cross=defaultdict(list), parts=[],
-               contact=[], impact=[], pit=[], track=defaultdict(list),
-               drive=defaultdict(list), flags=[], susp=[])
-    pos, bits_now, pit_now = {}, {}, {}
-    total = 0
-    with gzip.open(path, 'rb') as f:
+class Rows:
+    """A car's rows as columns (numpy), used like a list of tuples: r[i],
+    r[a:b], len(r), for x in r. col(k) is one column as an array."""
+
+    def __init__(self, *cols):
+        self.cols = cols
+
+    def __len__(self):
+        return len(self.cols[0])
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return list(zip(*(c[i].tolist() for c in self.cols)))
+        return tuple(c[i].item() for c in self.cols)
+
+    def __iter__(self):
+        for a in range(0, len(self), 50000):
+            yield from self[a:a + 50000]
+
+    def col(self, k):
+        return self.cols[k]
+
+
+class _State:
+    """What is gathered while the records go by."""
+    def __init__(self):
+        self.raw = dict(lights=[], order=[], cross=defaultdict(list), parts=[],
+                        contact=[], impact=[], pit=[], track={}, drive={},
+                        flags=[], susp=[])
+        self.pos, self.bits, self.pit = {}, {}, {}
+
+
+def _small(s, t, cid, b2, b3, ln, buf, p):
+    """One record, its payload at buf[p]. The only place that says what a
+    record means; rust/skrread picks the same records out of the file."""
+    if b3 == 0x05 and ln == 65 and cid != 255:
+        bits = (buf[p + 4] | (buf[p + 5] << 8) | (buf[p + 6] << 16)) & 0x3FFFF
+        was = s.bits.get(cid, 0)
+        if bits != was:
+            for w in range(4):
+                if (bits ^ was) >> w & 1:
+                    s.raw['parts'].append((t, cid, w, bits >> w & 1, bits))
+            s.bits[cid] = bits
+    elif b3 == 0x25 and b2 == 0x0c and ln == 10 and cid != 255:
+        s.raw['contact'].append((t, cid, bytes(buf[p:p + 10]), dict(s.pos)))
+    elif b3 == 0x45 and b2 == 0x22 and ln == 33 and cid != 255:
+        s.raw['impact'].append((t, cid, buf[p + 32]))
+    elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 1 and cid != 255:
+        v = buf[p] & 15
+        if v != s.pit.get(cid):
+            s.raw['pit'].append((t, cid, v, buf[p]))
+            s.pit[cid] = v
+    elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 6 and cid != 255:      # the exit
+        if s.pit.get(cid) != 4:
+            s.raw['pit'].append((t, cid, buf[p] & 15, buf[p]))
+            s.pit[cid] = buf[p] & 15
+    elif b3 == 0x45 and b2 == 0x34 and cid != 255:
+        s.raw['susp'].append((t, cid))
+    elif cid == 255 and b3 >> 5 == 3 and b2 == 0x10:
+        v = bytes(buf[p:p + ln])
+        if not s.raw['flags'] or s.raw['flags'][-1][1] != v:
+            s.raw['flags'].append((t, v))
+    elif cid == 255 and b3 == 0x2d and b2 == 0x14 and ln == 3:
+        if not s.raw['lights'] or s.raw['lights'][-1][1] != buf[p]:
+            s.raw['lights'].append((t, buf[p]))
+    elif cid == 255 and b3 == 0x7d and (b2 >> 1) == 0x30 and ln >= 21:
+        k = buf[p]
+        s.raw['order'].append((t, list(buf[p + 21:p + 21 + k])))
+    elif b3 == 0x7d and b2 == 0x0c and ln in (16, 19) and cid != 255:
+        el, et = struct.unpack_from('<2f', buf, p)
+        s.raw['cross'][cid].append((et, buf[p + 8], buf[p + 9] >> 6, el))
+
+
+ROW = np.dtype([('t', '<f4'), ('x', '<f4'), ('z', '<f4'), ('v', '<f8'), ('g', 'i1'), ('th', 'u1'), ('br', 'u1'), ('yaw', '<f4')])
+EV = struct.Struct('<f3BH')
+
+
+def _exe():
+    for d in (getattr(sys, '_MEIPASS', None), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        p = d and os.path.join(d, 'bin', 'skrread.exe')
+        if p and os.path.isfile(p):
+            return p
+
+
+def _read_fast(path, start, progress):
+    """(_State, last time) by bin/skrread.exe (source: rust/skrread), or None
+    when there is no such program or it fails: then Python reads the file."""
+    exe = _exe()
+    if not exe or os.environ.get('SKRREAD') == '0':
+        return None
+    fd, out = tempfile.mkstemp(prefix='skrread_')
+    os.close(fd)
+    try:
+        pr = subprocess.Popen([exe, path, str(start), out], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                              creationflags=0x08000000 if os.name == 'nt' else 0, text=True)
+        ok = False
+        for line in pr.stdout:
+            if line.startswith('P ') and progress:
+                progress(float(line[2:]))
+            ok = ok or line.startswith('OK')
+        if pr.wait() or not ok:
+            return None
+        with open(out, 'rb') as f:
+            b = f.read()
+        if b[:5] != b'SKRR1':
+            return None
+        total, n = struct.unpack_from('<dQ', b, 5)
+        s, o, end = _State(), 21, 21 + n
+        while o < end:
+            t, cid, b2, b3, ln = EV.unpack_from(b, o)
+            o += 9
+            if b3 == 0xff:                         # where every car is, before a contact
+                s.pos = {b[q]: struct.unpack_from('<2f', b, q + 1) for q in range(o, o + ln, 9)}
+            else:
+                _small(s, t, cid, b2, b3, ln, b, o)
+            o += ln
+        cars, o = b[o], o + 1
+        for _ in range(cars):
+            cid, k = struct.unpack_from('<BI', b, o)
+            r = np.frombuffer(b, ROW, k, o + 5)
+            o += 5 + k * ROW.itemsize
+            if k:
+                t = r['t'].astype(float)
+                s.raw['track'][cid] = Rows(t, r['x'].copy(), r['z'].copy())
+                s.raw['drive'][cid] = Rows(r['v'].copy(), r['g'].copy(), PEDAL[r['th']], PEDAL[r['br']], r['yaw'].copy())
+        return s, total
+    except (OSError, ValueError, struct.error, IndexError):
+        return None
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+
+
+def _read_python(path, start, progress):
+    s = _State()
+    pos, track, drv = s.pos, defaultdict(list), defaultdict(list)
+    total, size = 0, max(1, os.path.getsize(path))
+    with open(path, 'rb') as file, gzip.open(file, 'rb') as f:
         f.read(start)
-        buf, o, eof, done = b'', 0, False, 0
+        buf, o, eof = b'', 0, False
         while True:
-            if len(buf) - o < 1 << 16 and not eof:
+            if len(buf) - o < 1 << 20 and not eof:
                 b = f.read(16 << 20)
                 eof = not b
-                done += len(b)
                 if progress:
-                    progress(done)
+                    progress(file.tell() / size)
                 buf, o = buf[o:] + b, 0
             if len(buf) - o < 6:
                 break
@@ -122,52 +261,37 @@ def read(path, progress=None):
                     x, y, z = XYZ.unpack_from(buf, p + 41)
                     if abs(x) < 1e5 and abs(z) < 1e5:
                         pos[cid] = (x, z)
-                        tr = raw['track'][cid]
+                        tr = track[cid]
                         if not tr or t - tr[-1][0] >= TRACK_STEP:
                             tr.append((t, x, z))
-                            raw['drive'][cid].append(drive(buf, p, b2))
-                    bits = (buf[p + 4] | (buf[p + 5] << 8) | (buf[p + 6] << 16)) & 0x3FFFF
-                    was = bits_now.get(cid, 0)
-                    if bits != was:
-                        for w in range(4):
-                            if (bits ^ was) >> w & 1:
-                                raw['parts'].append((t, cid, w, bits >> w & 1, bits))
-                        bits_now[cid] = bits
-                elif b3 == 0x25 and b2 == 0x0c and ln == 10 and cid != 255:
-                    raw['contact'].append((t, cid, bytes(buf[p:p + 10]), dict(pos)))
-                elif b3 == 0x45 and b2 == 0x22 and ln == 33 and cid != 255:
-                    raw['impact'].append((t, cid, buf[p + 32]))
-                elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 1 and cid != 255:
-                    v = buf[p] & 15
-                    if v != pit_now.get(cid):
-                        raw['pit'].append((t, cid, v, buf[p]))
-                        pit_now[cid] = v
-                elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 6 and cid != 255:      # the exit
-                    if pit_now.get(cid) != 4:
-                        raw['pit'].append((t, cid, buf[p] & 15, buf[p]))
-                        pit_now[cid] = buf[p] & 15
-                elif b3 == 0x45 and b2 == 0x34 and cid != 255:
-                    raw['susp'].append((t, cid))
-                elif cid == 255 and b3 >> 5 == 3 and b2 == 0x10:
-                    v = bytes(buf[p:p + ln])
-                    if not raw['flags'] or raw['flags'][-1][1] != v:
-                        raw['flags'].append((t, v))
-                elif cid == 255 and b3 == 0x2d and b2 == 0x14 and ln == 3:
-                    if not raw['lights'] or raw['lights'][-1][1] != buf[p]:
-                        raw['lights'].append((t, buf[p]))
-                elif cid == 255 and b3 == 0x7d and (b2 >> 1) == 0x30 and ln >= 21:
-                    k = buf[p]
-                    raw['order'].append((t, list(buf[p + 21:p + 21 + k])))
-                elif b3 == 0x7d and b2 == 0x0c and ln in (16, 19) and cid != 255:
-                    el, et = struct.unpack_from('<2f', buf, p)
-                    raw['cross'][cid].append((et, buf[p + 8], buf[p + 9] >> 6, el))
+                            drv[cid].append(drive(buf, p, b2))
+                _small(s, t, cid, b2, b3, ln, buf, p)
             if not ok:
                 break
             total = t
+    for c in track:
+        s.raw['track'][c] = Rows(*(np.array(v) for v in zip(*track[c])))
+        s.raw['drive'][c] = Rows(*(np.array(v) for v in zip(*drv[c])))
+    return s, total
+
+
+def read(path, progress=None):
+    """progress: called with the share of the file read, 0 to 1."""
+    try:
+        info, start = vcrdecode.parse_header(vcrdecode.load_head(path))
+    except Exception:
+        info, start = vcrdecode.parse_header(vcrdecode.load_head(path, 64 << 20))
+    s, total = _read_fast(path, start, progress) or _read_python(path, start, progress)
+    raw = s.raw
     raw['cross'] = dict(raw['cross'])
-    raw['track'] = dict(raw['track'])
+    for rows in raw['cross'].values():      # the lap is one byte: after 255 comes 0 again
+        add = 0
+        for i, (et, l, line, el) in enumerate(rows):
+            if i and l + add < rows[i - 1][1] - 128:
+                add += 256
+            rows[i] = (et, l + add, line, el)
     return {'path': path, 'track': info['track'], 'mod': info['mod'],
-            'roster': {k: v for k, v in roster.items()}, 'length': total, 'raw': raw}
+            'roster': {k: v for k, v in info['roster'].items()}, 'length': total, 'raw': raw}
 
 
 def _near(p, cid, positions):
@@ -250,33 +374,34 @@ def events(race):
                         + ('' if WHEEL_SEEN[w] else '  (not watched yet)'),
                         raw='part bits 0x%05x' % bits, proven=WHEEL_SEEN[w]))
 
-    # Pit stops: stopped (3) in the box.
+    # Pit stops: stopped (3) in the box, and the stops rF2 has no 3 for.
+    have = []
     for t, cid, v, byte in r['pit']:
         if v == 3:
-            out.append(dict(t=t, kind='pit stop', car=cid, other=None,
-                            text='%s stops in the pit box' % name(cid),
+            s = min(pitstops.stops(race).get(cid, ()), key=lambda s: abs(t - s['box']), default=None)
+            s = s if s and s['rec3'] is not None and abs(s['rec3'] - t) < .01 else None
+            have.append(id(s))
+            out.append(dict(t=t, kind='pit stop', car=cid, other=None, stop=s,
+                            text='%s stops in the pit box' % name(cid) + (': ' + pitstops.text(s) if s else ''),
                             raw='pit state byte 0x%02x' % byte, proven=True))
+    for cid, lst in pitstops.stops(race).items():
+        for s in lst:
+            if id(s) not in have:
+                out.append(dict(t=s['box'], kind='pit stop', car=cid, other=None, stop=s,
+                                text='%s stops in the pit box: %s' % (name(cid), pitstops.text(s)),
+                                raw='no "stopped" record; in the pit lane and below 1 km/h', proven=True))
 
     # Off track: all 4 wheels past the road edge, see offtrack.py.
     for a, b, cid, side, m in race.get('off') or ():
         out.append(dict(t=a, kind='off track', car=cid, other=None, off=b - a,
                         text='%s goes off on the %s, %s' % (name(cid), side, 'for %.1f s' % (b - a) if b - a < 60 else 'and stays there'),
-                        raw='4 wheels past the edge, most %.1f m' % m, proven=False))
+                        raw='4 wheels past the edge, most %.1f m' % m, proven=True))
 
     # Passes: two cars swap places in rF2's own running
     # order between one ~4 s record and the next, after the green, neither in
-    # the pit lane (pit state 1-4) at that moment.
-    pitting = defaultdict(list)
-    for t, cid, v, _ in r['pit']:
-        pitting[cid].append((t, v))
-
+    # the pit lane at that moment.
     def in_pits(cid, t):
-        v = 0
-        for tt, vv in pitting.get(cid, ()):
-            if tt > t:
-                break
-            v = vv
-        return v in (2, 3, 4)
+        return pitstops.in_lane(race, cid, t)
     prev = None
     for t, order in r['order']:
         if t < green or not order:
@@ -410,7 +535,7 @@ def lap_dist(race, m, cid, t):
     tr = race['raw']['track'].get(cid)
     if not tr or not m:
         return None
-    i = bisect.bisect_right([p[0] for p in tr], t) - 1
+    i = int(np.searchsorted(tr.col(0), t, 'right')) - 1
     if i < 0:
         return None
     _, x, z = tr[i]
