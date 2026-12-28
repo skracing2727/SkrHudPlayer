@@ -4,6 +4,8 @@
   lap, gaps     line crossing records. A gap is the difference between two
                 cars' crossing times of the SAME line on the SAME lap, so it
                 is exact there and is held until the next line.
+  live gaps     the time since the car ahead was at the same place, from the
+                recorded positions (about 9 a second). See _live.
   last, best    the lap time in the S/F crossing record (line 0). The value at
                 S1/S2 is time into the lap, and -1 means no time: not used.
   pit           pitstops.py: the pit state records, and the car standing still.
@@ -13,7 +15,11 @@ replay does not say why it left."""
 import re
 from bisect import bisect_right
 
+import numpy as np
+
+import pitpath
 import pitstops
+import drivers
 import raceread
 import radar
 import recinfo
@@ -21,56 +27,111 @@ import recinfo
 SEQ = {1: 0, 2: 1, 0: 2}        # S1, S2, S/F within a lap
 
 
+NEAR = 40.0                     # m: the same place on the track, also seen from the pit lane
 GROUP_COLS = ['#e5484d', '#3b9bff', '#46c46a', '#f2cf45', '#b57bee', '#f58a3c']
+
+
 class OverlayData:
     def __init__(self, race, tmap):
         r = race['raw']
         self.rec, self.rec_dmg = recinfo.read(race['path'])
-        self.cls = {}                           # car model -> {group}, typed by the user
+        two = race.get('rec2')              # the second recorder, where the first one has nothing
+        if two and self.rec_dmg is None:
+            self.rec, self.rec_dmg = self.rec or two['cars'], two['damage']
+        self.cls = {}                       # car model -> {group}, typed by the user
         self.results = race.get('results') or {}       # rF2's results file, see results.py
-        self.nums = {c: x['num'] for c, x in self.results.items() if x['num']}
+        # the number: recorder, else rF2's results file, else the digits the car file's name begins with (20_AMR.VEH)
+        self.nums = {c: m[0] for c, x in race['roster'].items() if (m := re.match(r'\d{1,3}(?=[_\W])', x.get('vehicle') or ''))}
+        self.nums.update((c, x['num']) for c, x in self.results.items() if x['num'])
         self.nums.update((c, x['num']) for c, x in self.rec.items() if x.get('num'))
         self.grp = {}                       # class name -> colour, picked by the user
         self.drive_t = None
         self.flags = [(t, v) for t, v in r['flags']]
         self.flags_t = [t for t, _ in self.flags]
         self.race, self.map = race, tmap
-        self.green = next((t for t, fr in r['lights'] if fr == 6), 0.0)
+        self.green = raceread.green(r)
         self.order = r['order']
         self.order_t = [t for t, _ in self.order]
         self.cross, self.cross_t, self.seq_et = {}, {}, {}
+        self.line, self.line_t, self.lap_last, self.lap_best = {}, {}, {}, {}      # the finish line only, made once: car() looks in them
         for cid, rows in r['cross'].items():
             rows = [(et, l * 3 + SEQ[line], line, el, l) for et, l, line, el in sorted(rows)
                     if et > self.green and line in SEQ]
+            # a lap number that comes twice at the finish line: only the later crossing counts, it ends that lap
+            # (as raceread.line_rows and directing.Race.laps; Castle Combe car 27, the roll over the line at Spa)
+            last = {x[4]: i for i, x in enumerate(rows) if x[2] == 0}
+            rows = [x for i, x in enumerate(rows) if x[2] or last[x[4]] == i]
             self.cross[cid] = rows
             self.cross_t[cid] = [x[0] for x in rows]
             d = self.seq_et[cid] = {}
             for x in rows:
                 d.setdefault(x[1], x[0])
+            laps = self.line[cid] = [x for x in rows if x[2] == 0]
+            self.line_t[cid] = [x[0] for x in laps]
+            a, b = self.lap_last[cid], self.lap_best[cid] = [], []       # the last and the best lap time after each crossing
+            for x in laps:
+                v = x[3] if x[3] > 0 else None           # -1: no time for this lap
+                a.append(v if v is not None else a[-1] if a else None)
+                b.append(v if not b or b[-1] is None else b[-1] if v is None else min(b[-1], v))
         self.track_t = {c: rows.col(0) for c, rows in r['track'].items()}
+        self._path, self._seen_live = {}, {}
         self.stops, self.lane = pitstops.stops(race), pitstops.lane(race)
+        self.drs, self.drs_range = raceread.drs(race), raceread.drs_range(race)
         self.parts = {}
         for t, cid, w, on, _ in r['parts']:
             if w < 2:
                 self.parts.setdefault(cid, []).append((t, w, on))
+        self.ids = [c for c, v in race['roster'].items() if not v.get('safetyCar')]
+        self.over = self._over()
         fin = [(x[4], -x[0]) for c in self.cross for x in self.cross[c] if x[2] == 0]
-        self.flag = -max(fin)[1] if fin else race['length']
+        # a recording that stops before the race ends (a part of a long race, a practice): no finish in it
+        self.flag = race['length'] + 1.0 if self.over is False else -max(fin)[1] if fin else race['length']
+        self.done = {c: n + 1 for c, _, n in self.finish_order()}      # car -> the laps it had done at its finish
         self.posts = max((a for t, v in self.flags for a in v[1::2] if t > self.flag), default=0) or \
             max((a for _, v in self.flags for a in v[1::2]), default=1)
         grid = self._order_rec(self.green)
         self.grid = {c: i + 1 for i, c in enumerate(grid)}
-        self.ids = [c for c, v in race['roster'].items() if not v.get('safetyCar')]
         # the last place each car held, for cars rF2 has dropped
         self.seen = {}
         for t, o in self.order:
             for i, c in enumerate(o):
                 self.seen.setdefault(c, []).append((t, i + 1))
+        self.seen_t = {c: [x[0] for x in rows] for c, rows in self.seen.items()}
+        self._ts, self._cgrid = {}, None
+
+    def _over(self):
+        """Was the race over in this recording? By the end rF2 itself had planned (a time or a number of
+        laps), as directing.Race.over. None = the replay does not say."""
+        line = []
+        for c in self.ids:
+            by, sector = {}, False
+            for x in self.cross.get(c, ()):
+                if x[2]:
+                    sector = True
+                elif x[4] or sector:                    # the line crossed from the grid is not a lap
+                    by[x[4]] = x[0]
+            line += [(by[k], n) for n, k in enumerate(sorted(by), 1)]
+        plan = self.race['raw'].get('plan') or []
+        if not line or not plan:
+            return None
+        last = max(line)[0]
+        _, laps, end = ([p for p in plan if p[0] <= last] or plan[:1])[-1]
+        if 0 < end < 1e30:
+            return last >= end
+        return max(n for _, n in line) >= laps if 0 < laps < 2 ** 31 - 1 else None
+
+    def _times(self, rows):
+        """The times of a list of rows (the first of each), made once per list: for bisect."""
+        k = self._ts.get(id(rows))
+        if k is None or k[0] is not rows or len(k[1]) != len(rows):
+            k = self._ts[id(rows)] = rows, [x[0] for x in rows]
+        return k[1]
 
     def group(self, cid):
         """The car's racing class: typed by the user, else from the results
         file, else the replay's own class of that car model."""
         cls = self.race['roster'][cid].get('carClass', '')
-        return self.cls.get(cls, {}).get('group') or self.group_found(cls) or cls
+        return self.cls.get(cls, {}).get('group') or (self.results.get(cid) or {}).get('group') or self.group_found(cls) or cls
 
     def group_found(self, cls):
         return next((x['group'] for c, x in self.results.items() if x['group'] and self.race['roster'][c].get('carClass', '') == cls), '')
@@ -90,7 +151,7 @@ class OverlayData:
         if self.rec_dmg is None or cid not in self.rec:
             return None
         rows = self.rec_dmg.get(cid, ())
-        k = bisect_right([x[0] for x in rows], t) - 1
+        k = bisect_right(self._times(rows), t) - 1 if rows else -1
         _, d, flat, off, part = rows[k] if k >= 0 else (0, (0,) * 8, 0, 0, 0)
         body = 1 - sum(d) / 16
         return dict(d=list(d), flat=flat, off=off, body=round(100 * body),
@@ -122,7 +183,7 @@ class OverlayData:
         the user marked it right."""
         out = [dict(t=round(e['t'], 2), kind=e['kind'], car=e['car'], other=e.get('other'), lap=e.get('lap'),
                     clock=e['clock'], stop=self._stop(e.get('stop'), e['car']), place=(re.search(r'for P(\d+)', e['text']) or [None, None])[1])
-               for e in events if e['car'] is not None and e['kind'] not in ('first lap', 'moment') and e['t'] >= self.green
+               for e in events if e['car'] is not None and e['kind'] not in ('first lap', 'moment') and e.get('fight') is not False and e['t'] >= self.green
                and not e.get('copy') and verdict(e) != 'wrong' and (e['proven'] or verdict(e) == 'right')]
         best = min(((x[3], x[0], c, x[4]) for c in self.ids for x in self.cross.get(c, ()) if x[2] == 0 and x[3] > 0), default=None)
         if best:
@@ -135,7 +196,23 @@ class OverlayData:
         if not s or s['go'] is None:
             return None
         say = [w for w in (s['lane'] is not None and '%.1f s in the pit lane' % s['lane'], s['stopped'] is not None and '%.1f s stopped' % s['stopped']) if w]
+        say += s.get('wing', [])
         return [round(s['out'] or s['go'], 2), pitstops.text(s, True), ', '.join(say)]
+
+    def pit_line(self, cid):
+        """The car's stops for the pit timeline: into the pit lane, standing,
+        driving off, back on the track (None = not known or never), the lap it
+        came in on, and the laps of the stint before it (full laps since it
+        left its box, counted as the tower's 'laps since stop')."""
+        laps = self.line.get(cid, ())
+        out, left = [], self.green
+        for s in self.stops.get(cid, ()):
+            a = s['t_in'] if s['t_in'] is not None else s['box']
+            before = [x for x in laps if x[0] <= a]
+            out.append(dict(a=round(a, 2), box=round(s['box'], 2), go=None if s['go'] is None else round(s['go'], 2), out=None if s['out'] is None else round(s['out'], 2),
+                            lap=before[-1][4] + 2 if before else 1, laps=sum(1 for x in laps if left < x[0] <= s['box'])))
+            left = s['go'] if s['go'] is not None else 1e9
+        return out
 
     def _order_rec(self, t):
         if not self.order:
@@ -149,13 +226,24 @@ class OverlayData:
             for x in rows:
                 if x[2] == 0:
                     laps[x[4]] = min(x[0], laps.get(x[4], 1e9))
-        return dict(events=self.marks(events, verdict), laps=[self.green] + [laps[k] for k in sorted(laps)],
-                    nums=self.nums, groups=self.groups(), track=self.race['track'], green=self.green, length=self.race['length'],
-                    cars={c: dict(name=ros[c].get('driver', ''), veh=ros[c].get('vehicle', ''),
+        return dict(grid=sorted(self.grid, key=self.grid.get), flag=self.flag, finish=self.finish_order(),
+                    pits={c: self.pit_line(c) for c in self.ids}, events=self.marks(events, verdict), laps=[self.green] + [laps[k] for k in sorted(laps)],
+                    nums=self.nums, groups=self.groups(), track=self.race['track'], green=self.green, reds=raceread.reds(self.race['raw']), length=self.race['length'],
+                    cars={c: dict(name=drivers.rows(self.race, c)[0][1], stints=drivers.rows(self.race, c), veh=ros[c].get('vehicle', ''),
                                   cls=ros[c].get('carClass', ''), grp=self.group(c)) for c in self.ids},
                     lap=m['length'] if m else None, sectors=m['sectors'] if m else [],
                     road=[[x[2:6] for x in m['road'][k]] for k in ('loop', 'pit')] if m and m.get('road') else None,
-                    map=dict(points=m['points'], dist=m['dist']) if m else None)
+                    map=dict(points=m['points'], dist=m['dist'], pit=(m.get('pit') or {}).get('points'), pit_cars=pitpath.trace(self.race, m['points'])) if m else None)
+
+    def finish_order(self):
+        """[[car, time at the line, laps]] of every car that crossed the line once the winner had (self.flag), in
+        finishing order: more laps first, then who crossed first. From the replay's own line crossings."""
+        out = []
+        for c in self.ids if self.over is not False else ():          # no finish in a recording that stops before the end
+            x = next((x for x in self.line.get(c, ()) if x[0] >= self.flag - .01), None)
+            if x:
+                out.append([c, round(x[0], 3), x[4]])
+        return sorted(out, key=lambda r: (-r[2], r[1]))
 
     def _last(self, cid, t):
         """index of the car's last crossing at t, or -1"""
@@ -179,11 +267,54 @@ class OverlayData:
         a = self.seq_et[ahead].get(seq)
         return None if a is None or a > et else ['t', round(et - a, 3)]
 
+    def _live(self, cid, ahead, t):
+        """_gap, but moving between the lines: how long ago `ahead` was where
+        `cid` is now. Looked for only between the line they both passed last
+        and the next one, so another part of the track is never meant. The
+        value of every full second, so it can be read. Where the place is not
+        found (or laps down) it is the gap at the line."""
+        t = float(int(t))
+        key = (cid, ahead)
+        if self._seen_live.get(key, (None,))[0] == t:
+            return self._seen_live[key][1]
+        g = self._gap(cid, ahead, t)
+        if g and g[0] == 't':
+            g = self._place_gap(cid, ahead, t) or g
+        self._seen_live[key] = t, g
+        return g
+
+    def _place_gap(self, cid, ahead, t):
+        seq = self.cross[cid][self._last(cid, t)][1]
+        me, ts = self.xy(cid, t), self.track_t.get(ahead)
+        if me is None or ts is None:
+            return None
+        if ahead not in self._path:
+            rows = self.race['raw']['track'][ahead]
+            self._path[ahead] = np.column_stack([np.asarray(rows.col(1), float), -np.asarray(rows.col(2), float)])
+        a = self.seq_et[ahead][seq] - .5
+        b = min(t, self.seq_et[ahead].get(seq + 1, t) + .5)
+        i, j = max(0, bisect_right(ts, a) - 1), bisect_right(ts, b)
+        p, w = self._path[ahead][i:j], np.asarray(ts[i:j], float)
+        if len(p) < 2:
+            return None
+        d = p[1:] - p[:-1]
+        n = (d ** 2).sum(1)
+        k = np.clip(((np.array(me) - p[:-1]) * d).sum(1) / np.where(n > 0, n, 1), 0, 1)
+        away = np.hypot(*(p[:-1] + d * k[:, None] - me).T)
+        m = int(away.argmin())
+        if away[m] > NEAR:                  # `ahead` has not been here: passed on the road, rF2's running order follows within 4 s
+            return ['t', 0.0] if seq + 1 not in self.seq_et[ahead] or self.seq_et[ahead][seq + 1] > t else None
+        return ['t', round(max(0.0, t - float(w[m] + k[m] * (w[m + 1] - w[m]))), 3)]
+
+    def drs_now(self, cid, t):
+        """2 = open, 1 = close enough to use it (needs the second recorder's file), 0 = neither; None: a race without DRS."""
+        if not self.drs:
+            return None
+        return 2 if any(a <= t < b for a, b in self.drs.get(cid, ())) else int(any(x[0] <= t < x[1] for x in self.drs_range.get(cid, ())))
+
     def car(self, cid, t):
-        rows = self.cross.get(cid, [])
-        n = self._last(cid, t) + 1
-        laps = [x for x in rows[:n] if x[2] == 0]
-        times = [x[3] for x in laps if x[3] > 0]
+        laps, ts = self.line.get(cid, ()), self.line_t.get(cid, ())
+        n = bisect_right(ts, t)                     # finish line crossings so far
         off = {}
         for tt, w, on in self.parts.get(cid, ()):
             if tt <= t:
@@ -191,11 +322,12 @@ class OverlayData:
         into = next((a for a, b in self.lane.get(cid, ()) if a <= t < b), None)
         st = [s for s in self.stops.get(cid, ()) if s['box'] <= t]
         done = [s for s in st if s['go'] is not None and s['go'] <= t]
-        lap = (laps[-1][4] + 2) if laps else 1
-        since = sum(1 for x in laps if x[0] > (done[-1]['go'] if done else self.green))
-        return dict(dmg=self.damage(cid, t), stint=since, pit_t=round(t - into, 1) if into is not None else None,
-                    lap=lap, last=times[-1] if times else None,
-                    best=min(times) if times else None, stops=len(st), still=round(done[-1]['stopped'], 1) if done else None,
+        lap = (laps[n - 1][4] + 2) if n else 1
+        lap = min(lap, self.done.get(cid, lap))     # it has finished: its last lap stays, there is no next one
+        since = n - bisect_right(ts, done[-1]['go'] if done else self.green)
+        return dict(drs=self.drs_now(cid, t), dmg=self.damage(cid, t), stint=since, pit_t=round(t - into, 1) if into is not None else None,
+                    lap=lap, last=self.lap_last[cid][n - 1] if n else None,
+                    best=self.lap_best[cid][n - 1] if n else None, stops=len(st), still=round(done[-1]['stopped'], 1) if done else None,
                     lane=next((round(s['lane'], 1) for s in reversed(done) if s['lane'] is not None and s['out'] <= t), None),
                     pit=into is not None, wheel=sorted(w for w, on in off.items() if on))
 
@@ -217,12 +349,16 @@ class OverlayData:
 
     @property
     def cgrid(self):
-        """{car: grid place within its class}"""
+        """{car: grid place within its class}. Kept until the user changes a class."""
+        key = [(k, v.get('group')) for k, v in self.cls.items()]
+        if self._cgrid and self._cgrid[0] == key:
+            return self._cgrid[1]
         n, out = {}, {}
         for c in sorted(self.grid, key=self.grid.get):
             if c in self.race['roster']:
                 g = self.group(c)
                 n[g] = out[c] = n.get(g, 0) + 1
+        self._cgrid = key, out
         return out
 
     def at(self, t, focus=None):
@@ -230,8 +366,8 @@ class OverlayData:
         gone = []
         for c in self.ids:
             if c not in now:
-                held = [p for tt, p in self.seen.get(c, ()) if tt <= t]
-                gone.append((held[-1] if held else 99, c))
+                k = bisect_right(self.seen_t.get(c, ()), t)
+                gone.append((self.seen[c][k - 1][1] if k else 99, c))
         cars = []
         cgrid = self.cgrid
         ahead = {}                              # class -> its cars so far, in order
@@ -241,10 +377,12 @@ class OverlayData:
             d.update(id=c, pos=i + 1 if here else None, xy=self.xy(c, t) if here else None,
                      gap=self._gap(c, now[0], t) if here and i else None,
                      int=self._gap(c, now[i - 1], t) if here and i else None,
+                     lgap=self._live(c, now[0], t) if here and i else None, lint=self._live(c, now[i - 1], t) if here and i else None,
                      gain=(self.grid[c] - i - 1) if here and c in self.grid else None)
             if here:                            # the same within its class
                 g = ahead.setdefault(self.group(c), [])
                 d.update(cpos=len(g) + 1, cgap=self._gap(c, g[0], t) if g else None, cint=self._gap(c, g[-1], t) if g else None,
+                         clgap=self._live(c, g[0], t) if g else None, clint=self._live(c, g[-1], t) if g else None,
                          cgain=cgrid[c] - len(g) - 1 if c in cgrid else None)
                 g.append(c)
             cars.append(d)

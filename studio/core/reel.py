@@ -7,6 +7,7 @@ either event."""
 import math
 
 LEAST = 5.0               # s: nothing is on screen for less (user, 12 Dec 2026); what does not fit gets its own clip
+HAND = 1.0                # s the same for a list of cameras: times set by hand are kept (user, 21 Dec 2026)
 LEAD, TAIL = 1.5, 1.5     # s an event is on screen before and after its moment, at least
 
 
@@ -43,14 +44,14 @@ def close(race, e, f, near):
     return False
 
 
-def steady(shots, end):
-    """Shots without one shorter than LEAST: the view before it stays on (the
+def steady(shots, end, least=None):
+    """Shots without one shorter than `least` (LEAST): the view before it stays on (the
     first one goes to the view after it)."""
     out = list(shots)
     while len(out) > 1:
         d = [y - x[0] for x, y in zip(out, [x[0] for x in out[1:]] + [end])]
         i = min(range(len(d)), key=d.__getitem__)
-        if d[i] >= LEAST - .02:
+        if d[i] >= (LEAST if least is None else least) - .02:
             break
         if i:
             del out[i]
@@ -95,13 +96,14 @@ def groups(race, items, near, each=5):
     return sorted(out, key=lambda g: (g['a'], when(g['ev'][0])))
 
 
-def shots(g, each, cams):
+def shots(g, each, cams, listed=lambda e: False):
     """The cameras of a clip. cams(event, from, to) -> [(from, slot, camera)]. Also
-    returns [(from, event)]: which event is on screen. Both change together."""
+    returns [(from, event)]: which event is on screen. Both change together.
+    listed(event): its cameras are a list with times of their own."""
     at = turns(g['ev'], g['a'], g['b'], each) or [g['a']]
     out = []
     for e, a, b in zip(g['ev'], at, at[1:] + [g['b']]):
         s = sorted(cams(e, a, b), key=lambda x: x[0])
         first = [x for x in s if x[0] <= a] or s[:1]
-        out += steady([(a,) + tuple(first[-1][1:])] + [x for x in s if a < x[0] < b], b)
+        out += steady([(a,) + tuple(first[-1][1:])] + [x for x in s if a < x[0] < b], b, HAND if listed(e) else None)
     return [x for i, x in enumerate(out) if not i or x[1:] != out[i - 1][1:]], list(zip(at, g['ev']))

@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 import pitstops
+import raceread
 
 WHEELBASE, WIDTH = 2.6, 1.6     # m, assumed: a GT car's wheel centres
 MIN_T = 0.3                     # s: shorter is noise of 10 positions a second
@@ -66,20 +67,24 @@ def car(race, road, cid):
     return t, out, side
 
 
-def find(race, tmap):
-    """[(start, end, car, side, most metres)]"""
+def find(race, tmap, progress=None):
+    """[(start, end, car, side, most metres)]. progress: called with the share of the cars done, 0 to 1."""
     if not tmap or not tmap.get('road'):
         return []
     road, pit = (np.array(tmap['road'][k], float) for k in ('loop', 'pit'))
     r = race['raw']
-    green = next((t for t, f in r['lights'] if f == 6), 0.0)
+    green = raceread.green(r)
     done = [rows[-1][0] for rows in r['cross'].values() if rows]
     lead = max((x[1] for rows in r['cross'].values() for x in rows if x[2] == 0), default=0)
     flag = min((x[0] for rows in r['cross'].values() for x in rows if x[2] == 0 and x[1] == lead), default=race['length'])
     out = []
     ids = [c for c in r['track'] if c in race['roster'] and not race['roster'][c].get('safetyCar') and len(r['track'][c]) >= 10]
     with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
-        cars = list(pool.map(lambda c: car(race, road, c), ids))
+        cars = []
+        for x in pool.map(lambda c: car(race, road, c), ids):
+            cars.append(x)
+            if progress:
+                progress(len(cars) / len(ids))
     for cid, (t, m, side) in zip(ids, cars):
         end = next((x[0] for x in r['cross'].get(cid, ()) if x[2] == 0 and x[0] >= flag), race['length'] if not done else max(done))
         ok = (m > 0) & (t > green) & (t < end)

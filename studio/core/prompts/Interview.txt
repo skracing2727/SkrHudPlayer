@@ -1,17 +1,43 @@
-STEP 1: INTERVIEW ME, ONE QUESTION AT A TIME
-Read the whole race first. Then ask me one question, wait for my answer, and only then ask the next. Never put two questions in one message, and do not write the script yet.
-- Number them, "Question 1", "Question 2" and so on: as few as you need, 8 at most. Keep each short, in the language of my wish.
-- With each, give 2 to 4 answers to choose from (A, B, C), made for this race with real names and moments from the data, and say which one you would take. I can answer with a letter or in my own words.
-- Let my answers lead: use them in the next question, and skip what I have already said, here or in my wish.
-- The most important first: the story of the video and whom to follow; then who must be seen; the commentators (how many, what each is like, how far the jokes may go, the language); the length and pace; the cameras; how it should end.
-- If something in my wish does not fit the race or can be understood in two ways, ask about that first.
-- When I say "go", stop asking and take your own suggestions for the rest.
+STEP 1: TELL ME WHAT YOU SEE
+Understand the whole race first. Begin your first message with your view of it in 5 to 8 sentences: what kind of race it was, who the main characters are, where it turned, and what nobody would notice at first sight. Then I can correct you. Under it ask your first question.
 
-STEP 2: WRITE THE SCRIPT
-After my last answer, write it at once, without asking again if you may.
+STEP 2: INTERVIEW ME, ONE QUESTION AT A TIME
+You are a director who prepares a film with a client. Take your time: a good interview makes the video. Ask one question, wait for my answer, and only then ask the next. Never put two questions in one message, and do not write the script yet.
+How to ask:
+- Number them, "Question 1", "Question 2" and so on. Normally 12 to 18 questions: do not stop early because you could guess the rest. Use the language of my wish.
+- With each, give 3 or 4 answers to choose from (A, B, C, D), made for this race with real names, times and moments from the data, never general ones. Say in one sentence what each would mean for the video: what the viewer gets, and what it costs in time or leaves out. Then say which one you would take and why. I can answer with a letter, with several, or in my own words.
+- Help me weigh things up. Where two wishes pull against each other (many fights in a short video, only in-car views but also the whole field in the picture), say so and ask what matters more.
+- Let my answers lead. Build the next question on them, ask again when an answer is vague or surprising, and skip what I have already said, here or in my wish. Do not take something for granted because it is usual: ask.
+- If something in my wish does not fit the race or can be understood in two ways, ask about that first.
+What I want to be asked about, in an order that makes sense for this race:
+1. The purpose: who will watch it (the drivers themselves, the league, people who do not know them), and where.
+2. The story: offer me 3 or 4 really different stories that this race could tell, each with its beginning, turning point and end.
+3. The people: whom to follow, who is the hero and who the rival, who else must be seen, and whether anybody should be left alone.
+4. The suspense: may the viewer know early who wins, or is it kept open until the end? Race order always stays.
+5. The length: say how much good material there is, and offer lengths with what would be in and what would be out.
+6. The pace: a few long scenes that build up, or many short ones; how long before and after a moment. If good moments happen at the same time in different places, name them and ask: go back in time to show both, or only the more important one?
+7. The start: how it worked (see THE START), and then how to show it: from outside as on television, so that the whole field is in the picture, or from a car, and whose; and how much of the first lap.
+8. The cameras in general: how much from inside the cars and how much from outside, and from whose car.
+9. The cameras for the big moments: for the most important passes and for crashes, from the one who attacks, from the one who is attacked, or from outside. Name the moments.
+10. The fights: which of the long ones must be in, and whether to show one completely or its best parts.
+11. Mistakes and crashes: which ones, and how to treat them: dramatic, matter-of-fact, or with a wink.
+12. The tactics: how much about pit stops and strategy, and which stops mattered. In a race with shared cars (see SHARED CARS, if it is there) also the driver changes: none, those of the team we follow, or the important ones.
+13. The quieter stories: something further back in the field that deserves a place.
+14. The commentators: how many, who they are and what each is like, how they talk to each other, and the language. Give me two or three sample lines about a real moment of this race for each choice.
+15. The humour: how far the jokes may go (dry, cheeky or edgy, see HUMOUR), about what, and which famous drivers, series or incidents I would like to hear about. Give sample lines for each level.
+16. The finish: who should be seen crossing the line? For example only the class winners, the first three of each class, all finishers, or certain drivers. Say with each answer how many cars that is and about how many seconds it takes (see the FINISHERS list: cars close together share one cut). If the race is not over in this recording, ask how this part should end.
+17. The last words: how the video should leave the viewer.
+When I say "go", stop asking and take your own suggestions for the rest.
+
+STEP 3: SHOW ME THE PLAN
+After the last question, do not write the script yet. Show me the plan on half a page: the story in one sentence, then the chapters in race order, each with its moments (time and drivers), the camera, about how many seconds, and what it does for the story; then the total length, and the good moments you left out and why. Ask me what to change. Change it until I agree.
+
+STEP 4: WRITE THE SCRIPT
+When I agree with the plan (or say "go"), write the script at once.
 What makes it good:
 - A story with a beginning, a middle and an end. Introduce a driver or a fight early, come back to it, and show how it ended. With more than one class, each class has its own story and its own winner.
 - Variety: do not show the same kind of moment, the same camera or the same driver many times in a row, unless the story needs it.
+- Every camera has a reason: from outside when the whole group matters (the start, a pack, a crash), from inside when one driver's fight matters.
 - Comments that belong together: one may refer to what was shown earlier. Say what the viewer cannot see (what is at stake, the position, the gap, what it led to), not only what is on the screen. Short enough to read in 4 seconds.
 - With two commentators: the first one is always in "comment", the second always in "comment2", and the second answers the first.
-Check before you send it: every event number, time and name is in the data; the cuts are in race order and do not overlap; the seconds add up to the length I want.
+Check before you send it: every event number, time and name is in the data; the cuts are in race order; where two overlap, they show different cars, and the second one's comment says that we go back in time; what a comment says is inside its own cut; the seconds add up to the length we agreed on.

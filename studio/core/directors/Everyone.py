@@ -8,7 +8,7 @@ passes or from the car that is passed, so both get their share."""
 import math
 
 # How good a moment is for the video. Change these to taste.
-VALUE = {'contact': 8, 'wheel off': 8, 'wall': 7, 'pass': 5, 'close fight': 4, 'pit stop': 2, 'off track': 0}
+VALUE = {'contact': 8, 'wheel off': 8, 'wing off': 7, 'wall': 7, 'pass': 5, 'close fight': 4, 'side by side': 4, 'spin': 5, 'close rejoin': 4, 'pit swap': 3, 'retired': 6, 'rejoined': 4, 'pit stop': 2, 'off track': 0, 'slide': 0}
 FIRST_LAP = 45               # s of the first lap, if the style says "whole lap"
 NEAR = 30                    # m: in a pass the cars are closer than this, else nobody sees a pass
 APART = 300                  # s: a driver's own clips should be about this far apart
@@ -73,8 +73,10 @@ def direct(r):
             if part:
                 a, b = back - r.style['pit stop', 'rejoin before'], back + r.style['pit stop', 'rejoin after']
                 b = max(b, a + least)
+            elif e['kind'] == 'side by side':          # the whole time they are alongside, and a little after
+                a, b = e['t'] - 5, max(e['t'] + 5, e.get('end', e['t']) + 3)
             else:
-                a, b = e['t'] - 5, e['t'] + (7 if e['kind'] in ('contact', 'wall', 'wheel off') else 5)
+                a, b = e['t'] - 5, e['t'] + (7 if e['kind'] in ('contact', 'wall', 'wheel off', 'wing off') else 5)
             if b - a > limit - total or b > r.length or any(x < b and a < y for x, y in spans):
                 continue
             v -= 4 * sum(math.exp(-abs(a - x) / APART) for x, _ in mine[car])           # not all at the same time
@@ -109,7 +111,7 @@ def direct(r):
     show = r.screen(cuts)
     print('%d clips, %.1f minutes. On screen:' % (len(cuts), r.seconds(cuts) / 60))
     for c in sorted(r.cars, key=lambda c: -show.get(c, 0)):
-        print('%4.0f s  %s' % (show.get(c, 0), r.name(c)))
+        print('%4.0f s  %s' % (show.get(c, 0), r.label(c)))
     return cuts
 
 

@@ -12,10 +12,13 @@ Safety (rules from the old project):
     session is loaded and never into the wrong replay;
   * never DELETE /rest/watch/replay/...;
   * after a replay load wait ~30 s before seeking (a 6 h jump 25 s after a
-    load likely crashed rF2): the user is told, not enforced here.
+    load likely crashed rF2): wait() says how long still. It only holds back
+    the START of something (cue, the play button); what plays is never stopped by it.
 """
+import math
 import sys
 import os
+import socket
 import threading
 import time
 import urllib.request
@@ -93,21 +96,78 @@ def matches(length):
     return s.get('live') and s.get('length') and abs(s['length'] - length) < 1.0
 
 
-def cue(t, slot, length):
-    """Pause, seek to t, focus slot. Returns a reason string if refused."""
+_up = dict(v=None, at=0.0, run=False)
+
+
+def _probe():
+    """Is the program rFactor2.exe there, by Windows' list of programs: rF2 itself is not touched."""
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+    try:
+        if psutil:
+            v = any((p.info.get('name') or '').lower() == 'rfactor2.exe' for p in psutil.process_iter(['name']))
+        else:                        # only without that list: its port, opened and closed again
+            try:
+                socket.create_connection(('127.0.0.1', 5397), timeout=0.5).close()
+                v = True
+            except OSError:
+                v = False
+    except Exception:
+        v = None                     # not known
+    _up.update(v=v, at=time.monotonic(), run=False)
+
+
+def running():
+    """Is rF2 there at all (the program runs): True, False, or None = not known yet.
+    Looked up in the background, every 2 s at most, and only while somebody asks. Nothing is
+    sent to rF2."""
+    if not _up['run'] and time.monotonic() - _up['at'] > 2.0:
+        _up['run'] = True
+        threading.Thread(target=_probe, daemon=True).start()
+    return _up['v']
+
+
+def why(length):
+    """Why no command may be sent now, in plain words for the user; None = rF2 plays this replay."""
     s = status()
     if not s.get('live'):
-        return 'rF2 is not playing a replay (no replaymetrics)'
+        up = running()
+        return 'no replay is loaded in rF2' if up else 'rF2 is not running' if up is False else 'rF2 is not playing a replay'
     if not matches(length):
-        return 'rF2 has another replay loaded (length %.1f s, this file %.1f s)' % (s['length'], length)
-    _put('replayCommand/VCRCOMMAND_STOP')
-    _put('replayTime/%.2f' % max(0.0, t))
-    if slot is not None:
-        focus(slot)
-    # A seek restarts playback (seen 12 Dec 2026: 766 -> 768 s in 2 s after
-    # STOP + seek), so pause again after it.
-    time.sleep(0.3)
-    _put('replayCommand/VCRCOMMAND_STOP')
+        return 'rF2 has another replay loaded'
+    return None
+
+
+LOADED = 30.0      # s after a replay was loaded before rF2 is asked to jump
+
+
+def wait():
+    """Why nothing may be STARTED yet, in plain words: rF2 has just loaded its replay. None = go on.
+    Not for a check on something that plays already: that is why()."""
+    at = getattr(metrics(), 'loaded', None)
+    left = LOADED - (time.monotonic() - at) if at is not None else 0
+    return 'rF2 has just loaded this replay: wait %d s' % math.ceil(left) if left > 0 else None
+
+
+def cue(t, slot, length):
+    """Pause, seek to t, focus slot. Returns a reason string if refused, or if
+    rF2 did not answer."""
+    no = why(length) or wait()
+    if no:
+        return no
+    try:
+        _put('replayCommand/VCRCOMMAND_STOP')
+        _put('replayTime/%.2f' % max(0.0, t))
+        if slot is not None:
+            focus(slot)
+        # A seek restarts playback (seen 12 Dec 2026: 766 -> 768 s in 2 s after
+        # STOP + seek), so pause again after it.
+        time.sleep(0.3)
+        _put('replayCommand/VCRCOMMAND_STOP')
+    except OSError:
+        return 'rF2 did not answer'
     return None
 
 

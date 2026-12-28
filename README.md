@@ -45,17 +45,18 @@ The **user guide** ([docs/SkrHudPlayer-guide.html](docs/SkrHudPlayer-guide.html)
 
 | Document | For |
 |---|---|
+| [SKR Studio manual](docs/SKR-Studio-manual.html) | SKR Studio, the successor app: from a replay to a finished video, step by step with pictures |
 | [User guide](docs/SkrHudPlayer-guide.html) | Using it: install, record, play back, live mode, OBS |
 | [Reference](docs/README.html) | Everything the code does: player, page and recorder, file formats, endpoints, code map |
 
-Both are single HTML files, with collapsible sections, a contents sidebar and search. GitHub shows HTML files as source code: download them and open them in a browser, or view them through GitHub Pages.
+All are single HTML files. GitHub shows HTML files as source code: download them and open them in a browser, or view them through GitHub Pages.
 
 ## Repository layout
 
 | Folder | What |
 |---|---|
 | `player/` | SkrHudPlayer: the Python player, the HUD page (`hud_template.html`) and the PyInstaller spec |
-| `studio/` | SKR Studio 2026.12.13.1, the successor app, in testing: see `studio/README.md` |
+| `studio/` | SKR Studio 2026.12.28.1, the successor app, in testing: see `studio/README.md` |
 | `recorder/` | rF2SkrRecorder: the C++ plugin source and its build script |
 | `sdk/` | Where you put Studio 397's SDK headers to build the recorder (git ignores both) |
 | `docs/` | The user guide and the reference |

@@ -11,11 +11,14 @@ import random
 import re
 import zlib
 
+import drivers
+
 LANGS = [('pt', 'Português'), ('es', 'Español'), ('fr', 'Français'), ('it', 'Italiano'), ('de', 'Deutsch')]
 MOMENTS = [('start', 'Race start'), ('pass', 'Pass'), ('passLead', 'Pass for the lead'), ('contact', 'Contact'),
-           ('wall', 'Wall'), ('off', 'Off track'), ('wheel', 'Wheel lost'), ('pit', 'Pit stop'), ('fast', 'Fastest lap')]
-KEY = {'start': 'start', 'pass': 'pass', 'contact': 'contact', 'wall': 'wall', 'off track': 'off', 'wheel off': 'wheel',
-       'pit stop': 'pit', 'fastest lap': 'fast'}
+           ('wall', 'Wall'), ('off', 'Off track'), ('wheel', 'Wheel lost'), ('wing', 'Wing lost'), ('pit', 'Pit stop'), ('driver', 'Driver change'), ('fast', 'Fastest lap')]
+KEY = {'start': 'start', 'pass': 'pass', 'contact': 'contact', 'wall': 'wall', 'off track': 'off', 'wheel off': 'wheel', 'wing off': 'wing',
+       'spin': 'spin', 'slide': 'slide', 'close rejoin': 'rejoin', 'pit swap': 'swap', 'pit stop': 'pit', 'driver change': 'driver', 'fastest lap': 'fast', 'finish': 'finish',
+       'side by side': 'side', 'retired': 'retired', 'rejoined': 'rejoined'}
 NOBODY = re.compile(r'^(\{driver\} and \{other\}|Contact between)')      # blames neither car
 
 
@@ -34,7 +37,14 @@ def plain(e, corner=''):
     if e['kind'] == 'start':
         return 'Lights out, green'
     if e['kind'] not in KEY:
-        return ''
+        import eventrules                               # a kind of the event rules file (user 2026-12-18)
+        own = eventrules.kinds().get(e['kind']) or {}
+        c = own.get('card')
+        return '' if not c else (c(e) if callable(c) else e['text'] if c is True else str(c).format(**e))
+    if e['kind'] == 'driver change':
+        return 'Driver change: ' + e['text']
+    if e['kind'] in ('retired', 'rejoined'):
+        return e['text']
     t = re.sub(r', sector \d+$', '', re.sub(r'\s*\([^)]*\)', '', e['text'])).strip()
     if e['kind'] == 'contact' and ' hits ' not in t:
         t += ' make contact' if e.get('other') is not None else ' is in a contact'
@@ -43,7 +53,9 @@ def plain(e, corner=''):
     if e['kind'] == 'off track':
         t = re.sub(r', for [\d.]+ s$|, and stays there$', '', t)
     corner = re.sub(r'^\d+\w?\s+', '', corner or '')
-    return t + (', ' + corner if corner else '')
+    if e['kind'] == 'pass' and e.get('how'):            # round the outside, under braking ... (user 2026-12-18)
+        t += ' ' + e['how']
+    return t + ((' at ' if e['kind'] == 'pass' and e.get('how') else ', ') + corner if corner else '')
 
 
 def _fill(text, vals):
@@ -59,7 +71,7 @@ def build(race, events, marks, own, corner, jokes, verdict=lambda e: None, key=N
     events: all; marks: those the overlay may show (the same rule as the
     timeline); own: {event key: dict(text, alt)} typed by the user.
     wait = one that is not confirmed yet."""
-    names = {c: r.get('driver', '') for c, r in race['roster'].items()}
+    name = lambda c, t: drivers.at(race, c, t) if c in race['roster'] else ''
     rnd = random.Random(zlib.crc32(os.path.basename(race['path']).encode()))
     seed, turn, bags = rnd.random(), {}, {}
     for k, v in jokes.items():
@@ -79,10 +91,10 @@ def build(race, events, marks, own, corner, jokes, verdict=lambda e: None, key=N
     for m in marks:
         if m['kind'] == 'fastest lap':
             s = m['time']
-            rows.append((dict(m, text=''), 'Fastest lap: %s, %d:%06.3f' % (names.get(m['car'], ''), s // 60, s % 60), None))
+            rows.append((dict(m, text=''), 'Fastest lap: %s, %d:%06.3f' % (name(m['car'], m['t']), s // 60, s % 60), None))
     for m in marks:                                    # once the car is out again: how the stop went
         if m.get('stop') and m['stop'][1]:
-            rows.append((dict(m, t=m['stop'][0] + 2, kind='pit stop', text='', told=True), "%s's pit stop: %s" % (names.get(m['car'], ''), m['stop'][2]), None))
+            rows.append((dict(m, t=m['stop'][0] + 2, kind='pit stop', text='', told=True), "%s's pit stop: %s" % (name(m['car'], m['t']), m['stop'][2]), None))
     rows.sort(key=lambda r: r[0]['t'])
     out = []
     for n, (e, say, mine) in enumerate(rows):
@@ -91,7 +103,7 @@ def build(race, events, marks, own, corner, jokes, verdict=lambda e: None, key=N
         if hit is not None and hit == b:
             a, b = b, a
         place = re.search(r'for P(\d+)', e['text'])
-        vals = {w: v for w, v in (('driver', names.get(a)), ('other', names.get(b)), ('place', place and place[1])) if v}
+        vals = {w: v for w, v in (('driver', name(a, e['t'])), ('other', name(b, e['t'])), ('place', place and place[1])) if v}
         if k == 'pass' and vals.get('place') == '1':
             k = 'passLead'
         joke, bag = None, bags.get(k) or ()
@@ -106,6 +118,6 @@ def build(race, events, marks, own, corner, jokes, verdict=lambda e: None, key=N
                     joke, turn[k] = got, i + j + 1
                     break
         out.append(dict(t=round(e['t'], 2), wait=bool(e.get('wait')), told=bool(e.get('told')), late=bool(e.get('late')), kind=e['kind'], car=e['car'], other=e.get('other'), say=say,
-                        own=(mine or {}).get('text', ''), alt=(mine or {}).get('alt', ''), joke=joke,
+                        own=(mine or {}).get('text', ''), alt=(mine or {}).get('alt', ''), cards=(mine or {}).get('cards') or [], joke=joke,
                         roll=round((seed + n * .6180339887) % 1 * 100, 1), pick=rnd.randrange(1000)))      # evenly spread
     return out

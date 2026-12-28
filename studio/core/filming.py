@@ -77,6 +77,7 @@ SETTINGS = {
     'highlights': ('The reel as a whole', [
         ('length', Num(.5, 60, 'min'), 3.0, 'how long the reel may be'),
         ('shortest view', Num(1, 30, 's'), 5.0, 'no clip and no camera is on screen for less'),
+        ('clear of tv cuts', Num(0, 5, 's', 'off'), 2.0, 'a clip on the TV cameras does not start this short before a change of camera, nor end this short after one: it is made a little longer or shorter'),
         ('merge overlapping', YES, True, 'events that overlap in time and are close on track share one clip'),
         ('merge distance', Num(5, 2000, 'm'), 100.0, 'how close the cars must be for that'),
         ('time before event', Num(0, 10, 's'), 1.5, 'in a shared clip: the event is on screen at least this long before its moment'),
@@ -103,12 +104,22 @@ SETTINGS = {
     'pass': ('Passes', _event(5.0, 'outside', ANY) + [
         ('not in the first', Num(0, 1800, 's'), 0.0, 'no passes this long after the green light'),
         ('tv while side by side', YES, True, 'on board you cannot see a car beside you: the TV camera shows that part'),
-        ('side by side along', Num(0, 50, 'm'), 5.0, 'side by side = no further apart than this along the track'),
-        ('side by side across', Num(0, 50, 'm'), 15.0, 'and than this across it')]),
+        ('side by side along', Num(0, 50, 'm'), 5.0, 'for the TV camera in a pass only: the cars count as side by side when no further apart than this along the track. It does not change which events are side by side'),
+        ('side by side across', Num(0, 50, 'm'), 15.0, 'and than this across it (also only for the TV camera in a pass)')]),
+    'side by side': ('Two cars alongside that come out in the same order: no pass (the clip lasts as long as they are alongside)', _event(3.0, 'outside')),
     'contact': ('Contacts between cars', _event(8.0, 'behind')),
     'wall': ('Contacts with a wall', _event(4.0, 'outside')),
     'wheel off': ('Lost wheels', _event(3.0, 'outside')),
+    'wing off': ('Lost wings', _event(3.0, 'outside')),
     'off track': ('Cars off the track', _event(0.0, 'outside')),
+    'spin': ('Spins: the car turns round more than 90 degrees', _event(4.0, 'outside')),
+    'retired': ('A car stops for good and drops out of the race: everyone behind it gains a place', _event(4.0, 'outside')),
+    'rejoined': ('A car that had stopped is back in the race after a tow to the pits', _event(2.0, 'outside')),
+    'slide': ('Big slides that were caught: 45 to 90 degrees', _event(0.0, 'outside')),
+    'close rejoin': ('A car comes out of the pits within 3 seconds of another one', _event(5.0, 'outside') + [
+        ('lapped cars too', YES, False, 'also when the other car is laps ahead or down; no = only cars that fight for the place')]),
+    'pit swap': ('A place won through the pit stops: undercut or overcut, the moment the second car is back', _event(3.0, 'outside')),
+    'driver change': ('Driver changes, in races where a car is shared: the moment the new driver takes over', _event(0.0, 'outside')),
     'pit stop': ('Pit stops', [
         ('weight', Num(0, 10), 1.0, 'how soon it is picked for the reel: 0 = never, higher = first'),
         ('two clips', YES, True, 'one clip until the car stops, one as it rejoins; no = one clip round the pit entry'),

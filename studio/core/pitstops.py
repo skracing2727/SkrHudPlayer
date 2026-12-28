@@ -37,7 +37,8 @@ def _still(times, drive, a, b):
 
 def _find(race):
     raw = race['raw']
-    green = next((t for t, fr in raw['lights'] if fr == 6), 0.0)
+    import raceread                # here: it imports this file
+    green = raceread.green(raw)
     fin = [(x[1], -x[0]) for rows in raw['cross'].values() for x in rows if x[2] == 0 and x[0] > green]
     flag = -max(fin)[1] if fin else race['length']
     by = {}
@@ -96,6 +97,10 @@ def _find(race):
 def _both(race):
     if 'pits' not in race:
         race['pits'] = _find(race)
+        for t, c, w, on, _ in race['raw'].get('wing', ()):        # the part is back during a stop: a new one
+            for s in race['pits'][0].get(c, ()) if not on else ():
+                if (s['t_in'] or s['box']) <= t <= (s['out'] or s['go'] or t) + 1:
+                    s.setdefault('wing', []).append('new %s wing' % ('front' if w == 4 else 'rear'))
     return race['pits']
 
 
@@ -122,4 +127,4 @@ def text(s, short=False):
         out.append(('stop %.1f s' if short else '%.1f s stopped') % s['stopped'])
     if s['lane'] is not None:
         out.append(('lane %.1f s' if short else '%.1f s in the pit lane') % s['lane'])
-    return ', '.join(out)
+    return ', '.join(out + [x.replace('new ', '') if short else x for x in s.get('wing', [])])

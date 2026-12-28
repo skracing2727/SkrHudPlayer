@@ -60,7 +60,7 @@ player's own logged pedals at Kyalami: brake p99 error 1.7 %, steering r 0.995)
 KNOWN GAPS
   * Pit lane events: present for most transitions but not all (some
     pre-race exits are missing). Validated only on a race with no pit stops.
-  * Tyre compounds and penalties: not located yet.
+  * Penalties: not located yet.
   * Gaps are computed as "how long since the car ahead was exactly here",
     which is the broadcast definition. rF2's live figure is an estimate
     that wobbles about half a second around it through corners.
@@ -72,9 +72,12 @@ import os
 import re
 import struct
 import sys
+import zlib
 from collections import defaultdict
 
 import numpy as np
+
+import drivers
 
 F32 = struct.Struct('<f')
 TICK = struct.Struct('<fH')
@@ -129,48 +132,82 @@ def parse_header(d):
         if m:
             info[name] = int(m.group(1))
 
-    # Driver entries: slot, length, name, NUL, u16 class length, class, ...
-    # then a 64-hex hash immediately followed by the .VEH file name.
+    # Driver entries: slot, length, name, NUL, u16 class length, class,
+    # u16 length, version, u16 64, a 64-hex hash immediately followed by the
+    # .VEH file name.
+    # Names, classes and car files may have any letter (accents: one byte in
+    # Windows' own alphabet, two or more as UTF-8), only no control bytes.
     last_end = 0
-    for m in re.finditer(rb'[0-9a-f]{64}([A-Za-z0-9_\-. ]+?\.[Vv][Ee][Hh])', head):
-        veh = m.group(1).decode('latin-1')
-        # walk back to the nearest "slot, len, name\0, u16 len, class"
-        window = head[max(0, m.start() - 260):m.start()]
-        best = None
-        for n in re.finditer(rb'([\x20-\x7e]{1,63})\x00', window):
-            o = max(0, m.start() - 260) + n.start()
-            name = n.group(1)
-            if o >= 2 and head[o - 1] == len(name):
-                cl = struct.unpack_from('<H', head, o + len(name) + 1)[0]
-                cls = head[o + len(name) + 3:o + len(name) + 3 + cl]
-                if 0 < cl < 64 and all(32 <= c < 127 for c in cls):
-                    best = (head[o - 2], name.decode('latin-1'),
-                            cls.decode('latin-1'))
-        if best:
-            slot, name, cls = best
-            info['roster'][slot] = {'id': slot, 'driver': name, 'vehicle': veh,
-                                    'carClass': cls,
-                                    'safetyCar': veh.lower() == info['safetyCar']}
-        last_end = m.end()
+    vehs = list(re.finditer(rb'[0-9a-f]{64}([\x20-\x7e\x80-\xff]{1,200}?\.[Vv][Ee][Hh])', head))
+    for exact in (True, False):       # False: a header laid out another way, the nearest entry before the car file
+        for m in vehs:
+            best = _entry(head, m.start(), exact)
+            if best:
+                slot, name, cls = best
+                veh = _text(m.group(1))
+                info['roster'][slot] = {'id': slot, 'driver': name, 'vehicle': veh,
+                                        'carClass': cls,
+                                        'safetyCar': veh.lower() == info['safetyCar']}
+            last_end = m.end()
+        if info['roster']:
+            break
 
-    start = find_stream(d, last_end, set(info['roster']) | {255})
+    try:
+        start = find_stream(d, last_end, set(info['roster']) | {255})
+    except ValueError:
+        # a car the list above does not have (an entry that cannot be read):
+        # the replay still opens, that one car is left out
+        start = find_stream(d, last_end, None)
     return info, start
 
 
+def _entry(head, end, exact):
+    """(slot, driver, class) of the entry that ends at `end`, where its hash begins; None if there is none.
+    Not exact: the last "slot, len, name, NUL, u16 len, class" in the 260 bytes before it."""
+    lo = max(0, end - 260)
+    best = None
+    for z in range(lo + 3, end):
+        if head[z]:
+            continue
+        for ln in range(1, min(63, z - lo - 2) + 1):          # the byte before the name is its length
+            o = z - ln
+            if head[o] < 32 or head[o] == 127:
+                break
+            if head[o - 1] != ln or z + 3 > len(head):
+                continue
+            cl = struct.unpack_from('<H', head, z + 1)[0]
+            e = z + 3 + cl
+            cls = head[z + 3:e]
+            if not (0 < cl < 64 and len(cls) == cl and all(c >= 32 and c != 127 for c in cls)):
+                continue
+            if exact:
+                if e + 4 > end or e + 4 + struct.unpack_from('<H', head, e)[0] != end or head[end - 2:end] != b'@\x00':
+                    continue
+            best = (head[o - 2], _text(head[o:z]), _text(cls))
+            break
+    return best
+
+
+def _text(b):
+    """Bytes of the header as text: UTF-8 when they are that, else Windows' western alphabet (drivers.header_text)."""
+    return drivers.header_text(b)
+
+
 def _plausible(d, o, ids, ticks=40):
+    """ids None: any slot will do; then more ticks must fit, and their times must not jump."""
     last = None
-    for _ in range(ticks):
+    for _ in range(ticks if ids is not None else 4 * ticks):
         if o + 6 > len(d):
             return False
         t, n = TICK.unpack_from(d, o)
         if not (t == t) or t < -1 or t > 1e6 or n == 0 or n > 400:
             return False
-        if last is not None and t < last - 2:
+        if last is not None and (t < last - 2 or (ids is None and t > last + 60)):
             return False
         last = t
         o += 6
         for _ in range(n):
-            if o + 5 > len(d) or d[o] not in ids:
+            if o + 5 > len(d) or (ids is not None and d[o] not in ids):
                 return False
             o += 5 + (d[o + 1] | ((d[o + 2] & 1) << 8))
     return True
@@ -338,8 +375,18 @@ def _fast_exe():
 
 def load_head(path, n=4 << 20):
     """The first n decompressed bytes: enough for parse_header."""
+    parts, have = [], 0
     with gzip.open(path, 'rb') as f:
-        return f.read(n)
+        try:
+            while have < n:
+                b = f.read1(min(1 << 20, n - have))
+                if not b:
+                    break
+                parts.append(b)
+                have += len(b)
+        except (EOFError, zlib.error):        # the file was cut short: what is there
+            pass
+    return b''.join(parts)
 
 
 def _events(buf, outdir):
@@ -794,7 +841,7 @@ def replay_penalties(path):
 
 
 def decode(path, rate=5.0, progress=None):
-    """A dict shaped like skrrec.read(): header, roster, tyres, frames -- plus
+    """A dict shaped like skrrec.read(): header, roster, frames -- plus
     'map', the track outline traced from the same replay. `progress`, when
     given, is called with 0..1 as the work goes.
 
@@ -1219,7 +1266,7 @@ def _decode(path, rate, progress, info, S):
               'durationSeconds': (frames[-1]['et'] - frames[0]['et']) if frames else 0}
     if progress:
         progress(1.0)
-    return {'header': header, 'roster': roster, 'tyres': [], 'frames': frames,
+    return {'header': header, 'roster': roster, 'frames': frames,
             'cleanEnd': True, 'unknown': {}, 'strides': set(),
             'map': _with_pit(outline(track, L, green), track, pit_race),
             'replay': {'green': green, 'endET': end_et, 'trackLength': L,
@@ -1725,7 +1772,7 @@ def _rebuild(tmp, path, info, S, racers, rate, progress):
               'durationSeconds': (frames[-1]['et'] - frames[0]['et']) if frames else 0}
     if progress:
         progress(1.0)
-    return {'header': header, 'roster': roster, 'tyres': [], 'frames': frames,
+    return {'header': header, 'roster': roster, 'frames': frames,
             'cleanEnd': True, 'unknown': {}, 'strides': set(),
             'map': m,
             'replay': {'green': green, 'endET': end_et, 'trackLength': L,

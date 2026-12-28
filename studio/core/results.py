@@ -7,6 +7,7 @@ crossings, driver by driver, not the one with the nearest date or name. Not
 used from it: its pit stop count, which misses stops."""
 import os
 import re
+import drivers
 from html import unescape
 
 NEED = 5             # laps that must agree, to 0.01 s
@@ -36,9 +37,10 @@ def find(race):
     except OSError:
         return {}, None
     mine = {}
-    for c, rows in race['raw']['cross'].items():
-        r = race['roster'].get(c, {})
-        mine[c] = r.get('driver', ''), r.get('vehicle', '').lower(), {round(x[0], 2) for x in rows if x[2] == 0}
+    for c, r in race['roster'].items():            # every car, also one that never crossed the line
+        rows = race['raw']['cross'].get(c, [])
+        who = drivers.names(race, c) + [r.get('driver', '')]      # a shared car: the file names whoever drove it last
+        mine[c] = who, r.get('vehicle', '').lower(), {round(x[0], 2) for x in rows if x[2] == 0}
     for _, p in files[:60]:
         try:
             with open(p, encoding='utf-8', errors='replace') as f:
@@ -49,11 +51,29 @@ def find(race):
         except OSError:
             continue
         d, out, same = _drivers(s), {}, 0
-        for c, (name, veh, ets) in mine.items():
-            x = d.get(name)
-            if x and x['veh'] == veh:
+        for c, (who, veh, ets) in mine.items():
+            x = next((d[n] for n in who if n in d and d[n]['veh'] == veh), None)
+            if x:
                 out[c] = x
                 same += sum(any(round(e + k, 2) in ets for k in (-.01, 0, .01)) for e in x['ets'])
         if same >= NEED:
-            return out, p
+            return _one_class(race, d, out), p
     return {}, None
+
+
+def _one_class(race, d, out):
+    """A car the file does not name (a driver who left, or a car the file lists as 'Unknown') gets the
+    class when the file has one class only: then the race had one class (user 2026-12-20, Le Mans:
+    "there is only one class in the race"). Marked only_class, so it shows it was not read for that car."""
+    real = {x['group'] for x in d.values()} - {'', 'Unknown'}
+    if len(real) != 1:
+        return out
+    g = real.pop()
+    for c, r in race['roster'].items():
+        if r.get('safetyCar'):
+            continue
+        if c not in out:
+            out[c] = dict(veh=r.get('vehicle', '').lower(), group=g, num='', ets=[], only_class=True)
+        elif out[c]['group'] in ('', 'Unknown'):       # named in the file, but without a class
+            out[c] = dict(out[c], group=g, only_class=True)
+    return out

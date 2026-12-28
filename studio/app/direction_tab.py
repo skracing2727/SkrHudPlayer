@@ -1,4 +1,4 @@
-"""The Rules tab: the program that picks the clips in Auto highlights, to read,
+"""The Clip picking tab: the program that picks the clips in Auto highlights, to read,
 change or let an AI change. For any race. See core/directing.py."""
 import os
 import sys
@@ -33,7 +33,7 @@ class DirectionTab(QWidget):
             return b
         row = QHBoxLayout()
         v.addLayout(row)
-        row.addWidget(QLabel('<b>Rules</b>'))
+        row.addWidget(QLabel('<b>Clip picking</b>'))
         self.box = QComboBox()
         self.box.setMinimumWidth(200)
         self.box.setToolTip('The rules in use. Standard: by the event weights in Auto highlights. Everyone: the same time on screen for each driver.')
@@ -41,13 +41,14 @@ class DirectionTab(QWidget):
         row.addWidget(self.box)
         self.go = button('✨ Pick the reel', 'This rule set reads the race and chooses the clips (asks before it replaces your ticks)', self.run, row)
         self.go.setStyleSheet('font-weight:bold; padding:6px 16px')
-        button('Load rules…', 'Rules from a file: a rule set (.py, how clips are chosen) or a filming style (.txt, clip lengths and cameras).\nThey stay in Studio, for every race', self.load_rules, row)
+        button('Load clip picking…', 'A clip picking rule set from a file: how the clips are chosen.\nIt stays in Studio, for every race. (A filming style has its own Load style in the Filming style tab.)', self.load_rules, row)
         button('New copy…', 'A new rule set that starts as a copy of this one', self.copy, row)
         self.del_btn = button('Delete', 'Delete this rule set', self.delete, row)
         button('Open folder', 'Every rule set is a file here', self.open_folder, row)
         row.addStretch(1)
-        self.save_btn = button('Save', 'Save the program below', self.save, row)
-        self.undo_btn = button('Undo changes', 'Back to the saved program', lambda: self.text.setPlainText(self.saved), row)
+        self.save_btn = button('Save', 'Save these rules (Ctrl+S)', self.save, row)
+        self.save_btn.setShortcut('Ctrl+S')
+        self.undo_btn = button('Undo changes', 'Back to the saved rules', lambda: self.text.setPlainText(self.saved), row)
 
         ai = QHBoxLayout()
         v.addLayout(ai)
@@ -65,7 +66,7 @@ class DirectionTab(QWidget):
         self.text = QPlainTextEdit()
         self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.text.textChanged.connect(self.check)
-        self.text.setToolTip('The program of these rules. You can change it here and press Save.')
+        self.text.setToolTip('The rules, written as a small program. You can change them here and press Save.')
         cut.addWidget(self.text)
         self.info = QPlainTextEdit()
         self.info.setReadOnly(True)
@@ -111,7 +112,7 @@ class DirectionTab(QWidget):
         self.undo_btn.setEnabled(self.dirty())
 
     def may_drop(self):
-        return not self.dirty() or QMessageBox.question(self, 'Rules', 'The changes to "%s" are not saved. Drop them?' % self.name) == QMessageBox.Yes
+        return not self.dirty() or QMessageBox.question(self, 'Clip picking', 'The changes to "%s" are not saved. Drop them?' % self.name) == QMessageBox.Yes
 
     def choose(self, name):
         if name != self.name and self.may_drop():
@@ -125,31 +126,40 @@ class DirectionTab(QWidget):
         self.show_name()
 
     def ask_name(self, start):
-        name, ok = QInputDialog.getText(self, 'Rules', 'Name of the new rule set:', text=self.folder.free(start))
+        name, ok = QInputDialog.getText(self, 'Clip picking', 'Name of the new rule set:', text=self.folder.free(start))
         name = filming.good_name(name) if ok else ''
         return self.folder.free(name) if name else None
 
-    def keep(self, name, text):
-        """Save a rule set you made or agreed to here: it may run."""
-        self.folder.save(name, text)
-        self.trust(text)
+    def keep(self, name, text, sure=True):
+        """Save a rule set. sure: you made it from rules that may run, or agreed
+        to it here, so it may run too. Not sure (it started from a file that was
+        put in the folder and never agreed to): Studio asks before its first run.
+        False when the file cannot be written."""
+        try:
+            self.folder.save(name, text)
+        except OSError as e:
+            self.tell('Not saved: %s\nThe file could not be written. Is the disk full, the folder protected, or the file open in another program?' % e, True)
+            return False
+        if sure:
+            self.trust(text)
         self.use(name)
+        return True
 
     def copy(self):
         name = self.ask_name('My rules')
         if name:
-            self.keep(name, self.text.toPlainText())
+            self.keep(name, self.text.toPlainText(), self.trusted(self.saved))
 
     def save(self):
         name = self.name
         if self.folder.shipped(name):                  # those stay as they came
             name = self.ask_name('My rules')
         if name:
-            self.keep(name, self.text.toPlainText())
+            self.keep(name, self.text.toPlainText(), self.trusted(self.saved))
 
     def delete(self):
         if self.folder.shipped(self.name) or QMessageBox.question(
-                self, 'Rules', 'Delete the rule set "%s"? Its file goes too, this cannot be undone.' % self.name) != QMessageBox.Yes:
+                self, 'Clip picking', 'Delete the rule set "%s"? Its file goes too, this cannot be undone.' % self.name) != QMessageBox.Yes:
             return
         try:
             os.remove(self.folder.file(self.name))
@@ -173,7 +183,7 @@ class DirectionTab(QWidget):
     def may_run(self, text, name):
         if self.trusted(text):
             return True
-        b = QMessageBox(QMessageBox.Warning, 'Rules', 'Use the rule set "%s"?' % name, QMessageBox.Yes | QMessageBox.No, self)
+        b = QMessageBox(QMessageBox.Warning, 'Clip picking', 'Use the rule set "%s"?' % name, QMessageBox.Yes | QMessageBox.No, self)
         b.setInformativeText('It is a program, and it is new here or was changed outside Studio. A program can do anything on this PC. '
                              'Only use one from somebody you trust.')
         b.setDefaultButton(QMessageBox.No)
@@ -216,7 +226,7 @@ class DirectionTab(QWidget):
 
     def give(self, cuts, who, said=()):
         if self.main.set_reel(cuts, who):
-            self.tell('\n'.join(['The reel is made by %s. Press "Play video" to see it; the list is in Auto highlights.' % who, ''] + list(said or self.main.shares(cuts))))
+            self.tell('\n'.join(['The reel is made by %s. Press Play to see it; the list is in Auto highlights.' % who, ''] + list(said or self.main.shares(cuts))))
         else:
             self.tell('Your reel stays as it was.')
 
@@ -228,12 +238,15 @@ class DirectionTab(QWidget):
     def save_ai(self):
         path, _ = QFileDialog.getSaveFileName(self, 'Save for the AI', os.path.join(os.path.expanduser('~'), 'Documents', 'For the AI - rules.txt'), 'Text (*.txt)')
         if path:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(directing.prompt_rules(self.text.toPlainText(), self.wish.text()))
-            self.tell('Saved: %s\nUpload it to any AI and ask it to do what the file says. Then load its answer with Load rules or Paste answer.' % path)
+            try:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(directing.prompt_rules(self.text.toPlainText(), self.wish.text()))
+            except OSError as e:
+                return self.tell('Not saved: %s' % e, True)
+            self.tell('Saved: %s\nUpload it to any AI and ask it to do what the file says. Then load its answer with Load clip picking or Paste answer.' % path)
 
     def load_rules(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Load rules', os.path.join(os.path.expanduser('~'), 'Downloads'), 'Rules (*.py *.txt);;All files (*)')
+        path, _ = QFileDialog.getOpenFileName(self, 'Load clip picking', os.path.join(os.path.expanduser('~'), 'Downloads'), 'Rules (*.py *.txt);;All files (*)')
         if not path:
             return
         try:
@@ -266,7 +279,10 @@ class DirectionTab(QWidget):
         if not tab.may_drop():
             return
         name = self.main.styles.free(filming.good_name('My style' if name == 'AI rules' else name) or 'My style')
-        self.main.styles.save(name, text)
+        try:
+            self.main.styles.save(name, text)
+        except OSError as e:
+            raise directing.Bad('The filming style could not be saved: %s' % e)
         tab.use(name)
         self.tell('The filming style "%s" is loaded and in use (Filming style tab). Press "Pick the reel" to choose the clips again.' % name)
 
@@ -278,6 +294,5 @@ class DirectionTab(QWidget):
         if not self.may_drop() or not self.may_run(text, name):
             return
         name = self.ask_name(filming.good_name(name) or 'AI rules')
-        if name:
-            self.keep(name, text)
-            self.tell('The rules "%s" are loaded and stay in the Rules list. Press "Pick the reel" to use them.' % name)
+        if name and self.keep(name, text):
+            self.tell('The rules "%s" are loaded and stay in the Clip picking list. Press "Pick the reel" to use them.' % name)

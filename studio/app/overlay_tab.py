@@ -9,18 +9,21 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import time
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QColorSpace, QImage, QImageReader, QImageWriter
 from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
-                               QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QCompleter, QDialog,
+                               QDialogButtonBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton, QScrollArea,
                                QSlider, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 import comments
+import drivers
+import ingame
 import tips
 import overlaydata
 import overlayserver
@@ -33,11 +36,13 @@ COLS = [('pos', 'Position', 44, 'c', True), ('bar', 'Colour bar', 14, 'c', True)
         ('best', 'Best lap', 100, 'r', False), ('lap', 'Lap', 50, 'c', False), ('gain', 'Places gained', 60, 'c', True),
         ('stops', 'Pit stops', 60, 'c', False), ('still', 'Last stop: time stopped', 80, 'r', False), ('lane', 'Last stop: time in pit lane', 80, 'r', False),
         ('pit', 'In pit', 56, 'c', True), ('wheel', 'Front wheel lost', 70, 'c', False),
+        ('drs', 'DRS: amber = in range, green = activated', 56, 'c', False),
         ('stint', 'Laps since stop', 60, 'c', False),
         ('dmg', 'Damage (from a recording)', 50, 'c', False),
         ('dmgp', 'Car intact % (as TinyPedal)', 70, 'r', False)]
-EVENTS = [('contact', 'Contact', True), ('wall', 'Wall', True), ('off track', 'Off track', True), ('wheel off', 'Wheel lost', True),
-          ('pit stop', 'Pit stop', True), ('fastest lap', 'Fastest lap', True), ('pass', 'Passes', False)]
+EVENTS = [('contact', 'Contact', True), ('wall', 'Wall', True), ('off track', 'Off track', True), ('spin', 'Spin', True), ('slide', 'Big slide', False), ('close rejoin', 'Close rejoin after a pit stop', True), ('pit swap', 'Place won in the pits', True), ('wheel off', 'Wheel lost', True), ('wing off', 'Wing lost', True), ('retired', 'Car drops out', True), ('rejoined', 'Car is back after a tow', True), ('finish', 'Finish', True),
+          ('pit stop', 'Pit stop', True), ('driver change', 'Driver change', False), ('fastest lap', 'Fastest lap', True), ('pass', 'Passes', False),
+          ('side by side', 'Side by side, no pass', False)]
 # Sizes the OBS source can have. The layout itself is always kept in 1920 x 1080
 # and the page scales it, so changing the size never moves or blurs anything.
 SIZES = [(1280, 720, '720p'), (1920, 1080, '1080p'), (2560, 1440, '1440p'), (3840, 2160, '4K')]
@@ -58,11 +63,11 @@ def default_layout():
              lap=_el('lap', 'Lap counter', 50, 112, 150, 48, 25, 5, total=0),
              clock=_el('clock', 'Race clock', 204, 112, 176, 48, 25, 4, dec=0),
              track=_el('track', 'Track', 50, 176, tw, 48, 21, 3, text='', len=True, sectors=False),
-             tower=_el('tower', 'Timing tower', 50, 240, tw, 34 * 18, 20, 2, cols=cols, rows=17, head=True,
-                       names='ini', order='class', badge=True, mark=True, watched=True, gone=True),
-             map=_el('map', 'Track map', 1540, 40, 340, 420, 18, 1, line=7, dot=11, label='pos', sect=True, yellow=True))
+             tower=_el('tower', 'Timing tower', 50, 240, tw, 34 * 18, 20, 2, cols=cols, fit=True, rows=17, head=True,
+                       each=10, rest=20, names='ini', live=True, gapd=3, lapd=3, order='class', badge=True, mark=True, watched=True, gone=True),
+             map=_el('map', 'Track map', 1540, 40, 340, 420, 18, 1, line=7, dot=11, label='pos', sect=True, yellow=True, pit='file'))
     kinds = {k: on for k, _, on in EVENTS}
-    e.update(card=_el('card', 'Car on camera', 680, 790, 720, 132, 22, 7, speed=True, gear=True, pedals=True, dmg=True, dmgp=True),
+    e.update(card=_el('card', 'Car on camera', 680, 790, 720, 132, 22, 7, speed=True, gear=True, pedals=True, drs=True, dmg=True, dmgp=True),
              timeline=_el('timeline', 'Event timeline', 50, 938, 1820, 116, 17, 8, laps=5, labels=True, future=False, focus=False, kinds=dict(kinds)),
              flag=_el('flag', 'Yellow flag', 760, 50, 400, 54, 28, 9, text='YELLOW FLAG', sector=True),
              log=_el('log', 'Event log', 1440, 560, 430, 210, 18, 10, rows=6, focus=False, kinds=dict(kinds, **{'pass': True})))
@@ -71,10 +76,41 @@ def default_layout():
     # place, size and ranges as in the race HUD (its [Radar] settings)
     e['radar'] = _el('radar', 'Radar', 804, 166, 320, 320, 18, 1, ahead=15, behind=15, side=20, road=True, swing=False)
     e['radar'].update(bga=0)
+    e['radarout'] = _el('radar', 'Radar, outside cameras', 1580, 480, 300, 300, 18, 1, ahead=15, behind=15, side=20, road=True, swing=True, view='out')
+    e['radarout'].update(bga=0, on=False)
+    e['pits'] = _el('pits', 'Pit timeline', 480, 566, 960, 104, 24, 1, stay=8, still=True, names='sur')
+    e['pits']['on'] = False
+    e['lights'] = _el('lights', 'Start lights', 760, 250, 400, 84, 20, 12, stay=4)
+    e['grid'] = _el('grid', 'Starting grid', 560, 330, 800, 640, 26, 13, text='STARTING GRID', names='full', cols=2, num=True, rows=0)
+    e['grid']['when'] = 'before'
+    e['result'] = _el('result', 'Finish order', 560, 150, 800, 860, 26, 14, text='RESULT', names='full', num=True, gap=True, rows=0)
+    e['result']['when'] = 'finish'
     e['flag'].update(bg='#f6c343', fg='#111111', bga=100)
     e['log']['on'] = False
     e['map'].update(bga=0, acc='#b9c0cc')
     return dict(font='Bahnschrift', elements=e)
+
+
+def own_per_scene(els):
+    """Each scene has its own logos and texts (user, 21 Dec 2026): one shown in several scenes
+    becomes a copy for each, at the same place, ticked as it was. Each is then moved, ticked
+    and removed on its own. How many were split."""
+    n = 0
+    for id_, e in list(els.items()):
+        if e.get('type') not in OWN or e.get('when', 'always') not in ('always', 'race'):
+            continue
+        n += 1
+        scenes = ('before', 'run', 'finish') if e.get('when', 'always') == 'always' else ('run', 'finish')
+        e['when'] = scenes[0]
+        for w in scenes[1:]:
+            k = next('%s%d' % (e['type'], i) for i in range(1, 99999) if '%s%d' % (e['type'], i) not in els)
+            els[k] = dict(json.loads(json.dumps(e)), when=w)
+    return n
+
+
+def cols_width(cols):
+    """Of the timing tower. Columns "in turns" share one place, as wide as the widest."""
+    return sum(c['w'] for c in cols if c['on'] and not c.get('turn')) + max([c['w'] for c in cols if c['on'] and c.get('turn')], default=0)
 
 
 def _merge(base, got):
@@ -85,6 +121,18 @@ def _merge(base, got):
         elif k not in got:
             got[k] = copy.deepcopy(v)
     return got
+
+
+def unique_z(els):
+    """Every element gets a layer number of its own, and the picture stays as it
+    was: of two with the same number the later one was drawn in front."""
+    for n, k in enumerate(sorted(els, key=lambda k: els[k]['z'])):
+        els[k]['z'] = n + 1
+
+
+def front_first(els):
+    """The ids, the one in front first, as the page draws them."""
+    return sorted(reversed(list(els)), key=lambda k: -els[k]['z'])
 
 
 class CarsDialog(QDialog):
@@ -98,15 +146,16 @@ class CarsDialog(QDialog):
         self.setWindowTitle('Cars')
         self.resize(780, 620)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel('Numbers come from the recorder plugin\'s file or rF2\'s results file of the same race, when there is one. Type here to change or add one.'))
+        v.addWidget(QLabel('Numbers come from the recorder plugin\'s file or rF2\'s results file of the same race, when there is one, else from the name of the car file if it begins with one. Type here to change or add one.'))
         ids = [c for c, r in race['roster'].items() if not r.get('safetyCar')]
-        self.t = QTableWidget(len(ids), 5)
+        each = sorted(((r, n) for r in ids for n in drivers.names(race, r)), key=lambda x: (race['roster'][x[0]].get('vehicle', ''), x[0]) if any(len(drivers.names(race, c)) > 1 for c in ids) else x[1])
+        self.t = QTableWidget(len(each), 5)
         self.t.setHorizontalHeaderLabels(['Driver', 'Car file', 'Number', '3 letters', 'Colour'])
         self.t.verticalHeader().hide()
         self.rows = []
-        for i, c in enumerate(sorted(ids, key=lambda c: race['roster'][c].get('driver', ''))):
+        for i, (c, drv) in enumerate(each):
             r = race['roster'][c]
-            veh, drv = '%s|%s' % (race['mod'], r.get('vehicle', '')), r.get('driver', '')
+            veh = '%s|%s' % (race['mod'], r.get('vehicle', ''))
             a, b = book['veh'].get(veh, {}), book['drv'].get(drv, {})
             for j, txt in enumerate((drv, r.get('vehicle', ''), a.get('num', ''), b.get('tla', ''))):
                 it = QTableWidgetItem(txt)
@@ -118,6 +167,7 @@ class CarsDialog(QDialog):
             btn = QPushButton()
             btn.setProperty('col', a.get('col', ''))
             btn.clicked.connect(lambda _=False, b=btn: self.colour(b))
+            self.auto(btn)
             self.show_colour(btn)
             self.t.setCellWidget(i, 4, btn)
             self.rows.append((veh, drv))
@@ -135,6 +185,7 @@ class CarsDialog(QDialog):
             btn = QPushButton()
             btn.setProperty('col', book.get('grp', {}).get(data.group(one), ''))
             btn.clicked.connect(lambda _=False, b=btn: self.colour(b))
+            self.auto(btn)
             self.show_colour(btn)
             btn.setFixedWidth(110)
             row.addStretch(1)
@@ -148,6 +199,12 @@ class CarsDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
+
+    def auto(self, b):
+        """Right-click: back to the automatic colour."""
+        b.setToolTip('Click to pick a colour, right-click for the automatic one')
+        b.setContextMenuPolicy(Qt.CustomContextMenu)
+        b.customContextMenuRequested.connect(lambda _, b=b: (b.setProperty('col', ''), self.show_colour(b)))
 
     def show_colour(self, b):
         c = b.property('col')
@@ -166,7 +223,8 @@ class CarsDialog(QDialog):
         for (cls, name, btn), was in zip(self.cls, self.was_cls):
             if name.text() != was[0]:
                 book['cls'].setdefault(cls, {})['group'] = name.text().strip()
-            if btn.property('col') != was[1]:
+            # the colour is kept under the class name: a new name takes the colour along
+            if btn.property('col') != was[1] or name.text() != was[0] and btn.property('col'):
                 book.setdefault('grp', {})[name.text().strip()] = btn.property('col')
         for i, (veh, drv) in enumerate(self.rows):
             now = self.row_now(i)
@@ -338,7 +396,17 @@ class OverlayTab(QWidget):
         self.following, self.obs_preview = True, False     # plain copies: the server threads read these
         self.undo_stack, self.undo_key, self.undo_t = [], None, 0
         self.sel, self.filling = 'tower', False
-        self.names, self.ev_list = {}, []
+        self.ev_list = []
+        self.st = None                      # the settings as last read, for push
+        self.book_d = self.cars_d = self.book_bad = None
+        self.jokes_d, self.jokes_at = {}, None
+        self.done, self.clip_on, self.note = 0.0, False, ('', 0)
+        self.clip_running = lambda: False     # does a clip or a video play now (the window says)
+        self._cards, self.mark_due = (), False
+        self.mark_timer = QTimer(self)      # several marks in a row: one rebuild
+        self.mark_timer.setSingleShot(True)
+        self.mark_timer.setInterval(200)
+        self.mark_timer.timeout.connect(self.marked_now)
         self.out_w = load_settings().get('overlay_size') or 1920
         self.pics = {}                      # logo file name -> its bytes as text, as kept in the layout file
         self.saver = QTimer(self)
@@ -364,6 +432,11 @@ class OverlayTab(QWidget):
         self.open_layout(want)
         QApplication.instance().aboutToQuit.connect(self.write)
         self.view.load(QUrl(self.srv.url + '?edit=' + self.srv.token))
+        self.game = ingame.InGame(self.srv.url, lambda: self.race and (self.rf2_now() or self.obs_preview),
+                                  lambda: (self.out_w, self.out_w * 9 // 16), self)
+        QApplication.instance().aboutToQuit.connect(self.game.stop)
+        if self.game_box.isChecked():
+            self.set_ingame(True)
 
     # ------------------------------------------------------------ window
     def build(self):
@@ -398,7 +471,29 @@ class OverlayTab(QWidget):
         b.setToolTip('OBS: add a Browser source with this address, and the width and height of the size chosen here')
         b.clicked.connect(self.copy_url)
         top.addWidget(b)
+        g = self.game_box = QCheckBox('Show in the game')
+        g.hide()                    # needs a plugin that is not part of this version
+        self.game_lbl = QLabel('')
+        top.addWidget(self.game_lbl)
         v.addLayout(top)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel('<b>Scene</b>'))
+        self.scene, self.scene_btns = self.load_settings().get('overlay_scene') or 'race', {}
+        for key, label, tip in (('start', 'Start', 'Before the green light: banner, starting grid, start lights'),
+                                ('race', 'Race', 'From the green light to the flag'),
+                                ('finish', 'Finish', 'Once every car has taken the flag: the finish order')):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setToolTip(tip + '.\nShows the elements of this scene and moves the preview there. "Show" of an element says in which scenes it is.')
+            b.clicked.connect(lambda _=False, k=key: self.set_scene(k))
+            row.addWidget(b)
+            self.scene_btns[key] = b
+        self.scene_btns[self.scene].setChecked(True)
+        self.scene_lbl = QLabel('')
+        row.addWidget(self.scene_lbl)
+        row.addStretch(1)
+        v.addLayout(row)
 
         sp = QSplitter(Qt.Horizontal)
         left = QWidget()
@@ -464,41 +559,80 @@ class OverlayTab(QWidget):
         sp.setSizes([200, 900, 400])
         v.addWidget(sp, 1)
 
+        # What the editor shows. Nothing here moves rF2 or plays the video.
+        grp = QGroupBox('Overlay preview')
+        gv = QVBoxLayout(grp)
+        gv.setContentsMargins(8, 4, 8, 6)
         bot = QHBoxLayout()
-        bot.addWidget(QLabel('Preview at'))
+        bot.addWidget(QLabel('Editor shows:'))
+        f = self.follow_box = QRadioButton('rF2, live')
+        f.setChecked(True)
+        f.setToolTip('While rF2 plays this replay, the editor shows the same moment, as OBS does.\n'
+                     'When a video or a clip starts, the editor goes back to this by itself.')
+        bot.addWidget(f)
+        p = self.prev_btn = QRadioButton('Preview at')
+        p.setToolTip('The editor shows the moment chosen here, whatever rF2 does. This never moves rF2.\n'
+                     'Moving the slider, picking an event, "run clock" or the Start and Finish scenes choose this.')
+        bot.addWidget(p)
         self.ev_box = QComboBox()
-        self.ev_box.setFixedWidth(340)
-        self.ev_box.setToolTip('Jump the preview to an event of the open race')
+        self.ev_box.setMinimumWidth(340)
+        self.ev_box.setMaxVisibleItems(30)
+        self.ev_box.setEditable(True)               # a long race has hundreds of events: type to find one
+        self.ev_box.setInsertPolicy(QComboBox.NoInsert)
+        self.ev_box.completer().setCompletionMode(QCompleter.PopupCompletion)
+        self.ev_box.completer().setFilterMode(Qt.MatchContains)
+        self.ev_box.completer().setCaseSensitivity(Qt.CaseInsensitive)
+        self.ev_box.completer().setMaxVisibleItems(20)
+        self.ev_box.lineEdit().setPlaceholderText('type a time, a name or a kind')
+        self.ev_box.view().setUniformItemSizes(True)
+        self.ev_box.view().setMinimumWidth(560)
+        self.ev_box.setToolTip('Jump the preview to an event of the open race.\nClick in it and type part of a time, a name or a kind '
+                               '(for example "contact") to find one in a long list.')
         self.ev_box.activated.connect(self.to_event)
+        # typed text that is no event: back to the event the preview is at
+        self.ev_box.lineEdit().editingFinished.connect(lambda: self.ev_box.currentIndex() >= 0 and self.ev_box.setEditText(self.ev_box.currentText()
+                                                       if self.ev_box.findText(self.ev_box.currentText(), Qt.MatchFixedString) >= 0 else self.ev_box.itemText(self.ev_box.currentIndex())))
         bot.addWidget(self.ev_box)
-        self.run = QPushButton('▶')
-        self.run.setCheckable(True)
-        self.run.setToolTip('Run the preview clock (does not touch rF2)')
-        self.run.toggled.connect(self.run_preview)
-        bot.addWidget(self.run)
         self.scrub = QSlider(Qt.Horizontal)
         self.scrub.setToolTip('Drag to see the overlay at another moment of the race. This does not move rF2.')
         self.scrub.valueChanged.connect(self.scrubbed)
         bot.addWidget(self.scrub, 1)
         self.t_lbl = QLabel('0:00')
         self.t_lbl.setMinimumWidth(64)
+        self.t_lbl.setToolTip('The race time the preview is at')
         bot.addWidget(self.t_lbl)
-        f = self.follow_box = QCheckBox('Follow rF2')
-        f.setChecked(True)
-        f.setToolTip("While rF2 plays this replay, the editor shows the same moment, as OBS does.\nMoving the slider, ▶ or picking an event unticks it.")
-        # the user's own move, not one made by the program
-        for sig in (self.scrub.actionTriggered, self.ev_box.activated, self.run.clicked):
-            sig.connect(lambda *_: f.setChecked(False))
-        f.toggled.connect(lambda on: setattr(self, 'following', on))
-        bot.addWidget(f)
-        p = QCheckBox('Send preview to OBS')
+        self.run = QCheckBox('run clock')
+        self.run.setToolTip('Lets the preview time run on by itself, to see the overlay move.\nOnly the editor: it does not play the video and does not touch rF2.')
+        self.run.toggled.connect(self.run_preview)
+        bot.addWidget(self.run)
+        # the user's own move, not one made by the program: the editor then shows the preview, and says so
+        for sig in (self.scrub.actionTriggered, self.ev_box.activated):
+            sig.connect(lambda *_: self.follow(False))
+        f.toggled.connect(self.set_following)
+        gv.addLayout(bot)
+        bot = QHBoxLayout()
+        p = self.obs_box = QCheckBox('Also send the preview to OBS when rF2 is not playing')
         p.setToolTip('For placing the source in OBS without rF2. As soon as rF2 plays this replay, OBS follows rF2 anyway.')
         p.toggled.connect(lambda on: setattr(self, 'obs_preview', on))
         bot.addWidget(p)
-        v.addLayout(bot)
+        bot.addStretch(1)
+        self.shows_lbl = QLabel('')
+        bot.addWidget(self.shows_lbl)
+        gv.addLayout(bot)
+        v.addWidget(grp)
         self.clockwork = QTimer(self)
         self.clockwork.timeout.connect(self.refresh)
         self.clockwork.start(250)
+
+    def follow(self, on):
+        """The editor shows rF2 (on) or the preview (off): the two round buttons."""
+        (self.follow_box if on else self.prev_btn).setChecked(True)
+
+    def set_following(self, on):
+        self.following = on
+        if on:
+            self.run.setChecked(False)
+        self.show_t()
 
     # ----------------------------------------------------------- layouts
     def layouts(self):
@@ -529,6 +663,9 @@ class OverlayTab(QWidget):
             if self.name:
                 return self.fill_pick()
             name = next('My overlay %d' % i for i in range(2, 99) if not os.path.exists(self.path('My overlay %d' % i)))
+        if own_per_scene(d['elements']):
+            self.say('overlay: logos and texts shown in several scenes are now one per scene, each on its own')
+        unique_z(d['elements'])
         self.name, self.layout_d = name, d
         self.undo_stack, self.undo_key = [], None
         if self.sel not in d['elements']:
@@ -619,7 +756,7 @@ class OverlayTab(QWidget):
             self.undo_stack = self.undo_stack[-99:] + [json.dumps(self.layout_d)]
         self.undo_key, self.undo_t = key, now
         fn()
-        self.push()
+        self.push(False)
         self.saver.start()
         if form:
             QTimer.singleShot(0, self.form)      # not now: the control that called this would be deleted under it
@@ -639,25 +776,37 @@ class OverlayTab(QWidget):
     def clip(self):
         """The clip being played, see _on_show in main.py, which puts its own in place."""
 
+    def cut_scene(self):
+        """The scene a script's cut asks for ('start', 'race', 'finish'), or None: by the time. main.py puts its own in place."""
+
     def turned(self, rot, mirror):
         """The map was turned here. main.py puts its own in place: it keeps the setting."""
 
-    def push(self):
+    def car_table(self):
+        """{car: number, colour, three letters} for the page. Made once per race, and again after Cars."""
+        if self.cars_d is None:
+            cars = {}
+            if self.race:
+                book = self.book()
+                for c, r in self.race['roster'].items():
+                    cars[c] = dict(book['veh'].get('%s|%s' % (self.race['mod'], r.get('vehicle', '')), {}),
+                                   tlas={n: book['drv'][n]['tla'] for n in drivers.names(self.race, c) if (book['drv'].get(n) or {}).get('tla')})
+            self.cars_d = cars
+        return self.cars_d
+
+    def push(self, fresh=True):
+        """The layout to the page. fresh=False: an edit made here, nothing on disk changed, so no file is read."""
         if not self.srv:
             return
-        st = self.load_settings()
-        cars = {}
-        if self.race:
-            book = self.book()
-            for c, r in self.race['roster'].items():
-                cars[c] = dict(book['veh'].get('%s|%s' % (self.race['mod'], r.get('vehicle', '')), {}),
-                               **book['drv'].get(r.get('driver', ''), {}))
+        if fresh or self.st is None:
+            self.st = self.load_settings()
+        st, cars = self.st, self.car_table()
         pic = st.get('overlay_picture')
         back = {'Grey': '#80868f', 'Green': '#2f6b3a',
                 'Picture…': "url('/backdrop?edit=%s&%d') center/cover" % (self.srv.token, hash(pic) & 0xffff)}
         self.srv.backdrop = pic
         self.srv.set_layout(copy.deepcopy(dict(
-            self.layout_d, sel=self.sel, cars=cars, k=self.k,
+            self.layout_d, sel=self.sel, cars=cars, k=self.k, scene=self.scene,
             map_view=(st.get('map_view') or {}).get(self.race['track'] if self.race else '', {}),
             back_css=back.get(st.get('overlay_back'), '#22262d'))))
 
@@ -701,17 +850,117 @@ class OverlayTab(QWidget):
         e.update({k: self.whole(v) for k, v in kw.items()})
         e['w'], e['h'] = max(20, min(1920, e['w'])), max(14, min(1080, e['h']))
         if e['type'] == 'tower' and e['w'] != was:      # the columns share the new width
+            e['opts']['fit'] = False
             on = [c for c in e['opts']['cols'] if c['on']]
-            k = e['w'] / max(1, sum(c['w'] for c in on))
+            k = e['w'] / max(1, cols_width(on))
             for c in on:
                 c['w'] = round(c['w'] * k, 1)
 
     # ------------------------------------------------------ element list
+    SCENES = dict(start=('always', 'before'), race=('always', 'race', 'run'), finish=('always', 'race', 'finish'))
+    SCENE_WHEN = dict(start='before', race='run', finish='finish')       # what a new text or logo gets
+
+    def in_scene(self, e):
+        return (e.get('when') or 'always') in self.SCENES[self.scene]
+
+    SCENE_OF = dict(before='start', run='race', finish='finish', race='race')        # where an element with this "Show" is laid out
+    SCENE_NAME = dict(start='Start', race='Race', finish='Finish')
+
+    def scene_at(self, t):
+        """The scene the race is in at this time, as the page decides it."""
+        if not self.data:
+            return self.scene
+        return 'start' if t < self.data.green else 'finish' if t >= self.done else 'race'
+
+    def show_scene(self, key, form=False, keep=True):
+        """The scene buttons and the list go to this scene. The preview stays where it is.
+        keep: it is your choice and is remembered; not when the editor only follows rF2."""
+        was = self.sel
+        self.scene = key
+        if keep:
+            self.save_settings(overlay_scene=key)
+        for k, b in self.scene_btns.items():
+            b.setChecked(k == key)
+        els = self.layout_d['elements']
+        if self.sel and self.sel in els and not self.in_scene(els[self.sel]):
+            self.sel = next((i for i in front_first(els) if self.in_scene(els[i])), self.sel)
+        self.fill_list()
+        if form or self.sel != was:
+            self.form()
+        self.scene_note()
+        self.push()
+
+    def set_scene(self, key, user=True):
+        """A scene button: its elements, and the preview goes to that part of the race.
+        user False: a race was opened, 'rF2, live' stays as it is."""
+        if self.data and self.race:
+            t = dict(start=max(0.0, self.data.green - 5), finish=min(self.race['length'], self.done + 0.5))
+            if key in t:
+                self.run.setChecked(False)
+                if user:
+                    self.follow(False)                     # else the editor keeps to rF2's time
+                self.scrub.setValue(int(t[key] * 4))
+            elif not (self.following and self.rf2_now()) and not (self.data.green <= self.t < self.done):
+                # into the race: the event chosen if it is in it, else the first one that is, else the green light
+                inside = [n for n, e in enumerate(self.ev_list) if self.data.green <= e['t'] < self.done]
+                i = self.ev_box.currentIndex() if self.ev_box.currentIndex() in inside else next(iter(inside), -1)
+                if i >= 0:
+                    self.ev_box.setCurrentIndex(i)
+                    self.to_event(i)
+                else:
+                    self.scrub.setValue(int(self.data.green * 4) + 1)
+        self.show_scene(key, True)
+
+    def scene_note(self):
+        """Beside the scene buttons: where the editor is now, from the time it shows."""
+        if not (self.data and self.race):
+            return self.scene_lbl.setText('')
+        now = self.scene_at(self.preview_t())
+        live = self.following and not self.playing and self.rf2_now()
+        s = '  %s %s' % ('rF2 is' if live else 'the preview is',
+                         dict(start='before the green light', race='in the race', finish='after the last car has finished')[now])
+        if now != self.scene:
+            s += ': what is only in %s shows faded' % self.SCENE_NAME[self.scene]
+        if self.note[0] and time.monotonic() < self.note[1]:
+            s += '.  <span style="color:#f6c343">%s</span>' % self.note[0]
+        self.scene_lbl.setText(s)
+
+    def moved_scene(self, id_):
+        """"Show" of an element was changed. If it left the scene being laid
+        out, go to the scene it is in now, and say so: it must not just vanish."""
+        e = self.layout_d['elements'].get(id_)
+        if not e or self.in_scene(e):
+            return self.fill_list()
+        key = self.SCENE_OF[e['when']]
+        self.sel = id_
+        self.note = ('"%s" is now in the %s scene, shown here' % (self.label(e), self.SCENE_NAME[key]), time.monotonic() + 10)
+        self.say('overlay: "%s" now shows in the %s scene. The editor went to that scene.' % (self.label(e), self.SCENE_NAME[key]))
+        self.set_scene(key)
+
+    def label(self, e):
+        """Its name in the list. A text you never named goes by its words too."""
+        if e['type'] == 'text' and re.fullmatch(r'Text \d+', e['name'] or ''):
+            words = (e['opts'].get('text') or '').strip()
+            return '%s: %s' % (e['name'], words[:30] + ('…' if len(words) > 30 else '')) if words else e['name']
+        return e['name'] or ('Text' if e['type'] == 'text' else 'Logo' if e['type'] == 'logo' else e['type'])
+
+    def relabel(self, id_):
+        """The name or the words of an element changed: its line in the list."""
+        self.filling = True
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.UserRole) == id_:
+                self.list.item(i).setText(self.label(self.layout_d['elements'][id_]))
+        self.filling = False
+
     def fill_list(self):
         self.filling = True
         self.list.clear()
-        for id_, e in sorted(self.layout_d['elements'].items(), key=lambda x: -x[1]['z']):
-            it = QListWidgetItem(e['name'])
+        els = self.layout_d['elements']
+        for id_ in front_first(els):
+            e = els[id_]
+            if not self.in_scene(e):
+                continue
+            it = QListWidgetItem(self.label(e))
             it.setData(Qt.UserRole, id_)
             it.setFlags((it.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsDropEnabled)
             it.setCheckState(Qt.Checked if e['on'] else Qt.Unchecked)
@@ -719,7 +968,7 @@ class OverlayTab(QWidget):
             if id_ == self.sel:
                 self.list.setCurrentItem(it)
         self.font_box.setCurrentText(self.layout_d['font'])
-        self.back.setCurrentText(self.load_settings().get('overlay_back') or 'Dark')
+        self.back.setCurrentText((self.st or self.load_settings()).get('overlay_back') or 'Dark')
         self.filling = False
 
     def ticked(self, it):
@@ -731,12 +980,46 @@ class OverlayTab(QWidget):
             self.change('on' + id_, lambda: self.layout_d['elements'][id_].update(on=on))
 
     def layered(self):
-        ids = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
+        """The list was dragged: its order becomes the order in front. Elements of other scenes keep their places."""
+        shown = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
+        els = self.layout_d['elements']
+        it = iter(shown)
+        self._restack([next(it) if k in shown else k for k in front_first(els)], True)
+
+    def _restack(self, order, form=False):
+        """Number the layers from this order, the one in front first. Nothing changes: no undo step."""
+        els = self.layout_d['elements']
+        new = {id_: len(order) - i for i, id_ in enumerate(order)}
+        if all(els[k]['z'] == z for k, z in new.items()):
+            return
 
         def go():
-            for i, id_ in enumerate(ids):
-                self.layout_d['elements'][id_]['z'] = len(ids) - i
-        self.change('layers', go)
+            for id_, z in new.items():
+                els[id_]['z'] = z
+        self.change('layers%f' % time.monotonic(), go, form)       # each move is one undo
+
+    def layer(self, id_, how):
+        """Put one element in front of or behind the others: 'front', 'up', 'down', 'back'.
+        Up and down move it past the next element of the same scene."""
+        els = self.layout_d['elements']
+        old = front_first(els)
+        order = [k for k in old if k != id_]
+        here = [k for k in order if self.in_scene(els[k])]
+        if how == 'front':
+            order.insert(0, id_)
+        elif how == 'back':
+            order.append(id_)
+        else:
+            mates = [k for k in old if k == id_ or k in here]
+            j = mates.index(id_) + (-1 if how == 'up' else 1)
+            if not 0 <= j < len(mates) or mates[j] == id_:
+                return
+            other = mates[j]
+            order.insert(order.index(other) + (0 if how == 'up' else 1), id_)
+        if order == old:
+            return
+        self._restack(order, True)
+        self.fill_list()
 
     def select(self, id_):
         if id_ == self.sel:
@@ -757,6 +1040,7 @@ class OverlayTab(QWidget):
 
         def go():
             els[self.sel] = _el('text', 'Text %d' % n, 760, 60, 400, 56, 28, 1 + max(e['z'] for e in els.values()), text='Your text')
+            els[self.sel]['when'] = self.SCENE_WHEN[self.scene]
         self.change('add%d' % n, go)
         self.fill_list()
         self.form()
@@ -844,7 +1128,7 @@ class OverlayTab(QWidget):
             n = next(i for i in range(n + 1, 99999) if 'logo%d' % i not in els)
             new['logo%d' % n] = e = _el('logo', os.path.splitext(os.path.basename(p))[0], x, y, w, h, 20,
                                         1 + len(new) + max(a['z'] for a in els.values()), file=name, keep=True, pw=pw, ph=ph)
-            e.update(bga=0, rad=0)
+            e.update(bga=0, rad=0, when=self.SCENE_WHEN[self.scene])
             x, tall = x + w + 20, max(tall, h)
         if new:
             self.sel = next(iter(new))
@@ -942,13 +1226,14 @@ class OverlayTab(QWidget):
             for key, label in items:
                 c.addItem(label, key)
             c.setCurrentIndex(max(0, c.findData(d[k])))
-            c.activated.connect(lambda i: self.change(id_ + k, lambda: d.update({k: c.itemData(i)})))
+            c.activated.connect(lambda i: (self.change(id_ + k, lambda: d.update({k: c.itemData(i)})),
+                                           k == 'when' and QTimer.singleShot(0, lambda: self.moved_scene(id_))))
             return c
 
         def text(d, k, hint=''):
             t = QLineEdit(d[k])
             t.setPlaceholderText(hint)
-            t.textEdited.connect(lambda v: self.change(id_ + k, lambda: d.update({k: v})))
+            t.textEdited.connect(lambda v: (self.change(id_ + k, lambda: d.update({k: v})), self.relabel(id_)))
             return t
 
         def colour(k):
@@ -974,14 +1259,30 @@ class OverlayTab(QWidget):
             return x
 
         box = lambda k: (lambda v: self.set_box(e, **{k: v}))
-        head(e['name'])
+        head(self.label(e))
+        if ty in OWN:
+            x = text(e, 'name', 'Text' if ty == 'text' else 'Logo')
+            x.setToolTip('The name of this element in the list on the left. It is not shown on the overlay.')
+            line('Name', x)
         line('Position', num(e, 'x', 0, 1920, ' x', box('x')), num(e, 'y', 0, 1080, ' y', box('y')))
         line('Size', num(e, 'w', 20, 1920, ' w', box('w')), num(e, 'h', 14, 1080, ' h', box('h')))
-        if ty != 'logo':
+        if ty != 'logo' and ty != 'lights':
             line('Text size', num(e, 'fs', 6, 200, ' px'))
-        line('Show', combo(e, 'when', (('always', 'Always'), ('before', 'Only before the green light'),
-                                       ('race', 'Only after the green light'))))
+        scenes = (('before', 'Start: only before the green light'), ('run', 'Race: from the green light until the last car finishes'),
+                  ('finish', 'Finish: once every car has taken the flag'))
+        line('Show', combo(e, 'when', scenes if ty in OWN else (('always', 'Always (every scene)'),) + scenes + (('race', 'Race and finish: from the green light on'),)))
         line('', tick(e, 'lock', 'Locked (cannot be dragged)'))
+        lay, order = [], front_first(self.layout_d['elements'])
+        mates = [k for k in order if k == id_ or self.in_scene(self.layout_d['elements'][k])]
+        can = dict(front=order[0] != id_, up=mates.index(id_) > 0, down=mates.index(id_) < len(mates) - 1, back=order[-1] != id_)
+        for label, how, tip in (('To front', 'front', 'In front of everything'), ('Forward', 'up', 'In front of the next one'),
+                                ('Backward', 'down', 'Behind the next one'), ('To back', 'back', 'Behind everything')):
+            b = QPushButton(label)
+            b.setToolTip(tip + '. The list on the left shows the order too: top = in front, and you can drag it.')
+            b.clicked.connect(lambda _=False, h=how: self.layer(id_, h))
+            b.setEnabled(can[how])
+            lay.append(b)
+        line('On top', *lay)
         head('Content')
         if ty in ('title', 'text'):
             line('Text', text(o, 'text'))
@@ -997,6 +1298,19 @@ class OverlayTab(QWidget):
                           o['pw'], o['ph'], o['file'].rsplit('.', 1)[-1].upper(), os.path.getsize(f) / 1024)
                           if os.path.isfile(f) else
                           'The picture is missing: use Change picture…'))
+        elif ty in ('grid', 'result'):
+            line('Title', text(o, 'text'))
+            line('Names', combo(o, 'names', (('full', 'Full name'), ('ini', 'Initial and surname'), ('tla', 'Three letters'))))
+            line('', tick(o, 'num', 'Car numbers'))
+            line('Cars shown', num(o, 'rows', 0, 99))
+            if ty == 'grid':
+                line('Columns', combo(o, 'cols', ((1, 'One'), (2, 'Two, staggered like a grid'))))
+                line('', note('The order of the cars at the green light, as rF2 recorded it.'))
+            else:
+                line('', tick(o, 'gap', 'Gap to the winner'))
+                line('', note('Each car appears when it crosses the line after the winner (from the replay\'s line crossings): '
+                              'more laps first, then who crossed first. In the editor all of them show.'))
+            line('', note('0 cars = all of them. Shrink the text size if they do not fit.'))
         elif ty == 'lap':
             line('Total laps', num(o, 'total', 0, 999))
             line('', note('0 = only the current lap. The race length written in a replay can be wrong, so type the real one.'))
@@ -1010,6 +1324,7 @@ class OverlayTab(QWidget):
             line('', tick(o, 'speed', 'Speed'))
             line('', tick(o, 'gear', 'Gear'))
             line('', tick(o, 'pedals', 'Throttle and brake'))
+            line('', tick(o, 'drs', 'DRS: in range, activated (only in a race with DRS)'))
             line('', tick(o, 'dmg', 'Damage'))
             line('', tick(o, 'dmgp', 'Damage: % intact, as TinyPedal'))
             line('', note('Damage comes from the recorder\'s file of the same race: grey = none, yellow = level 1, red = level 2. No recording, no damage shown.'))
@@ -1018,8 +1333,19 @@ class OverlayTab(QWidget):
             line('To the side', num(o, 'side', 5, 45, ' m'))
             line('', tick(o, 'road', 'Road and its edges'))
             line('', tick(o, 'swing', 'Also on the chase camera (swingman)'))
-            line('', note('As in the race HUD: green = the car on camera, yellow = near, red = alongside. It only shows while rF2 is on an on-board camera '
-                          '(on board, cockpit or nose) and another car is in range.'))
+            line('', note('As in the race HUD: green = the car on camera, yellow = near, red = alongside. It only shows while another car is in range and rF2 is on ' +
+                          ('an outside camera (TV and the like). For the cameras on the car there is the other box, "Radar".' if o.get('view') == 'out' else
+                           'an on-board camera (on board, cockpit or nose). For the outside cameras there is the other box, "Radar, outside cameras".')))
+        elif ty == 'pits':
+            line('', note('Shows while the car on camera is in the pit lane. A stint: its laps, and how long it was. A stop: the lap, the time '
+                          'standing still and the time in the pit lane. The stop going on now is orange and counts up. '
+                          'The driver is only named here when the car card is off.'))
+            line('Stays for', num(o, 'stay', 0, 600, ' s after it leaves'))
+            line('', tick(o, 'still', 'Time standing still'))
+            line('Names', combo(o, 'names', (('ini', 'Initial and surname'), ('sur', 'Surname'), ('tla', 'Three letters only'), ('full', 'Full name'))))
+        elif ty == 'lights':
+            line('Green stays', num(o, 'stay', 1, 30, ' s'))
+            line('', note('The five lights of the start: red one by one and then all green, at the moments rF2 switched them. A track may go green on its fifth step (Fuji): then four are red before it. A rolling start only shows the green. Here they are dimmed so you can place them.'))
         elif ty == 'flag':
             line('Text', text(o, 'text'))
             line('', tick(o, 'sector', 'Sector number'))
@@ -1027,7 +1353,7 @@ class OverlayTab(QWidget):
         elif ty == 'comment':
             line('Show from', num(o, 'before', 0, 30, ' s before'), num(o, 'after', 1, 60, ' s after'))
             line('At least', num(o, 'hold', 1, 60, ' s each'))
-            line('', note('While a clip plays (Play video, or an event\'s own play button) the bar speaks of that clip\'s events only, and all of them get their turn. '
+            line('', note('While a clip plays (Play, or an event\'s own play mark) the bar speaks of that clip\'s events only, and all of them get their turn. '
                           'In a replay that just runs on, when too much happens at once, the more important is shown and the rest left out: your own comment, pass for the lead, '
                           'wheel lost, wall, contact, fastest lap, pit stop, off track, other passes.'))
             line('', tick(o, 'only', 'Only events with my own comment'))
@@ -1063,6 +1389,7 @@ class OverlayTab(QWidget):
             line('Car dots', num(o, 'dot', 2, 60, ' px'))
             line('In the dot', combo(o, 'label', (('pos', 'Position'), ('num', 'Car number'), ('tla', 'Three letters'), ('', 'Nothing'))))
             line('', tick(o, 'sect', 'Sector marks'))
+            line('Pit lane', combo(o, 'pit', (('file', 'From the track file'), ('cars', 'From the cars\' positions'), ('off', 'Not shown'))))
             line('', tick(o, 'yellow', 'Yellow flag: colour that sector'))
             if self.race:
                 mv = (self.load_settings().get('map_view') or {}).get(self.race['track'], {})
@@ -1085,22 +1412,40 @@ class OverlayTab(QWidget):
             line('Cars shown', num(o, 'rows', 1, 60, '', lambda v: self.set_rows(e, rows=v)))
             line('Row height', num(dict(rh=e['h'] / (o['rows'] + bool(o['head']))), 'rh', 10, 200, ' px',
                                    lambda v: self.set_rows(e, rh=v)))
-            line('Names', combo(o, 'names', (('ini', 'Initial and surname'), ('sur', 'Surname'), ('tla', 'Three letters'), ('full', 'Full name'))))
-            line('Order', combo(o, 'order', (('class', 'By class, if the race has several'), ('all', 'All cars together'))))
-            line('', tick(o, 'badge', 'Class badge next to the name'))
+            line('Names', combo(o, 'names', (('ini', 'Initial and surname'), ('sur', 'Surname'), ('tla', 'Three letters only'), ('full', 'Full name'))))
+            digits = ((1, '0.1'), (2, '0.01'), (3, '0.001'))
+            line('Gaps are', combo(o, 'live', ((True, 'Live, all along the lap'), (False, 'Taken at the sector lines (exact)'))))
+            line('Gaps', combo(o, 'gapd', digits))
+            line('', note('Live: how long ago the car ahead was at this place, new every second, good to about 0.01 s. The sector line gaps are exact, but stand still in between.'))
+            line('Lap times', combo(o, 'lapd', digits))
+            line('Order', combo(o, 'order', (('class', 'By class, if the race has several'), ('all', 'All cars together'), ('none', 'Overall, no classes shown'))))
+            line('', tick(o, 'badge', 'Class badge next to the name, when all cars are together'))
             line('', note('Class names and colours: Cars…'))
             line('', tick(o, 'head', 'Column titles', lambda v: self.set_rows(e, head=v), True))
             line('', tick(o, 'mark', 'Highlight the car on camera'))
             line('', tick(o, 'watched', 'Always show the car on camera'))
             line('', tick(o, 'gone', 'Keep cars that left (dimmed, at the bottom)'))
+            head('Columns in turns')
+            line('Each for', num(o, 'each', 1, 120, ' s'))
+            line('Then none for', num(o, 'rest', 0, 600, ' s'))
+            line('', note('Set a column below to "in turns" and it only shows now and then. Several of them share one place and follow each other. '
+                          '0 s = no pause. Best put them last: the tower then gets narrower while none shows.'))
             head('Columns (top = left)')
+
+            def fitted(v):
+                o['fit'] = v
+                if v:
+                    for c in o['cols']:
+                        c.pop('hand', None)
+            line('', tick(o, 'fit', 'As wide as what is in them', fitted, True))
+            line('', note('They are only as wide as needed, and do not get narrower during a race. A column whose width you change keeps yours; tick this again to undo that.'))
             for i, c in enumerate(o['cols']):
                 self.column_row(g, e, i, c)
         head('Look')
         line('Background', colour('bg'), num(e, 'bga', 0, 100, ' %'))
-        if ty != 'logo':
+        if ty not in ('logo', 'lights'):
             line('Text', colour('fg'))
-        if ty in ('title', 'map', 'card'):
+        if ty in ('title', 'map', 'card', 'pits', 'grid', 'result'):
             line('Track colour' if ty == 'map' else 'Number colour' if ty == 'card' else 'Title colour', colour('acc'))
         line('Visibility', num(e, 'op', 5, 100, ' %'))
         line('Round corners', num(e, 'rad', 0, 100, ' px'))
@@ -1111,6 +1456,7 @@ class OverlayTab(QWidget):
                     tips.put(x, 'Events of this kind are shown here')
         tips.sweep(w)
         self.props.setWidget(w)
+        self.props.setMinimumWidth(max(400, min(620, w.minimumSizeHint().width() + 24)))     # nothing cut off on the right
         QTimer.singleShot(0, lambda: self.props.verticalScrollBar().setValue(bar))
 
     def column_row(self, g, e, i, c):
@@ -1122,7 +1468,7 @@ class OverlayTab(QWidget):
         t.setChecked(c['on'])
 
         def fit():
-            e['w'] = max(20, self.whole(sum(x['w'] for x in cols if x['on'])))
+            e['w'] = max(20, self.whole(cols_width(cols)))
 
         def toggled(v):
             if not v and sum(x['on'] for x in cols) == 1:
@@ -1136,9 +1482,15 @@ class OverlayTab(QWidget):
         w.setSuffix(' px')
         w.setKeyboardTracking(False)
         w.setEnabled(c['on'])
-        w.valueChanged.connect(lambda v: self.change('cw' + cid, lambda: (c.update(w=round(v / self.k, 3)), fit())))
+        w.valueChanged.connect(lambda v: self.change('cw' + cid, lambda: (c.update(w=round(v / self.k, 3), hand=True), fit())))
         h = QHBoxLayout()
         h.setSpacing(3)
+        tu = QPushButton('in turns' if c.get('turn') else 'always')
+        tu.setToolTip('"always": the column stays on screen. "in turns": it only shows now and then, in one place shared with the others that are "in turns".')
+        tu.setFixedWidth(62)
+        tu.setEnabled(c['on'])
+        tu.clicked.connect(lambda: self.change('tu' + cid, lambda: (c.update(turn=not c.get('turn')), fit()), True))
+        h.addWidget(tu)
         al = QPushButton({'l': 'left', 'c': 'mid', 'r': 'right'}[c['al']])
         al.setToolTip('Alignment')
         al.setFixedWidth(48)
@@ -1153,7 +1505,7 @@ class OverlayTab(QWidget):
                                                                lambda: cols.insert(i + d, cols.pop(i)), True))
             h.addWidget(b)
         for k in range(h.count()):
-            h.itemAt(k).widget().setStyleSheet('padding:3px')
+            h.itemAt(k).widget().setStyleSheet('padding:3px' + (';background:#2f6f86' if k == 0 and c.get('turn') and c['on'] else ''))
         g.addWidget(t, self.r, 0, 1, 2)
         g.addWidget(w, self.r, 2)
         g.addLayout(h, self.r, 3)
@@ -1171,35 +1523,104 @@ class OverlayTab(QWidget):
 
     # -------------------------------------------------------------- race
     def book(self):
+        """Car numbers, three letters, class names and colours, kept for every
+        race. Read from the file once per race and for Cars, else from memory."""
+        if self.book_d is None:
+            d, self.book_bad = {}, None
+            try:
+                with open(self.book_file, encoding='utf-8') as f:
+                    d = json.load(f)
+                if not isinstance(d, dict) or not all(isinstance(d.get(k, {}), dict) for k in ('veh', 'drv', 'cls', 'grp')):
+                    raise ValueError('it is not a list of cars')
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as e:
+                d, self.book_bad = {}, str(e)
+                self.say('overlay: the file with car numbers, names and colours could not be read (%s). It is left as it is: %s' % (e, self.book_file))
+            self.book_d = dict(dict(veh={}, drv={}, cls={}), **d)
+        return self.book_d
+
+    def save_book(self, book):
+        """Write the cars file, never over one that could not be read: that one is kept as a .bad copy first."""
         try:
-            with open(self.book_file, encoding='utf-8') as f:
-                return dict(dict(veh={}, drv={}, cls={}), **json.load(f))
-        except (OSError, ValueError):
-            return dict(veh={}, drv={}, cls={})
+            if self.book_bad and os.path.exists(self.book_file):
+                bad = next(p for p in (self.book_file + '.bad%s' % (n or '') for n in range(999)) if not os.path.exists(p))
+                shutil.copy2(self.book_file, bad)
+                self.say('overlay: the unreadable cars file was kept as %s' % bad)
+            with open(self.book_file + '.tmp', 'w', encoding='utf-8') as f:
+                json.dump(book, f, ensure_ascii=False, indent=1)
+            os.replace(self.book_file + '.tmp', self.book_file)
+        except OSError as e:
+            QMessageBox.warning(self, 'Overlay', 'The car numbers, names and colours could not be saved (%s).\nThe file is left as it was:\n%s' % (e, self.book_file))
+            return False
+        self.book_bad = None
+        return True
 
     def cars(self, window=CarsDialog):
         if not self.race:
             return QMessageBox.information(self, 'Overlay', 'Open a replay first.')
-        book = self.book()
+        self.book_d = None                          # as it is on disk now
+        book = copy.deepcopy(self.book())
+        if self.book_bad:
+            QMessageBox.warning(self, 'Overlay', 'The file with your car numbers, three-letter names, class names and colours could not be read (%s), '
+                                'so this window starts empty.\n\nNothing is lost: if you press Save, the old file is first kept as a copy '
+                                'ending in ".bad", next to it:\n%s\n\nPress Cancel in the next window to leave everything as it is.' % (self.book_bad, self.book_file))
         d = window(self, self.race, book, self.data)
         if d.exec() == QDialog.Accepted:
             d.into(book)
-            with open(self.book_file, 'w', encoding='utf-8') as f:
-                json.dump(book, f, ensure_ascii=False, indent=1)
+            if not self.save_book(book):
+                return
+            self.book_d, self.cars_d = book, None
             self.data.cls, self.data.grp = book['cls'], book.get('grp', {})
-            self.marked()
+            self.marked_now()
             self.push()
 
+    def stop_words(self, car, s):
+        """What was done at a pit stop, as the comment bar says it."""
+        x = self.data._stop(s, car) if self.data else None
+        return x[2] if x else ''
+
+    def numbers(self):
+        """{car: number}: typed in Cars, else from the recorder or the results file."""
+        if not self.race or not self.data:
+            return {}
+        veh = self.book()['veh']
+        typed = {c: (veh.get('%s|%s' % (self.race['mod'], x.get('vehicle', ''))) or {}).get('num') for c, x in self.race['roster'].items()}
+        return dict({c: str(n) for c, n in self.data.nums.items()}, **{c: str(n) for c, n in typed.items() if n})
+
     def marked(self):
-        """A verdict changed on the Events tab."""
+        """A verdict or a comment changed on the Events tab. The page gets it a
+        moment later, so several marks in a row are one rebuild of the whole
+        race, not one each. Whoever reads .cards gets it at once."""
+        if self.srv and self.data:
+            self.mark_due = True
+            self.mark_timer.start()
+
+    def marked_now(self):
+        self.mark_timer.stop()
+        self.mark_due = False
         if self.srv and self.data:
             d = self.data.static(self.events, self.verdict)
-            jokes = comments.load(os.path.join(overlayserver.PAGE, 'jokes.json'))
-            for k, v in comments.load(self.jokes_file).items():
-                jokes[k] = jokes.get(k, []) + v
-            d['comments'] = comments.build(self.race, self.events, d['events'], self.words(), self.corner, jokes, self.verdict, self.key)
+            d['comments'] = comments.build(self.race, self.events, d['events'], self.words(), self.corner, self.jokes(), self.verdict, self.key)
             self.srv.set_static(d)
-            self.cards = d['comments']               # what the Events tab shows as Card
+            self._cards = d['comments']              # what the Events tab shows as Card
+
+    @property
+    def cards(self):
+        if self.mark_due:
+            self.marked_now()
+        return self._cards
+
+    def jokes(self):
+        """The built-in jokes and your own. The two files are only read again when one of them changed."""
+        files = (os.path.join(overlayserver.PAGE, 'jokes.json'), self.jokes_file)
+        at = tuple((os.path.getmtime(f), os.path.getsize(f)) if os.path.isfile(f) else None for f in files)
+        if at != self.jokes_at:
+            jokes = comments.load(files[0])
+            for k, v in comments.load(files[1]).items():
+                jokes[k] = jokes.get(k, []) + v
+            self.jokes_d, self.jokes_at = jokes, at
+        return {k: list(v) for k, v in self.jokes_d.items()}
 
     def edit_jokes(self):
         try:
@@ -1208,34 +1629,42 @@ class OverlayTab(QWidget):
             return QMessageBox.warning(self, 'Your jokes', 'jokes.json could not be read (%s). It is left as it is:\n%s' % (e, self.jokes_file))
         if d.exec() == QDialog.Accepted:
             d.write()
-            self.marked()
+            self.jokes_at = None
+            self.marked_now()
 
     def set_race(self, race, events, tmap, verdict=lambda e: None, words=dict, corner=lambda e: '', key=None):
         if not self.srv:
             return
         self.race = race
         self.data = overlaydata.OverlayData(race, tmap)
-        self.names = {r.get('driver'): c for c, r in race['roster'].items()}
+        self.book_d = self.cars_d = None            # the cars file as it is now
         self.data.cls, self.data.grp = self.book()['cls'], self.book().get('grp', {})
+        fin = [r[1] for r in self.data.finish_order()]
+        self.done = max(fin) + 0.5 if fin else self.data.flag      # the finish scene starts here, as on the page
         self.events, self.verdict = events, verdict
         self.words, self.corner, self.key = words, corner, key
-        self.marked()
-        self.ev_box.clear()
+        self.marked_now()
         self.ev_list = [e for e in events if not e.get('copy')]
-        for e in self.ev_list:
-            self.ev_box.addItem('%s  %s' % (e['clock'], e['text']))
+        self.ev_box.clear()
+        self.ev_box.addItems(['%s  %s: %s' % (e['clock'], e['kind'], e['text']) for e in self.ev_list])
         self.scrub.setRange(0, int(race['length'] * 4))
         if self.ev_list:
             i = next((n for n, e in enumerate(self.ev_list) if e['kind'] == 'pass'), 0)
             self.ev_box.setCurrentIndex(i)
             self.to_event(i)
-        self.push()
-        self.form()
+        live = self.following and self.rf2_now()
+        if live:
+            self.show_scene(self.scene_at(live[0]), True, keep=False)      # rF2 plays it: the scene it is in
+        else:
+            # the scene you chose last (not one the editor went to with rF2): the preview goes there
+            self.set_scene(self.load_settings().get('overlay_scene') or 'race', user=False)
 
     def to_event(self, i):
+        if not 0 <= i < len(self.ev_list):
+            return
         e = self.ev_list[i]
         self.focus = e['car']
-        self.scrub.setValue(int(e['t'] * 4))
+        self.scrub.setValue(int(-(-e['t'] * 4 // 1)))        # the next quarter second: the event has happened
 
     def scrubbed(self, v):
         self.t = v / 4.0
@@ -1244,8 +1673,9 @@ class OverlayTab(QWidget):
         self.show_t()
 
     def run_preview(self, on):
+        if on:
+            self.follow(False)                      # the clock that runs is the preview's
         self.playing = (time.monotonic(), self.t) if on else None
-        self.run.setText('❚❚' if on else '▶')
 
     def preview_t(self):
         p = self.playing
@@ -1254,8 +1684,10 @@ class OverlayTab(QWidget):
     def show_t(self):
         s = self.preview_t() - (self.data.green if self.data else 0)
         self.t_lbl.setText('%s%d:%02d' % ('-' if s < 0 else '', abs(s) // 60, abs(s) % 60))
+        self.scene_note()
 
     def refresh(self):
+        self.game_lbl.setText(self.ingame_text())
         if self.playing:
             t = self.preview_t()
             if self.race and t >= self.race['length']:
@@ -1265,13 +1697,26 @@ class OverlayTab(QWidget):
             self.scrub.blockSignals(False)
             self.t = t
             self.show_t()
+        clip = bool(self.clip_running())
+        if clip and not self.clip_on:               # a video or a clip started: the editor shows it
+            self.follow(True)
+        self.clip_on = clip
         live = self.rf2_now()
         if live and self.following and not self.playing:        # the slider goes along
             self.t = live[0]
             self.scrub.blockSignals(True)
             self.scrub.setValue(int(self.t * 4))
             self.scrub.blockSignals(False)
+            if self.scene_at(self.t) != self.scene:             # and the scene: the editor shows what OBS shows
+                self.show_scene(self.scene_at(self.t), keep=False)
             self.show_t()
+        elif self.note[0]:
+            self.scene_note()
+        self.shows_lbl.setText('<span style="color:%s">●</span> %s' % (
+            ('#2ed573', 'The editor shows rF2') if live and self.following and not self.playing else
+            ('#f6c343', 'rF2 is playing this replay, but the editor shows the preview. Choose "rF2, live" to see rF2 here.') if live else
+            ('#6b7280', 'rF2 is not playing this replay, so the editor shows the preview') if self.following else
+            ('#6b7280', 'The editor shows the preview')))
         bad = next((s for s in list(self.srv.obs_sizes.values()) if s != (self.out_w, self.out_w * 9 // 16)), None)
         if bad:
             self.obs_lbl.setText('<span style="color:#f6c343">●</span> The OBS source is %d x %d, not %s' % (*bad, self.size_text()))
@@ -1288,14 +1733,29 @@ class OverlayTab(QWidget):
         if not (self.race and s.get('live') and s.get('length') and s.get('pos') is not None
                 and abs(s['length'] - self.race['length']) < 1.0):
             return None
-        return s['pos'], self.names.get(s.get('driver'))
+        return s['pos'], drivers.find(self.race, s.get('driver'), s['pos'])
+
+    def set_ingame(self, on):
+        self.save_settings(overlay_ingame=on)
+        if not on:
+            self.game.stop()
+        elif not self.game.start():
+            self.say('the overlay in the game could not be started')
+
+    def ingame_text(self):
+        if not self.game_box.isChecked():
+            return ''
+        s = self.game.seen()
+        colour, text = (('#f6c343', 'waiting for rF2') if not s else ('#2ed573', 'drawn in the game, %d x %d' % s[:2]) if s[2] else
+                        ('#f6c343', 'rF2 is not playing this replay'))
+        return '<span style="color:%s">●</span> %s' % (colour, text)
 
     def copy_url(self):
         QApplication.clipboard().setText(self.srv.url)
         self.say('overlay address copied: %s  (OBS: Browser source, %s)' % (self.srv.url, self.size_text()))
         QMessageBox.information(self, 'OBS', 'Copied: %s\n\nIn OBS add a Browser source, paste the address, and set width %d and '
                                 'height %d. The background is see-through.\n\nIt shows while rF2 has this replay open. To place it '
-                                'without rF2, tick "Send preview to OBS".' % (self.srv.url, self.out_w, self.out_w * 9 // 16))
+                                'without rF2, tick "Also send the preview to OBS when rF2 is not playing".' % (self.srv.url, self.out_w, self.out_w * 9 // 16))
 
     def tick(self, edit):
         """What a page shows now (server thread: reads only). None = nothing,
@@ -1306,5 +1766,5 @@ class OverlayTab(QWidget):
             return None
         live = self.rf2_now() if self.following or not edit else None
         if live:
-            return dict(d.at(*live), clip=self.clip(), cam=rf2.camera_now())
+            return dict(d.at(*live), clip=self.clip(), scene=self.cut_scene(), cam=rf2.camera_now())
         return d.at(self.preview_t(), self.focus) if edit or self.obs_preview else None

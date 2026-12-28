@@ -23,9 +23,11 @@ def direct(r):
     wanted = []
     for e in r.events:
         weight = s.get((e['kind'], 'weight'), 0)
-        if weight <= 0:
+        if weight <= 0 or e['t'] < r.green:              # nothing of the warm-up lap
             continue
         if e['kind'] == 'pass' and s['pass', 'not in the first'] and e['t'] < r.green + s['pass', 'not in the first']:
+            continue
+        if e['kind'] == 'close rejoin' and not e.get('fight') and not s.get(('close rejoin', 'lapped cars too')):
             continue
         mine = bool(r.focus & {e['car'], e['other']})
         if r.focus and s['highlights', 'focus drivers'] == 'only' and not mine:

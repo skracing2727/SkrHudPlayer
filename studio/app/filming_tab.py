@@ -4,7 +4,7 @@ import os
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QSyntaxHighlighter, QTextCharFormat
-from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 import filming
@@ -45,13 +45,14 @@ class FilmingTab(QWidget):
             b.clicked.connect(lambda *_: do())
             lay.addWidget(b)
             return b
+        button('Load style…', 'A filming style from a text file, for example one that somebody sent you. It is kept here under the name of the file', self.load)
         button('New copy…', 'A new style that starts as a copy of this one', self.copy)
         self.del_btn = button('Delete', 'Delete this style', self.delete)
         button('Open folder', 'Every style is a text file here. Put a style from someone else in this folder to use it', self.folder)
         row.addStretch(1)
-        self.save_btn = button('Save', 'Check the script and use it (Ctrl+S)', self.save)
+        self.save_btn = button('Save', 'Check the style and use it (Ctrl+S)', self.save)
         self.save_btn.setShortcut('Ctrl+S')
-        self.undo_btn = button('Undo changes', 'Back to the saved script', self.undo)
+        self.undo_btn = button('Undo changes', 'Back to the saved style', self.undo)
 
         self.text = QPlainTextEdit()
         self.text.setToolTip('The settings of this style. Change a number and press Save.')
@@ -73,8 +74,8 @@ class FilmingTab(QWidget):
         self.wish.setToolTip('Say how the filming should change. It goes to the AI with this style.')
         self.wish.setPlaceholderText('What should change? For example: show more battles from the car behind, and make pit stops shorter')
         ai.addWidget(self.wish, 1)
-        button('Copy for AI', 'Copies this script with an explanation of every setting and what you want changed.\nPaste it into any AI chat', self.copy_ai, ai)
-        button('Paste answer', 'Puts the script from the AI\'s answer (copied) in the box above.\nNothing is used until you press Save', self.paste_ai, ai)
+        button('Copy for AI', 'Copies this style with an explanation of every setting and what you want changed.\nPaste it into any AI chat', self.copy_ai, ai)
+        button('Paste answer', 'Puts the style from the AI\'s answer (copied) in the box above.\nNothing is used until you press Save', self.paste_ai, ai)
 
     # ------------------------------------------------------------ the style in use
     def dirty(self):
@@ -162,9 +163,41 @@ class FilmingTab(QWidget):
         if filming.read(t)[1]:
             return QMessageBox.warning(self, 'Filming style', 'Correct the mistakes first.')
         name = self.ask_name(self.main.styles.free('My style'))
-        if name:
-            self.main.styles.save(name, t)
+        if name and self.write(name, t):
             self.use(name)
+
+    def write(self, name, text):
+        """False when the file cannot be written; the line under the box says why."""
+        try:
+            self.main.styles.save(name, text)
+            return True
+        except OSError as e:
+            self.info.setText('\u26a0 Not saved: %s\nThe file could not be written. Is the disk full, the folder protected, or the file open in another program?' % e)
+            self.info.setStyleSheet('color: #ff8f8f; padding: 4px')
+            self.main.say('filming style: not saved: %s' % e)
+            return False
+
+    def load(self):
+        """A style from a file: kept as a style of its own, and in use."""
+        path, _ = QFileDialog.getOpenFileName(self, 'Load style', os.path.join(os.path.expanduser('~'), 'Downloads'), 'Filming styles (*.txt);;All files (*)')
+        if not path:
+            return
+        try:
+            if os.path.getsize(path) > filming.MAX * 4:
+                raise OSError('the file is too big')
+            with open(path, encoding='utf-8-sig') as f:
+                t = filming.from_answer(f.read())
+        except (OSError, UnicodeDecodeError) as e:
+            return self.info.setText('\u26a0 The file cannot be read: %s' % e)
+        bad = filming.read(t)[1] if t else ['There is no filming style in that file.']
+        if bad:
+            return self.info.setText('\u26a0 It cannot be used, nothing was changed.\n' + '\n'.join(bad[:6]))
+        if not self.may_drop():
+            return
+        name = self.main.styles.free(filming.good_name(os.path.splitext(os.path.basename(path))[0]) or 'My style')
+        if self.write(name, t):
+            self.use(name)
+            self.info.setText('Loaded as "%s". It is the style in use now.' % name)
 
     def save(self):
         t, name = self.text.toPlainText(), self.main.style_name
@@ -175,10 +208,10 @@ class FilmingTab(QWidget):
             if not name:
                 return
         elif self.main.styles.stamp(name) != self.main.style_seen[1] and QMessageBox.question(
-                self, 'Filming style', 'The file "%s" was also changed outside Studio. Replace it with this script?' % name) != QMessageBox.Yes:
+                self, 'Filming style', 'The file "%s" was also changed outside Studio. Replace it with this style?' % name) != QMessageBox.Yes:
             return
-        self.main.styles.save(name, t)
-        self.use(name)
+        if self.write(name, t):
+            self.use(name)
 
     def undo(self):
         self.set_text(self.saved)

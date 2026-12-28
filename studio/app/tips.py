@@ -1,18 +1,20 @@
 """The pop-up help of every control. A control with its own tooltip keeps it;
 one without gets it from TIPS, by the text on it. sweep() also gives each
-pop-up the control's name as a title and lets long lines wrap."""
+pop-up the control's name as a title and lets long lines wrap. The lines of
+the events list are plain cells, not controls: main.py gives each its tip."""
 import html
 import re
 
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QListWidget, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QWidget
 
 TABS = {
+    'Replays': 'Every replay of rF2 on this PC: open one, or sort, split and delete them.',
     'Events': 'Everything that happened in the race. Tick what goes in the video, click a line to set its clip, camera and comment.',
     'Cameras': 'The camera views rF2 has, to try out.',
     'Corners': 'The track map and the names of the corners.',
-    'Auto highlights': 'Rules choose the clips for you. They work for any race.',
+    'Auto highlights': 'Studio picks the clips for you, by the rules on the Clip picking tab. They work for any race.',
     'Scripted highlights': 'A script names every clip of this race. An AI, you or somebody else can write it.',
-    'Rules': 'Read, change or load the rules that Auto highlights uses.',
+    'Clip picking': 'Read, change or load the rules that pick the clips in Auto highlights. (How events are found is the Event rules, at the top.)',
     'Filming style': 'How clips are filmed: how long before and after each event, and which camera.',
     'Overlay': 'What viewers see on top of the race in OBS: the timing, the map and the cards. With a live preview.',
     'Log': 'What Studio has done, line by line.',
@@ -22,14 +24,13 @@ COLUMNS = {
     'What': 'The kind of event', 'Event': 'What happened', 'Card': 'What the comment card on the overlay says. Green: yours, blue: the script or the rules, yellow: a joke, grey: Studio\'s own line',
     'Checked': 'yes = this kind of event was compared with the replay by eye and is right', 'Your verdict': 'What you said about it with the two buttons beside it',
     'Raw record': 'What the replay file says, before Studio made it into an event', 'ET': 'The replay\'s own clock, in seconds',
+    'Loop': 'Click the green mark to play that event in rF2, again and again. Click it again to stop. The play button at the bottom shows the same and stops it too', 'Right': 'Click when the event played right',
+    'Wrong': 'Click when the event is wrong: you can add a note', 'Hide': 'Takes the event out of the list and out of the video', 'Copy': 'Makes a copy of the event, or deletes a copy',
 }
 TIPS = {
     # every tab
-    'Open replay…': 'Choose an rF2 replay file (.Vcr). Studio reads the race from it.',
     'Show not-yet-watched (rear wheels)': 'Also list the kinds of event that nobody has compared with the replay yet, such as a lost rear wheel. They may be wrong.',
     'Show hidden events': 'Also list the events you hid with their "hide" button.',
-    'Play': 'Lets the replay in rF2 run from where it is.',
-    'Pause': 'Stops the replay in rF2, and also the clip or video that Studio is playing.',
     # cameras, corners
     'Try': 'Switches rF2 to this camera now, on the car chosen above.',
     'Use corner names in events': 'Adds the name of the corner to events and comments, if the corners have names.',
@@ -48,8 +49,10 @@ TIPS = {
     'Only events with my own comment': 'No card for events without a comment of yours or of the script.', 'Only the car on camera': 'Leaves out events of other cars.',
     'Jokes instead of some comments': 'Now and then shows a joke from the list in place of the usual line.', 'Race start': 'Shows a card when the lights go out.',
     'Labels': 'Writes what each mark on the timeline is.', 'Show what is still to come': 'Also shows events that have not happened yet at this moment of the video.',
-    'Sector marks': 'Marks the sectors on the map.', 'Yellow flag: colour that sector': 'The sector with a yellow flag turns yellow on the map.', 'Mirror': 'Turns the map over, left to right.',
-    'Class badge next to the name': 'A small coloured label with the car\'s class.', 'Column titles': 'A line at the top that names each column.',
+    'Sector marks': 'Marks the sectors on the map.', 'Pit lane': 'A thinner line on the map. From the track file: as the track maker drew it. From the cars\' positions: where the cars drove in this race; when nobody came through the pits, the track file is used.', 'Yellow flag: colour that sector': 'The sector with a yellow flag turns yellow on the map.', 'Mirror': 'Turns the map over, left to right.',
+    'Class badge next to the name, when all cars are together': 'A small coloured label with the car\'s class. Not used when the cars stand under their class title: it would say the same twice.',
+    'Stays for': 'How long it stays on screen after the car is back on the track.', 'Time standing still': 'Also says how long the car stood in its box at this stop.',
+    'Each for': 'How long each column that is "in turns" stays on screen.', 'Then none for': 'How long none of them shows, before they start again. 0 = no pause.', 'Column titles': 'A line at the top that names each column.',
     'Highlight the car on camera': 'The line of that car gets another background.', 'Always show the car on camera': 'Shows its line even when it is too far down the order to fit.',
     'Keep cars that left (dimmed, at the bottom)': 'Cars that are out of the race stay in the list, in grey.',
     # overlay: names in front of a setting
@@ -61,7 +64,9 @@ TIPS = {
     'How often': 'How many of the comments become jokes.', 'Language': 'The language of the second line under a joke.',
     'Lines': 'How many events the list shows.', 'Laps shown': 'How many laps fit on the timeline.', 'Track line': 'How thick the track is drawn.', 'Car dots': 'How big the cars are on the map.',
     'In the dot': 'What is written in each car\'s dot.', 'Turn': 'Turns the map, in degrees.', 'Cars shown': 'How many lines the timing tower has.', 'Row height': 'How high each line is.',
-    'Names': 'How drivers\' names are written.', 'Order': 'Each class on its own, or all cars in one list.',
+    'Gaps are': 'Live gaps move all along the lap. The others are exact, but only change when a car passes a sector line.',
+    'Gaps': 'How exact the gaps are written: tenths, hundredths or thousandths of a second.', 'Lap times': 'The same for the last and the best lap.',
+    'Names': 'How drivers\' names are written. The three letters can be changed under Cars….', 'Order': 'Each class on its own, or all cars in one list.',
     'Background': 'The colour behind it, and how solid it is: 0 % = see-through.', 'Title colour': 'The colour of the title.', 'Track colour': 'The colour of the track line.',
     'Number colour': 'The colour of the numbers.', 'Visibility': 'How solid the whole thing is: 100 % = fully there.', 'Round corners': 'How round the corners of the box are. 0 = square.',
     'Picture': 'The picture of this logo.',
@@ -71,7 +76,7 @@ COLUMN = {     # the timing tower's columns
     'Gap to leader': 'Time behind the leader', 'Gap to car ahead': 'Time behind the next car', 'Last lap': 'Time of the last lap', 'Best lap': 'The driver\'s fastest lap so far', 'Lap': 'Laps done',
     'Places gained': 'Places won or lost since the start', 'Pit stops': 'How many stops so far', 'Last stop: time stopped': 'How long the car stood still at its last stop',
     'Last stop: time in pit lane': 'How long it was in the pit lane at its last stop', 'In pit': 'A mark while the car is in the pits', 'Front wheel lost': 'A mark when a front wheel is gone',
-    'Laps since stop': 'Laps since its last stop', 'Damage (from a recording)': 'Damage, when there is a recording of the same race',
+    'Laps since stop': 'Laps since its last stop', 'Damage (from a recording)': 'A drawing of the car with its damage. Empty = no damage, or no recording of the same race',
     'Car intact % (as TinyPedal)': 'How much of the car is still whole, worked out as TinyPedal does', 
 }
 KINDS = (QAbstractButton, QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QSlider, QListWidget)

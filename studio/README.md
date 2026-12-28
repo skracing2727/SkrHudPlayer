@@ -1,11 +1,20 @@
-# SKR Studio 2026.12.13.1 (in testing)
+# SKR Studio 2026.12.28.1 (in testing)
 
 The successor to SkrHudPlayer, built step by step from parts that have been
 checked against rF2 itself. A Qt window that reads an rF2 replay (.Vcr)
 and drives rF2's replay over its local REST API.
 
-- **Events**: race start lights, contacts (with who hit whom), wall hits,
-  wheels off, pit stops and passes, each with the raw record it came from.
+How to use it, with pictures: `docs/SKR-Studio-manual.html` (download it and open
+it in a browser).
+
+- **Replays**: every replay on the PC, with its track, session, length and size.
+  Splits a replay that is too long for rF2, and cleans up old ones.
+
+- **Events**: race start lights, passes (only when one car is fully ahead),
+  contacts (with who hit whom), wall hits, spins, cars off the track, lost wheels
+  and wings, pit stops, places won in the pits, driver changes, cars that retire
+  and cars that rejoin after a tow, each with the raw record it came from. The
+  rules that find them are a Python file you can change.
   Per-event clip start/end and camera, duplicates, hide, verdict buttons.
 - **Cameras**: test which rF2 views work for each car and track.
 - **Corners**: corner names per track, by clicking the map or pasting a list.
@@ -17,16 +26,20 @@ and drives rF2's replay over its local REST API.
   car and camera, and what the cards say. Write in plain words what video you
   want, copy the prompt into an AI of your choice, answer its questions, and
   drag its script back in. Studio checks it and lists mistakes for the AI.
-- **Rules / Filming style**: the rules and the camera settings as files you
+- **Clip picking / Filming style**: the rules and the camera settings as files you
   can edit and share.
 - **Overlay** (OBS): a see-through page at http://127.0.0.1:8765/ that follows
   rF2's replay clock. Timing tower, car on camera (speed, gear, pedals,
   damage), track map, event timeline and log, yellow flags, lap, clock and
   your own text. Drag and resize everything in the Overlay tab, choose the
   tower's columns, and save as many layouts as you like. Add the page in OBS
-  as a Browser source, 1920 x 1080.
+  as a Browser source, in the size chosen on the tab (720p to 4K).
   Comment cards, a radar and your own logos too (none are included).
-  Play video, on the same tab, plays the whole reel in rF2 while you record.
+- **Play video** plays the whole reel in rF2. **Play and record** also starts and
+  stops the recording in OBS by itself (OBS's WebSocket server, port 4455, no
+  password).
+- **Best laps**: makes a replay in which the drivers you choose start their best
+  lap at the same moment.
 
 Studio finds rF2 on any drive. A red banner warns when rF2 plays another
 replay than the one open in Studio.
@@ -37,7 +50,7 @@ recorder plugin in `recorder/`.
 Every control has a pop-up that says what it does. Tabs can be dragged into
 another order.
 
-Run from source (Python 3.13, PySide6):
+Run from source (Python 3.13, PySide6, numpy):
 
     pythonw app/main.py "<path to a .Vcr replay>"
 

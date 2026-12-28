@@ -119,6 +119,10 @@ def _module_base(handle, name):
     return None
 
 
+SILENT = 10.0       # s without a message after which the next one counts as a replay that was just loaded; a short break in the connection is shorter
+LIVE = 3.5          # s after the last message that pos() still has a number: a little longer than the 3.0 s rf2.status() calls live
+
+
 class _Metrics:
     """The replaymetrics websocket, read on its own thread. pos() is the
     replay time carried forward from the last message at the speed the last
@@ -131,10 +135,14 @@ class _Metrics:
         self.last = None              # (monotonic time, replay pos)
         self.body = None              # the whole last message: the car's data
         self.rate = 0.0
+        self.length = None            # of the replay in the last message, 0 = it had none; None = no message yet
+        self.heard = None             # when the last message came (or the reading began); kept when the connection breaks
+        self.loaded = None            # when a replay was seen to be loaded; None = it was there before anybody looked
         self.thread = None
 
     def start(self):
         if self.thread is None:
+            self.heard = time.monotonic()
             self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
 
@@ -193,6 +201,10 @@ class _Metrics:
             return
         self.body = body
         now = time.monotonic()
+        n = body.get('replayLength') or 0
+        if (self.heard is not None and now - self.heard > SILENT) or (n and self.length is not None and abs(n - self.length) >= 1.0):
+            self.loaded = now
+        self.heard, self.length = now, n
         if self.last is not None and now > self.last[0]:
             r = (pos - self.last[1]) / (now - self.last[0])
             # A jump is not a speed. rF2 runs replays at 0, 1/8, 1 and 4x
@@ -205,9 +217,11 @@ class _Metrics:
         if last is None:
             return None
         age = time.monotonic() - last[0]
-        if age > 1.0:
+        if age >= LIVE:
             return None                   # stale: the feed has stopped
-        return last[1] + self.rate * age
+        if age > 1.0:
+            return last[1]                # a hitch (a long seek, loading): the last place, not a guess. rf2.status()
+        return last[1] + self.rate * age  # calls the feed live for LIVE s, so it must have a number that long
 
 
 class Clock:

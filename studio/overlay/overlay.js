@@ -9,57 +9,63 @@ const els = {};
 if (TOKEN) document.body.classList.add('edit');
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const lapTime = s => { if (s == null) return ''; const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(3).padStart(6, '0'); };
+const lapTime = (s, d = 3) => { if (s == null) return ''; s = +s.toFixed(d); const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(d).padStart(3 + d, '0'); };   // rounded first: never 1:60.0
 function clock(s, dec) {
   const neg = s < 0; s = Math.abs(s);
-  if (!dec) s = Math.floor(s);
+  s = dec ? +s.toFixed(dec) : Math.floor(s);          // rounded first: never 0:60.0
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = (s % 60).toFixed(dec);
   return (neg ? '-' : '') + (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + x.padStart(dec ? 3 + dec : 2, '0');
 }
-const gapText = g => !g ? '' : g[0] === 'l' ? '+' + g[1] + (g[1] > 1 ? ' LAPS' : ' LAP') : '+' + (g[1] >= 60 ? lapTime(g[1]) : g[1].toFixed(3));
+const gapText = (g, d = 3) => !g ? '' : g[0] === 'l' ? '+' + g[1] + (g[1] > 1 ? ' LAPS' : ' LAP') : '+' + (+g[1].toFixed(d) >= 60 ? lapTime(g[1], d) : g[1].toFixed(d));
 const PAL = ['#4fd3e0', '#e5484d', '#3b82f6', '#46c46a', '#f58a3c', '#b57bee', '#f2cf45', '#9aa7b8', '#1fb5a2', '#ff7eb6'];
-function carInfo(id) {
+function carInfo(id, at = T ? T.t : 0) {
   const c = S.cars[id] || { name: 'slot ' + id, veh: '', cls: '' }, k = (L.cars || {})[id] || {};
-  const parts = c.name.trim().split(/\s+/), sur = parts[parts.length - 1];
-  return { full: c.name, sur, ini: parts.length > 1 ? parts[0][0] + '. ' + sur : sur, tla: (k.tla || sur.slice(0, 3)).toUpperCase(), num: k.num || (S.nums || {})[id] || '', cls: c.cls, grp: c.grp, col: k.col || PAL[id % PAL.length] };
+  const nm = (c.stints || []).reduce((n, s) => s[0] <= at ? s[1] : n, c.name);       // a shared car: who drives at that time
+  // a team tag like [ABC] is not a name: never the surname, never the three letters
+  const tag = /\[[^\]]*\]/g, whole = nm.trim().split(/\s+/), own = whole.filter(x => x.replace(tag, '')), parts = own.length ? own : whole, sur = parts[parts.length - 1];
+  const three = [...sur.replace(tag, '').replace(/[^\p{L}\p{N}]/gu, '') || sur].slice(0, 3).join('');
+  return { full: nm, sur, ini: parts.length > 1 ? parts[0][0] + '. ' + sur : sur, tla: ((k.tlas || {})[nm] || three).toUpperCase(), num: k.num || (S.nums || {})[id] || '', cls: c.cls, grp: c.grp, col: k.col || PAL[id % PAL.length] };
 }
 
 // Damage, laid out as TinyPedal's: a frame of 8 parts and the 4 wheels.
 // rF2's order: front, front left, left, rear left, rear, rear right, right, front right.
 const DENT = [[12, 0, 16, 5], [0, 0, 10, 18], [0, 20, 5, 20], [0, 42, 10, 18], [12, 55, 16, 5], [30, 42, 10, 18], [35, 20, 5, 20], [30, 0, 10, 18]];
 const WHEEL = [[8, 8, 7, 14], [25, 8, 7, 14], [8, 38, 7, 14], [25, 38, 7, 14]];
-function dmgIcon(c, pct, tint) {                  // tint: a colour per wheel; then the car shows without damage data too, as an outline
-  const m = c.dmg || (tint ? { none: true, d: [], off: 0, flat: 0 } : null); if (!m) return '';
+function dmgIcon(c, pct) {
+  const m = c.dmg; if (!m) return '';
   const r = (b, f, x = '') => `<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" fill="${f}" ${x}/>`;
   const part = (b, i) => {                       // a corner is an L, so only the rim shows
-    const f = m.none ? 'rgba(255,255,255,.12)' : ['rgba(255,255,255,.28)', '#f6c343', '#ff4b4b'][Math.min(2, m.d[i])];
+    const f = ['rgba(255,255,255,.28)', '#f6c343', '#ff4b4b'][Math.min(2, m.d[i])];
     if (b[2] !== 10) return r(b, f);
     const left = b[0] === 0, top = b[1] === 0;
     return r([b[0], top ? 0 : 55, 10, 5], f) + r([left ? 0 : 35, top ? 5 : 42, 5, 13], f);
   };
   return '<svg class="dmg" viewBox="0 0 40 60">' + DENT.map(part).join('') + WHEEL.map((b, i) =>
     (m.off >> i & 1) || c.wheel.includes(i) ? r(b, 'none', 'stroke="#ff4b4b" stroke-width="1.5" stroke-dasharray="3 2"')
-      : m.flat >> i & 1 ? r(b, '#ff4b4b') + `<path d="M${b[0]} ${b[1]}l7 14m0-14l-7 14" stroke="#fff" stroke-width="1.6"/>` : r(b, tint ? tint[i] : 'rgba(255,255,255,.55)')).join('') + (pct && !m.none ? `<text x="20" y="30" fill="#fff" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="central" stroke="#111" stroke-width="2.5" paint-order="stroke">${m.body}%</text>` : '') + '</svg>';
+      : m.flat >> i & 1 ? r(b, '#ff4b4b') + `<path d="M${b[0]} ${b[1]}l7 14m0-14l-7 14" stroke="#fff" stroke-width="1.6"/>` : r(b, 'rgba(255,255,255,.55)')).join('') + (pct ? `<text x="20" y="30" fill="#fff" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="central" stroke="#111" stroke-width="2.5" paint-order="stroke">${m.body}%</text>` : '') + '</svg>';
 }
+// the class of a car, only in a race with more than one
+const badge = (g, txt = '') => !S.noclass && (S.groups || {})[g] ? '<span class="bdg" style="background:' + esc(S.groups[g]) + '">' + esc(g) + txt + '</span>' : '';
 // ------------------------------------------------------------- elements
 const COLS = {
   pos: ['P', c => c.pos == null ? '' : c.pos],
   bar: ['', (c, i) => '<i style="background:' + esc(i.col) + '"></i>'],
   num: ['NO', (c, i) => i.num ? '#' + esc(i.num) : ''],
   drv: ['DRIVER', (c, i, o) => (o.badge ? badge(i.grp) : '') + esc(i[o.names] || i.sur)],
-  cls: ['CLASS', (c, i) => esc(i.grp || i.cls)],
-  gap: ['GAP', c => c.pos === 1 ? 'LEADER' : gapText(c.gap)],
-  int: ['INT', c => c.pos === 1 ? '' : gapText(c.int)],
-  last: ['LAST', c => lapTime(c.last)],
-  best: ['BEST', c => lapTime(c.best)],
+  cls: ['CLASS', (c, i) => S.noclass ? '' : esc(i.grp || i.cls)],
+  gap: ['GAP', (c, i, o) => c.pos === 1 ? '' : gapText(o.live ? c.lgap : c.gap, o.gapd)],
+  int: ['INT', (c, i, o) => c.pos === 1 ? '' : gapText(o.live ? c.lint : c.int, o.gapd)],
+  last: ['LAST', (c, i, o) => lapTime(c.last, o.lapd)],
+  best: ['BEST', (c, i, o) => lapTime(c.best, o.lapd)],
   lap: ['LAP', c => c.lap],
   gain: ['+/-', c => !c.gain ? (c.gain === 0 ? '&ndash;' : '') : c.gain > 0 ? '<span class="up">&#9650;' + c.gain + '</span>' : '<span class="down">&#9660;' + -c.gain + '</span>'],
   stops: ['STOPS', c => c.stops || ''],
   still: ['STOPPED', c => c.still == null ? '' : c.still.toFixed(1)],
   lane: ['PIT LANE', c => c.lane == null ? '' : c.lane.toFixed(1)],
   pit: ['PIT', c => c.pit ? '<span class="pit">PIT' + (c.pit_t != null ? ' ' + c.pit_t.toFixed(1) : '') + '</span>' : ''],
+  drs: ['DRS', c => c.drs ? '<span class="td s' + c.drs + '">DRS</span>' : ''],      // amber: in range, green: activated
   stint: ['STINT', c => c.stint],
-  dmg: ['DMG', c => dmgIcon(c)],
+  dmg: ['DMG', c => c.dmg && (c.dmg.all < 100 || c.dmg.flat || c.dmg.off || c.dmg.d.some(x => x)) ? dmgIcon(c) : ''],      // only a damaged car
   dmgp: ['BODY %', c => c.dmg ? '<span style="color:' + (c.dmg.all > 99 ? 'inherit' : c.dmg.all > 60 ? '#f6c343' : '#ff5b5b') + '">' + c.dmg.all + '%</span>' : ''],
   wheel: ['WHEEL', c => c.wheel.length ? '<span class="whl">' + c.wheel.map(w => w ? 'FR' : 'FL').join(' ') + '</span>' : ''],
 };
@@ -84,13 +90,30 @@ const DRAW = {
     if (e.opts.sectors) h += (S.sectors || []).map((s, i) => '<span class="chip">S' + (i + 1) + ' ' + Math.round(s) + ' m</span>').join('');
     b.in.innerHTML = h;
   },
-  tower: drawTower, map: drawMap, card: drawCard, timeline: drawTimeline, log: drawLog, comment: drawComment, radar: drawRadar,
+  grid: drawGrid, result: drawResult, tower: drawTower, map: drawMap, card: drawCard, timeline: drawTimeline, log: drawLog, comment: drawComment, radar: drawRadar, pits: drawPits, lights: drawLights,
   flag: (b, e) => {
     const f = T.flag.length ? T.flag : TOKEN ? ['1'] : [];
     b.in.innerHTML = '<b>' + esc(e.opts.text) + (e.opts.sector ? ' SECTOR ' + f.join(' + ') : '') + '</b>';
   },
 };
 const bar = (v, col) => '<span class="br"><i style="width:' + v + '%;background:' + col + '"></i></span>';
+// throttle and brake: smooth, drawn 30 times a second between the values that come in (user 2026-12-20)
+const PED = { th: { from: 0, to: 0, now: 0, t0: 0, dur: 100 }, br: { from: 0, to: 0, now: 0, t0: 0, dur: 100 } };
+function pedal(k, v) {
+  const p = PED[k], t = performance.now();
+  v = +v || 0;
+  if (v === p.to) return;
+  p.dur = Math.max(33, Math.min(400, t - p.t0));          // as long as the last value took to come
+  p.from = p.now; p.to = v; p.t0 = t;
+}
+setInterval(() => {
+  const t = performance.now();
+  for (const k of ['th', 'br']) {
+    const p = PED[k], f = Math.min(1, (t - p.t0) / p.dur);
+    p.now = p.from + (p.to - p.from) * f;
+    for (const i of document.querySelectorAll('.p' + k + ' i')) i.style.width = p.now.toFixed(1) + '%';
+  }
+}, 1000 / 30);
 function drawCard(b, e) {
   const c = T.cars.find(x => x.id === T.focus), o = e.opts;
   b.in.className = 'in card';
@@ -98,14 +121,15 @@ function drawCard(b, e) {
   const i = carInfo(c.id), d = T.drv, out = [];
   if (d && o.speed) out.push('<div class="big"><b>' + d.v + '</b><small>km/h</small></div>');
   if (d && o.gear) out.push('<div class="big"><b>' + d.g + '</b><small>gear</small></div>');
-  if (d && o.pedals) out.push('<div class="col w"><span>THR ' + bar(d.th, '#2ed573') + '</span><span>BRK ' + bar(d.br, '#ff5b5b') + '</span></div>');
+  if (d && o.pedals) { pedal('th', d.th); pedal('br', d.br); out.push('<div class="col w"><span>THR ' + bar(PED.th.now, '#2ed573').replace('class="br"', 'class="br pth"') + '</span><span>BRK ' + bar(PED.br.now, '#ff5b5b').replace('class="br"', 'class="br pbr"') + '</span></div>'); }
+  if (c.drs != null && o.drs !== false) out.push('<div class="drs s' + c.drs + '">DRS<small>' + ['&nbsp;', 'RANGE', 'ACTIVATED'][c.drs] + '</small></div>');      // null: a race without it
   if (o.dmg) out.push(dmgIcon(c, o.dmgp));
   b.in.innerHTML = '<div class="ttl"><i style="background:' + esc(i.col) + '"></i><b>' + (c.pos ? 'P' + c.pos : '') + (i.num ? ' <span class="acc">#' + esc(i.num) + '</span>' : '') + ' ' + esc(i.full) + '</b>' + (c.cpos ? badge(i.grp, ' P' + c.cpos) : '') +
-    (c.pit ? COLS.pit[1](c) : '') + '</div><div class="row">' + out.join('') + '</div>';
+    (c.pit && !Object.values(L.elements).some(x => x.type === 'pits' && visible(x)) ? COLS.pit[1](c) : '') + '</div><div class="row">' + out.join('') + '</div>';
 }
-const EV = { contact: ['#ff5b5b', 'CONTACT'], wall: ['#ff5b5b', 'WALL'], 'wheel off': ['#ff4757', 'WHEEL LOST'], 'pit stop': ['#4fd3e0', 'PIT STOP'], 'off track': ['#f6a13c', 'OFF TRACK'], 'fastest lap': ['#b565f0', 'FASTEST LAP'], pass: ['#2ed573', 'PASS'] };
+const EV = { contact: ['#ff5b5b', 'CONTACT'], wall: ['#ff5b5b', 'WALL'], 'wheel off': ['#ff4757', 'WHEEL LOST'], 'wing off': ['#ff4757', 'WING LOST'], finish: ['#f1f3f6', 'FINISH'], 'pit stop': ['#4fd3e0', 'PIT STOP'], 'driver change': ['#ffd166', 'DRIVER CHANGE'], 'off track': ['#f6a13c', 'OFF TRACK'], spin: ['#ff8c42', 'SPIN'], retired: ['#ff4757', 'OUT'], rejoined: ['#7bed9f', 'BACK IN'], slide: ['#e0b050', 'SLIDE'], 'close rejoin': ['#4fd3e0', 'REJOIN'], 'pit swap': ['#4fd3e0', 'PIT GAIN'], 'fastest lap': ['#b565f0', 'FASTEST LAP'], pass: ['#2ed573', 'PASS'], 'side by side': ['#7bed9f', 'SIDE BY SIDE'] };
 const evOn = (o, x) => EV[x.kind] && o.kinds[x.kind] && (o.future || x.t <= T.t) && (!o.focus || x.car === T.focus || x.other === T.focus);
-const who = id => { const i = carInfo(id); return i.num ? '#' + i.num : i.tla; };
+const who = (id, at) => { const i = carInfo(id, at); return i.num ? '#' + i.num : i.tla; };
 function lapPos(t) {                                   // time -> laps of the leader, 1.0 = the green light
   const l = S.laps; let i = 0; while (i + 1 < l.length && l[i + 1] <= t) i++;
   const a = l[i], b = i + 1 < l.length ? l[i + 1] : a + (i ? a - l[i - 1] : 100);
@@ -123,7 +147,8 @@ function drawTimeline(b, e) {
     const px = X(p), [col, name] = EV[x.kind];
     parts.push(`<circle cx="${px}" cy="${y}" r="7" fill="${col}" stroke="#111" stroke-width="2"/>`);
     if (!o.labels) continue;
-    const txt = name + ' ' + who(x.car) + (x.other != null ? (x.kind === 'pass' ? ' > ' : ' / ') + who(x.other) : ''), w = txt.length * e.fs * .56 + 14;
+    const pass = x.kind === 'pass', nm = id => pass ? carInfo(id, x.t).tla : who(id, x.t);      // passes: names, several cars may share a number
+    const txt = name + ' ' + nm(x.car) + (x.other != null ? (pass ? ' > ' : ' / ') + nm(x.other) : ''), w = txt.length * e.fs * .56 + 14;
     const left = Math.max(2, Math.min(e.w - w - 2, px - w / 2)), r = ends.findIndex((v, i) => i < rows && v < left - 4);
     if (r < 0) continue;                                 // no room: the dot stays
     ends[r] = left + w; const ty = y - 16 - (r + 1) * e.fs * 1.5;
@@ -136,17 +161,18 @@ function drawTimeline(b, e) {
 // same however you jump through the replay. Each stays up at least o.hold
 // seconds. Where there is no time for all, the more important one is shown and
 // the others are left out; your own words always go first.
-const RANK = { 'wheel off': 8, wall: 7, contact: 6, start: 6, 'fastest lap': 5, 'pit stop': 4, 'off track': 3, pass: 2 };
+const RANK = { 'wheel off': 8, 'wing off': 8, wall: 7, contact: 6, start: 6, retired: 7, rejoined: 5, 'fastest lap': 5, 'pit stop': 4, 'driver change': 4, 'off track': 3, spin: 5, 'close rejoin': 5, 'pit swap': 4, slide: 2, pass: 2, 'side by side': 2 };
 const rank = x => x.own ? 10 : x.kind === 'pass' && /for P1(?!\d)/.test(x.say) ? 9 : RANK[x.kind] || 1;
 let plan = { of: null, key: '', list: [] };
+const LATE = 5;                                        // a finish card ("late"): up about 5 s before the line, as the car comes down the main straight (user 21 Dec)
 function comments(o) {
   const key = JSON.stringify([o.before, o.after, o.hold, o.only, o.kinds, o.focus && T.focus]);
   if (plan.of === S.comments && plan.key === key) return plan.list;
   const hold = Math.min(o.hold ?? 5, o.before + o.after), list = [];
   const want = (S.comments || []).filter(x => x.own || !x.wait &&  !(o.only || !o.kinds[x.kind] || (o.focus && x.car != null && x.car !== T.focus && x.other !== T.focus)));
   for (const x of [...want].sort((p, q) => rank(q) - rank(p) || p.t - q.t)) {
-    const last = x.t + o.after - hold;                 // it may start late, if it still gets its time
-    let a = x.t - o.before;
+    const last = Math.max(x.late ? x.t - LATE : -1e9, x.t + o.after - hold);          // it may start late, if it still gets its time
+    let a = x.late ? x.t - LATE : x.t - o.before;      // the finish: LATE s before the line
     for (const y of list) if (a < y.a + hold && a + hold > y.a) a = y.a + hold;       // list is in time order
     if (a > last + 1e-6) continue;
     list.push({ x, a }); list.sort((p, q) => p.a - q.a);
@@ -163,10 +189,12 @@ function clipComment(o, clip) {
   const l = (S.comments || []).filter(x => same(x) && (Math.abs(x.t - t) < .02 || (kind === 'pit stop' && x.told && x.t > t && x.t <= T.t)));
   let x = l.pop();                                     // a stop: how it went, once the car is out
   if (part === 'out') x = (S.comments || []).find(y => same(y) && y.told && y.t > t) || x;       // the clip of it rejoining: all of it at once
-  if (x && x.late && T.t < x.t) return null;           // who wins: not before the line
+  if (x && x.late && T.t < x.t - LATE) return null;    // who wins: not before LATE s before the line
   return x && (x.own || (!o.only && o.kinds[x.kind])) ? x : null;
 }
-const commentNow = o => T.clip ? clipComment(o, T.clip) : (comments(o).find(y => y.a <= T.t && T.t < y.b) || {}).x || null;
+// more than one card in a clip: each from its own time on
+const cardNow = x => { const c = x && (x.cards || []).filter(c => c[0] <= T.t + .05).pop(); return c ? { ...x, own: c[1], alt: c[2] || '' } : x; };
+const commentNow = o => T.clip ? cardNow(clipComment(o, T.clip)) : (comments(o).find(y => y.a <= T.t && T.t < y.b) || {}).x || null;
 function drawComment(b, e) {
   const o = e.opts, x = commentNow(o);
   let txt = 'Comment bar: nothing to say at this moment', alt = '', code = '', col = '#8b93a1';
@@ -190,14 +218,50 @@ function drawLog(b, e) {
   const o = e.opts, list = logList(o).slice(-o.rows).reverse(), rh = e.h / o.rows;
   b.in.className = 'in log';
   const h = list.map(x => {
-    const [col, name] = EV[x.kind], i = carInfo(x.car), j = x.other != null ? carInfo(x.other) : null;
+    const [col, name] = EV[x.kind], i = carInfo(x.car, x.t), j = x.other != null ? carInfo(x.other, x.t) : null;
     const txt = x.kind === 'pass' ? i.sur + ' passes ' + j.sur + (x.place ? ' for P' + x.place : '') : i.sur + (j ? ' / ' + j.sur : '') + (x.time ? '  ' + lapTime(x.time) : '') + (x.stop && x.stop[0] <= T.t ? '  ' + x.stop[1] : '');
     return '<div style="height:' + rh + 'px;border-left:5px solid ' + col + '"><span class="dim">L' + x.lap + '&nbsp; ' + esc(x.clock.split('.')[0]) + '</span><b style="color:' + col + '">' + name + '</b><span>' + esc(txt) + '</span></div>';
   }).join('') || '<div style="height:' + rh + 'px"><span class="dim">Event log: nothing has happened yet</span></div>';
-  if (b.h !== h) b.in.innerHTML = b.h = h;
+  if (b.h === h) return;
+  b.in.innerHTML = b.h = h;
+  for (const r of b.in.children) for (let f = .95, x = r.lastChild; r.scrollWidth > r.clientWidth && f > .5; f -= .05) x.style.fontSize = f + 'em';      // too long: smaller, until it fits
+}
+// Columns "in turns" share one place, as wide as the widest of them: each shows
+// for o.each seconds, then none for o.rest seconds. -1 = none now.
+function turnNow(o) {
+  const n = o.cols.filter(c => c.on && c.turn).length; if (!n) return -1;
+  const each = Math.max(1, o.each || 10), i = Math.floor(Date.now() / 1000 % (n * each + (o.rest || 0)) / each);
+  return i < n ? i : -1;
+}
+// Columns as wide as what is in them (o.fit): measured as it is drawn. They only
+// grow during a race, so the tower does not jump. A column set by hand keeps its width.
+function fitCols(b, e, on) {
+  const o = e.opts, rh = e.h / (o.rows + (o.head ? 1 : 0));
+  const key = JSON.stringify([e.fs, rh, L.font, S.track, S.green, o.names, o.badge, o.head, o.gapd, o.lapd, o.live]);
+  if (b.fitKey !== key) { b.fitKey = key; b.wide = {}; b.known = new Set(); }
+  if (!b.ruler) { b.ruler = document.createElement('div'); b.ruler.className = 'ruler'; b.el.append(b.ruler); }
+  const n = new Set(T.cars.map(x => (S.cars[x.id] || {}).grp)).size;       // as drawTower: each class under its own title
+  const classed = o.order === 'class' && Object.keys(S.groups || {}).length > 1 && n > 1 && o.rows >= 2 * n, ro = classed ? { ...o, badge: false } : o;
+  const fresh = [], add = (c, cls, html) => { const k = c.id + cls + html; if (html !== '' && !b.known.has(k)) { b.known.add(k); fresh.push([c, cls, html]); } };
+  const auto = on.filter(c => !c.hand && c.id !== 'swaps' && c.id !== 'bar');
+  for (const c of auto) {
+    if (o.head) add(c, 'head', COLS[c.id][0]);
+    if (c.id === 'gap' || c.id === 'int') add(c, '', gapText(['', 88.8], o.gapd));        // room for a usual gap from the start
+    for (const x of T.cars) add(c, '', String(COLS[c.id][1](classed ? { ...x, pos: x.pos == null ? null : x.cpos, gap: x.cgap, int: x.cint, lgap: x.clgap, lint: x.clint, gain: x.cgain } : x, carInfo(x.id), ro, rh, c.w) ?? ''));
+  }
+  if (fresh.length) {
+    b.ruler.innerHTML = fresh.map(([c, cls, h]) => '<div class="rl ' + cls + '"><div class="tc c-' + c.id + '">' + h + '</div></div>').join('');
+    fresh.forEach(([c], i) => { b.wide[c.id] = Math.max(b.wide[c.id] || 0, Math.ceil(b.ruler.children[i].firstChild.offsetWidth) + 2); });
+    b.ruler.innerHTML = '';
+  }
+  return on.map(c => auto.includes(c) ? { ...c, w: b.wide[c.id] || c.w } : c);
 }
 function drawTower(b, e) {
-  const o = e.opts, cols = o.cols.filter(c => c.on), sum = cols.reduce((a, c) => a + c.w, 0) || 1;
+  const o = e.opts, shown = o.cols.filter(c => c.on && (c.id !== 'drs' || T.cars.some(x => x.drs != null))), on = o.fit ? fitCols(b, e, shown) : shown, turns = on.filter(c => c.turn), slot = Math.max(0, ...turns.map(c => c.w));
+  const sum = on.reduce((a, c) => a + (c.turn ? 0 : c.w), slot) || 1, turn = b.turn = turnNow(o);
+  const cols = on.filter(c => !c.turn || c === turns[0]).map(c => !c.turn ? c : turn < 0 ? { id: '', al: 'l', w: slot } : { ...turns[turn], w: slot });
+  const W = o.fit ? sum : e.w, box = Math.max(W, e.w), shut = 100 - 100 * W / box * (cols.length > 1 && cols[cols.length - 1].id === '' ? 1 - slot / sum : 1);
+  b.el.style.width = box + 'px';       // nothing in the last place: the tower gets narrower
   const head = o.head ? 1 : 0, rh = e.h / (o.rows + head);
   let cars = T.cars.filter(c => c.pos != null || o.gone), show;
   const f = cars.find(c => c.id === T.focus), need = n => (l => { if (o.watched && f && !l.includes(f) && l.length && n.includes(f)) l[l.length - 1] = f; return l; });
@@ -205,10 +269,11 @@ function drawTower(b, e) {
   if (names.length > 1 && o.rows >= 2 * names.length) {      // each class under its own title, with its own places and gaps
     const sets = names.map(n => cars.filter(c => grp(c) === n)), left = sets.map(() => 0);
     for (let k = o.rows - names.length, go = true; k > 0 && go;) { go = false; sets.forEach((s, i) => { if (k > 0 && left[i] < s.length) { left[i]++; k--; go = true; } }); }
-    show = sets.flatMap((s, i) => [{ title: names[i] }, ...need(s)(s.slice(0, left[i])).map(c => ({ ...c, pos: c.pos == null ? null : c.cpos, gap: c.cgap, int: c.cint, gain: c.cgain }))]);
+    show = sets.flatMap((s, i) => [{ title: names[i] }, ...need(s)(s.slice(0, left[i])).map(c => ({ ...c, pos: c.pos == null ? null : c.cpos, gap: c.cgap, int: c.cint, lgap: c.clgap, lint: c.clint, gain: c.cgain }))]);
   } else show = need(cars)(cars.slice(0, o.rows));
   if (!b.rows) { b.in.remove(); b.tw = document.createElement('div'); b.tw.className = 'tw'; b.el.append(b.tw); b.rows = {}; }
-  const line = cells => cols.map((c, i) => '<div class="tc c-' + c.id + ' ' + c.al + '" style="width:' + (100 * c.w / sum) + '%">' + cells[i] + '</div>').join('');
+  b.tw.style.right = b.el.firstChild.style.right = shut + '%';
+  const line = cells => cols.map((c, i) => '<div class="tc c-' + c.id + ' ' + c.al + '" style="width:' + (W * c.w / sum) + 'px">' + cells[i] + '</div>').join('');
   const put = (key, cls, top, html) => {
     let r = b.rows[key];
     if (!r) { r = b.rows[key] = document.createElement('div'); b.tw.append(r); r._h = null; }
@@ -217,28 +282,69 @@ function drawTower(b, e) {
     if (r._h !== html) r.innerHTML = r._h = html;
   };
   for (const r of Object.values(b.rows)) r._on = false;
-  if (head) put('head', 'tr head', 0, line(cols.map(c => COLS[c.id][0])));
+  if (head) put('head', 'tr head', 0, line(cols.map(c => c.id ? COLS[c.id][0] : '')));
+  const ro = show.some(c => c.title) ? { ...o, badge: false } : o;      // the class is in the title above them already
   show.forEach((c, i) => {
     if (c.title) return put('class ' + c.title, 'tr cls', (i + head) * rh, badge(c.title));
     const info = carInfo(c.id);
-    put(c.id, 'tr' + (c.id === T.focus && o.mark ? ' focus' : '') + (c.pos == null ? ' gone' : ''), (i + head) * rh, line(cols.map(k => COLS[k.id][1](c, info, o, rh, e.w * k.w / sum))));
+    put(c.id, 'tr' + (c.id === T.focus && o.mark ? ' focus' : '') + (c.pos == null ? ' gone' : ''), (i + head) * rh, line(cols.map(k => k.id ? COLS[k.id][1](c, info, ro, rh, W * k.w / sum) : '')));
   });
   for (const [k, r] of Object.entries(b.rows)) if (!r._on) { r.remove(); delete b.rows[k]; }
 }
+// ---------------------------------------------------------- pit timeline
+// The stops of the car on camera up to now: shown while it is in the pit lane and a little after.
+function pitNow(o, car = T.focus, t = T.t) {
+  const all = ((S.pits || {})[car] || []).filter(p => p.a <= t), p = all[all.length - 1];
+  return p && t <= (p.out == null ? (p.go == null ? 1e9 : p.go + 30) : p.out) + o.stay ? { car, t, all } : null;
+}
+function pitSample(o) {                               // editor only: something to place the box by
+  const car = [T.focus, ...Object.keys(S.pits || {})].find(c => ((S.pits || {})[c] || []).some(p => p.out != null)); if (car == null) return null;
+  const l = S.pits[car].filter(p => p.out != null); return pitNow(o, car, l[l.length - 1].out + Math.min(5, o.stay));
+}
+function drawPits(b, e) {
+  const o = e.opts, n = pitNow(o) || (TOKEN ? pitSample(o) : null);
+  b.in.className = 'in pits';
+  if (!n) { b.in.innerHTML = TOKEN ? '<span class="dim">Pit timeline: no stops in this race</span>' : ''; b.h = null; return; }
+  const i = carInfo(n.car), t = n.t, last = n.all[n.all.length - 1], now = last.out == null || t < last.out;
+  const sec = v => v < 100 ? v.toFixed(1) + ' s' : clock(v, 0), cell = (name, v) => '<span><small>' + name + '</small><b>' + v + '</b></span>';
+  let from = S.green, h = '';
+  n.all.forEach((p, k) => {
+    const s = Math.max(0, p.a - from), still = t < p.box ? null : Math.min(t, p.go == null ? t : p.go) - p.box;
+    h += '<div class="st"><small>STINT ' + (k + 1) + '</small><b>' + p.laps + (p.laps === 1 ? ' LAP' : ' LAPS') + '</b><small>' + clock(s, 0) + '</small></div>' +
+      '<div class="ps' + (p === last && now ? ' now' : '') + '"><small class="hd">PIT STOP ' + (k + 1) + ' &middot; LAP ' + p.lap + '</small><div>' +
+      (o.still ? cell('STOPPED', still == null ? '&ndash;' : sec(still)) : '') + cell('PIT LANE', sec(Math.min(t, p.out == null ? t : p.out) - p.a)) + '</div></div>';
+    from = p.out == null ? t : p.out;
+  });
+  // the driver: only when the car card does not show it already
+  const named = Object.values(L.elements).some(x => x.type === 'card' && visible(x));
+  h = (named ? '' : '<div class="pt"><i style="background:' + esc(i.col) + '"></i><b>' + (i.num ? '#' + esc(i.num) + ' ' : '') + esc(i[o.names] || i.sur) + '</b></div>') + '<div class="pr">' + h + '</div>';
+  if (b.h === h) return;
+  b.in.innerHTML = b.h = h;
+  // many stops: smaller letters, then without the oldest. The stop going on is always there.
+  const row = b.in.lastChild, key = [n.car, n.all.length, now, e.w, e.h, e.fs, L.font, named, t >= (last.go ?? 1e9), t >= last.box].join('|');
+  if (b.fit !== key) {
+    b.fit = key; b.drop = 0; b.em = 1;
+    row.style.fontSize = ''; const high = () => (b.in.clientHeight - .6 * e.fs - (named ? 0 : b.in.firstChild.offsetHeight + .35 * e.fs)) / row.offsetHeight;
+    while ((b.em = Math.min(1.15, high(), row.clientWidth / row.scrollWidth * .98)) < .62 && row.children.length > 3) { row.firstChild.remove(); row.firstChild.remove(); b.drop++; }
+  } else for (let k = 0; k < b.drop; k++) { row.firstChild.remove(); row.firstChild.remove(); }
+  row.style.fontSize = b.em + 'em';
+}
 function drawMap(b, e) {
-  if (!S.map) { b.in.innerHTML = '<span class="dim">no map for this track</span>'; return; }
+  if (!S.map) { b.in.innerHTML = TOKEN ? '<span class="dim">no map for this track</span>' : ''; return; }      // the editor only, not on the stream
   b.in.innerHTML = '';
   const o = e.opts, key = JSON.stringify([e.w, e.h, o, e.fg, e.acc, e.fs, L.map_view, S.track]);
   const a = ((L.map_view || {}).rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), mir = (L.map_view || {}).mirror ? -1 : 1;
   const turn = p => [p[0] * mir * ca - p[1] * sa, p[0] * mir * sa + p[1] * ca];
   if (b.key !== key) {
     b.key = key;
-    const q = S.map.points.map(turn), xs = q.map(p => p[0]), ys = q.map(p => p[1]), pad = Math.max(o.dot, o.line) + 6 + (o.sect ? e.fs : 0);
+    const lane = (o.pit === 'off' ? null : o.pit === 'cars' && S.map.pit_cars || S.map.pit) || [], q = S.map.points.concat(lane).map(turn), xs = q.map(p => p[0]), ys = q.map(p => p[1]), pad = Math.max(o.dot, o.line) + 6 + (o.sect ? e.fs : 0);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const k = Math.max(.001, Math.min((e.w - 2 * pad) / (x1 - x0), (e.h - 2 * pad) / (y1 - y0)));
     const ox = (e.w - (x1 - x0) * k) / 2, oy = (e.h - (y1 - y0) * k) / 2;
     b.to = p => { const r = turn(p); return [ox + (r[0] - x0) * k, oy + (y1 - r[1]) * k]; };
     const pt = S.map.points.map(b.to), path = 'M' + pt.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
+    // a track file can have the pit lane in more than one piece: no line from one to the next
+    const inn = lane.map((p, i) => (i && Math.hypot(p[0] - lane[i - 1][0], p[1] - lane[i - 1][1]) < 50 ? 'L' : 'M') + b.to(p).map(v => v.toFixed(1)).join(' ')).join(''), thin = Math.max(2, o.line * .45);
     const mark = (d, label) => {
       let i = 0; S.map.dist.forEach((v, n) => { if (Math.abs(v - d) < Math.abs(S.map.dist[i] - d)) i = n; });
       const p = pt[i], n = pt[(i + 2) % pt.length], l = Math.hypot(n[0] - p[0], n[1] - p[1]) || 1, nx = -(n[1] - p[1]) / l, ny = (n[0] - p[0]) / l, r = o.line + 4;
@@ -246,7 +352,7 @@ function drawMap(b, e) {
         (label ? `<text x="${p[0] + nx * (r + e.fs * .75)}" y="${p[1] + ny * (r + e.fs * .75)}" fill="${esc(e.fg)}" font-size="${e.fs}" text-anchor="middle" dominant-baseline="central">${label}</text>` : '');
     };
     const old = b.el.querySelector('svg'); if (old) old.remove();
-    b.el.insertAdjacentHTML('beforeend', `<svg><path d="${path}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="${o.line + 4}" stroke-linejoin="round"/>` +
+    b.el.insertAdjacentHTML('beforeend', '<svg>' + (inn ? `<path d="${inn}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="${thin + 3}" stroke-linejoin="round"/><path d="${inn}" fill="none" stroke="${esc(e.fg)}" stroke-opacity=".75" stroke-width="${thin}" stroke-linejoin="round"/>` : '') + `<path d="${path}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="${o.line + 4}" stroke-linejoin="round"/>` +
       `<path d="${path}" fill="none" stroke="${esc(e.acc)}" stroke-width="${o.line}" stroke-linejoin="round"/>` + `<path class="yel" fill="none" stroke="#ffd21f" stroke-width="${o.line + 2}" stroke-linejoin="round" stroke-linecap="round"/>` + mark(0, '') +
       (o.sect ? (S.sectors || []).map((d, i) => mark(d, 'S' + (i + 1))).join('') : '') + '<g class="cars"></g></svg>');
     b.pt = pt; b.ysec = null;
@@ -373,37 +479,143 @@ function paintRadar(b) {
   car(0, 0, 0, me.slice(6), RAD.me, top);
 }
 // on board, cockpit, nose (rF2's own camera number). Never on the stream when rF2 does not say which camera it shows.
-const onBoard = o => T.cam == null ? !!TOKEN && T.cam === undefined : T.cam <= 2 || (o.swing && T.cam === 3);
+// The second radar box (view 'out') is for all the other cameras.
+const onBoard = o => T.cam == null ? !!TOKEN && T.cam === undefined : (o.view === 'out' ? T.cam > 3 : T.cam <= 2) || (o.swing && T.cam === 3);
 (function paint() {
   for (const id in els) { const b = els[id]; if (b.cv && b.el.style.display !== 'none' && T && S) paintRadar(b); }
   requestAnimationFrame(paint);
 })();
 
+// The start lights, at the moments rF2 switched them (S.reds), then all green.
+function lightsNow(o) {                                // null = not now; -1 = green; else the reds that are on
+  if (!S.green) return null;
+  const r = S.reds || [], t = T.t;
+  if (t >= S.green) return t < S.green + (o.stay ?? 4) ? -1 : null;
+  if (!r.length || t < r[0][0] - 2) return null;
+  return r.reduce((n, x) => x[0] <= t ? x[1] : n, 0);
+}
+function drawLights(b, e) {
+  const now = lightsNow(e.opts), on = now ?? 3, n = 5, d = Math.min(e.h * .74, e.w / (n + .9)), gap = (e.w - n * d) / (n + 1);   // in the editor: three on, to place it
+  let h = '<svg>';
+  for (let i = 0; i < n; i++) {
+    const col = on < 0 ? '#1fe06a' : i < on ? '#ff2a2a' : '#2b2f37', lit = on < 0 || i < on, x = gap + d / 2 + i * (d + gap), y = e.h / 2;
+    if (lit) h += `<circle cx="${x}" cy="${y}" r="${d * .58}" fill="${col}" opacity=".28"/>`;
+    h += `<circle cx="${x}" cy="${y}" r="${d / 2}" fill="${col}" stroke="#000" stroke-opacity=".6" stroke-width="2"/>`;
+  }
+  h += '</svg>';
+  if (b.h !== h) b.in.innerHTML = b.h = h;
+}
+// The three scenes: start (before the green light), race, finish.
+// The finish scene starts once the last car has taken the flag: until then the race overlay shows each car finishing.
+function allDone() { const f = (S && S.finish) || []; return f.length ? Math.max(...f.map(r => r[1])) + .5 : (S ? S.flag : Infinity); }
+const SCENE = { start: ['always', 'before'], race: ['always', 'race', 'run'], finish: ['always', 'race', 'finish'] };
+function inScene(e, s) { return (SCENE[s] || []).includes(e.when || 'always'); }
+function boardName(id, o, at) { const k = carInfo(id, at); return o.names === 'tla' ? k.tla : o.names === 'ini' ? k.ini : k.full; }
+function boardRow(id, pos, o, at, right) {
+  const k = carInfo(id, at);
+  return '<div class="brow"><b class="bp">' + pos + '</b><i style="background:' + esc(k.col) + '"></i>' + (o.num !== false && k.num ? '<span class="bn">#' + esc(k.num) + '</span>' : '') +
+    '<span class="bd">' + esc(boardName(id, o, at)) + '</span>' + (right ? '<span class="bg2">' + right + '</span>' : '') + '</div>';
+}
+// Every car must show. If the last row falls outside the box: smaller letters, or the list in more
+// columns, whichever keeps the letters biggest. A board that fits is left exactly as it is.
+function fitBoard(b, e, pairs) {         // pairs: the grid in two columns, side by side as on the track
+  const list = b.in.lastChild, n = list.children.length, key = [b.h, e.w, e.h, e.fs, L.font].join('|');
+  if (b.fit === key) return;
+  b.fit = key;
+  const lay = k => {                     // k times the columns the layout asks for
+    list.classList.toggle('cols', k > 1 && !pairs);
+    list.style.gridTemplateColumns = k > 1 ? 'repeat(' + (pairs ? 2 * k : k) + ',minmax(0,1fr))' : '';
+    list.style.gridTemplateRows = k > 1 && !pairs ? 'repeat(' + Math.ceil(n / k) + ',auto)' : '';
+  };
+  const out = (k, cut) => {              // a row below the box, or (in added columns) a name cut short
+    const low = b.in.getBoundingClientRect().bottom + .5;
+    for (const c of list.children) if (c.getBoundingClientRect().bottom > low) return true;
+    if (k > 1 && !cut) for (const d of list.querySelectorAll('.bd')) if (d.scrollWidth > d.clientWidth + 1) return true;
+    return false;
+  };
+  const size = (k, cut) => { lay(k); for (let f = 1; f > .3; f *= .95) { list.style.fontSize = f === 1 ? '' : f + 'em'; if (!out(k, cut)) return f; } return 0; };      // 0: not even with the smallest letters
+  let best = 1, f = size(1);
+  if (f === 1) return;
+  for (let k = 2; k <= 3 && n >= 2 * k; k++) { const g = size(k); if (g > f * 1.08) { best = k; f = g; } }
+  if (!f) for (let k = 2; k <= 3 && n >= 2 * k; k++) { const g = size(k, true); if (g > f) { best = k; f = g; } }      // a very small box: long names end in ...
+  lay(best); list.style.fontSize = (f || .3) + 'em';
+}
+function drawGrid(b, e) {                // the starting grid: rF2's order at the green light
+  const o = e.opts, ids = (S.grid || []).slice(0, o.rows || 1e9), two = o.cols === 2;
+  let h = '<div class="bt acc">' + esc(o.text || 'STARTING GRID') + '</div><div class="bl' + (two ? ' two' : '') + '">';
+  ids.forEach((c, i) => { h += '<div class="bc' + (two && i % 2 ? ' r' : '') + '">' + boardRow(c, i + 1, o, S.green) + '</div>'; });
+  h += '</div>';
+  b.in.className = 'in board';
+  if (b.h !== h) b.in.innerHTML = b.h = h;
+  fitBoard(b, e, two);
+}
+function drawResult(b, e) {              // the finish order, each car as it takes the flag (all of them in the editor)
+  const o = e.opts, fin = S.finish || [], w = fin[0], now = TOKEN ? Infinity : T.t;
+  let h = '<div class="bt acc">' + esc(o.text || 'RESULT') + '</div><div class="bl">';
+  fin.slice(0, o.rows || 1e9).forEach((r, i) => {
+    if (r[1] > now) return;              // not over the line yet. The number is its place in the result, not how many are in: a lapped car is never 2nd
+    const gap = !i ? 'WINNER' : r[2] < w[2] ? '+' + (w[2] - r[2]) + (w[2] - r[2] > 1 ? ' LAPS' : ' LAP') : gapText(['t', r[1] - w[1]], 3);     // as in the tower
+    h += '<div class="bc">' + boardRow(r[0], i + 1, o, r[1], o.gap !== false ? gap : '') + '</div>';
+  });
+  h += '</div>';
+  b.in.className = 'in board';
+  if (b.h !== h) b.in.innerHTML = b.h = h;
+  fitBoard(b, e, false);
+}
 function visible(e) {
   if (!e.on || !T) return false;
   if (e.type === 'flag' && !T.flag.length) return false;
+  if (e.type === 'lights' && S && lightsNow(e.opts) == null) return false;
   if (e.type === 'comment' && S && !commentNow(e.opts)) return false;
+  if (e.type === 'card' && !TOKEN && !T.cars.some(x => x.id === T.focus)) return false;     // car on camera not known: no empty box on the stream
+  if (e.type === 'map' && S && !S.map && !TOKEN) return false;                          // no map for this track: no empty box on the stream
   if (e.type === 'radar' && !(T.radar && onBoard(e.opts) && (TOKEN || blips(e.opts, Object.fromEntries(T.radar.map(c => [c[0], c])), T.focus).length))) return false;
+  if (e.type === 'pits' && S && !pitNow(e.opts)) return false;
   if (e.type === 'log' && S && !logList(e.opts).length) return false;     // no empty box on the stream
-  return e.when === 'before' ? T.race < 0 : e.when === 'race' ? T.race >= 0 : true;
+  if (TOKEN && L.scene && !inScene(e, L.scene)) return false;      // the editor: only the scene being laid out
+  if (T.scene && SCENE[T.scene]) return inScene(e, T.scene);       // a script's cut with its own "scene": that layout for the whole clip (a rolling start has no time before the green)
+  return e.when === 'before' ? T.race < 0 : e.when === 'race' ? T.race >= 0 : e.when === 'run' ? T.race >= 0 && !(S && T.t >= allDone()) :
+    e.when === 'finish' ? !!(S && T.t >= allDone()) : true;
+}
+// One element that cannot be drawn must not stop the others: Studio is told once (work/overlay_errors.log),
+// the stream goes on without that element, the editor marks it.
+const faults = new Set();
+function fault(e, err) {
+  const m = (e.name || '') + ' (' + e.type + '): ' + (err && err.message || err);
+  if (faults.has(m) || faults.size >= 20) return m;
+  faults.add(m);
+  try { fetch('/error', { method: 'POST', body: m.slice(0, 600) }).catch(() => {}); } catch (x) { /* nothing more to do */ }
+  return m;
 }
 function render() {
   if (!L) return;
+  // a tower set to "Overall, no classes": no classes anywhere (user 2026-12-20). From the layout, not from
+  // drawing it, so the card and timeline do not depend on whether or when the tower was drawn.
+  if (S) S.noclass = Object.values(L.elements).some(x => x.on && x.type === 'tower' && x.opts.order === 'none');
   for (const id of Object.keys(els)) if (!L.elements[id]) { els[id].el.remove(); delete els[id]; }
   for (const [id, e] of Object.entries(L.elements)) {
     let b = els[id];
-    if (!b) {
-      const el = document.createElement('div'); el.dataset.id = id;
-      el.innerHTML = '<div class="bg"></div><div class="in"></div>'; stage.append(el);
-      b = els[id] = { el, in: el.lastChild };
-      if (TOKEN) { const x = document.createElement('div'); x.className = 'x'; x.textContent = '×'; x.title = 'Hide (tick it in the list to bring it back)'; el.append(x); }
+    try {
+      if (!b) {
+        const el = document.createElement('div'); el.dataset.id = id;
+        el.innerHTML = '<div class="bg"></div><div class="in"></div>'; stage.append(el);
+        b = els[id] = { el, in: el.lastChild };
+        if (TOKEN) { const x = document.createElement('div'); x.className = 'x'; x.textContent = '×'; x.title = 'Hide (tick it in the list to bring it back)'; el.append(x); }
+      }
+      const x = Object.assign({}, e, drag && drag.now[id]);
+      const show = visible(e), ghost = TOKEN && e.on && !show && (!L.scene || inScene(e, L.scene));     // the editor: the other scenes' elements not even faded
+      b.el.className = 'el' + (ghost ? ' hid' : '') + (e.lock ? ' lock' : '') + (L.sel === id ? ' sel' : '');
+      b.el.style.cssText = `left:${x.x}px;top:${x.y}px;width:${x.w}px;height:${x.h}px;z-index:${e.z};border-radius:${e.rad}px;opacity:${ghost ? '' : e.op / 100};` +
+        `display:${show || ghost ? 'block' : 'none'};--fg:${esc(e.fg)};--bg:${esc(e.bg)};--bga:${e.bga / 100};--acc:${esc(e.acc)};--fs:${e.fs}px;font-family:'${esc(L.font)}','Segoe UI',sans-serif`;
+      if (S && T && (show || ghost)) DRAW[e.type](b, x);
+      if (b.bad) { b.bad = false; b.el.title = ''; }
+    } catch (err) {
+      const m = fault(e, err);
+      if (!b) continue;
+      b.bad = true;
+      if (TOKEN) { b.el.style.outline = '2px dashed #ff4b4b'; b.el.title = 'This element cannot be drawn: ' + m; }
+      else b.el.style.display = 'none';                 // on the stream: rather no element than old values
     }
-    const x = Object.assign({}, e, drag && drag.now[id]);
-    const show = visible(e), ghost = TOKEN && e.on && !show;
-    b.el.className = 'el' + (ghost ? ' hid' : '') + (e.lock ? ' lock' : '') + (L.sel === id ? ' sel' : '');
-    b.el.style.cssText = `left:${x.x}px;top:${x.y}px;width:${x.w}px;height:${x.h}px;z-index:${e.z};border-radius:${e.rad}px;opacity:${ghost ? '' : e.op / 100};` +
-      `display:${show || ghost ? 'block' : 'none'};--fg:${esc(e.fg)};--bg:${esc(e.bg)};--bga:${e.bga / 100};--acc:${esc(e.acc)};--fs:${e.fs}px;font-family:'${esc(L.font)}','Segoe UI',sans-serif`;
-    if (S && T && (show || ghost)) DRAW[e.type](b, x);
   }
   if (TOKEN) handles();
 }
@@ -512,15 +724,23 @@ function fit() {
 }
 let src, again;
 const heard = [], on = (k, f) => heard.push([k, f]);
-function connect() {                                  // tells Studio how big this page is
+function connect() {                                  // tells Studio how big this page is, and if it is the one in OBS
   if (src) src.close();
-  src = new EventSource('/events?' + (TOKEN ? 'edit=' + TOKEN + '&' : '') + 'w=' + innerWidth + '&h=' + innerHeight);
+  src = new EventSource('/events?' + (TOKEN ? 'edit=' + TOKEN + '&' : '') + (/[?&]game=1/.test(location.search) ? 'game=1&' : window.obsstudio ? 'obs=1&' : '') + 'w=' + innerWidth + '&h=' + innerHeight);
   for (const [k, f] of heard) src.addEventListener(k, ev => { f(JSON.parse(ev.data)); if (!drag || k === 'tick') render(); });
   // Studio closed: take the overlay off the stream rather than leave old values up.
   src.onerror = () => { T = null; render(); };
 }
 addEventListener('resize', () => { fit(); if (!TOKEN) { clearTimeout(again); again = setTimeout(connect, 500); } }); fit();
-on('static', d => { S = d; for (const b of Object.values(els)) b.el.remove(); for (const k in els) delete els[k]; });
+// Another race: every element is made again. The same race with new marks or comments (sent while you
+// work, also during a recording): the elements stay, so the logos, map and tower do not blink on air.
+// Only the remembered texts are made again; the tower keeps its column widths, the logos stay loaded.
+on('static', d => {
+  const same = S && S.track === d.track && S.length === d.length && S.green === d.green && JSON.stringify(S.map) === JSON.stringify(d.map);      // a new map is drawn from nothing
+  S = d;
+  if (same) { for (const b of Object.values(els)) b.h = b.fit = null; return; }
+  for (const b of Object.values(els)) b.el.remove(); for (const k in els) delete els[k];
+});
 on('layout', d => {
   if (drag) return;
   if (L && L.sel !== d.sel) more.clear();             // another one picked in Studio's list
@@ -528,6 +748,9 @@ on('layout', d => {
   for (const id of [...more]) if (id === L.sel || !L.elements[id] || !L.elements[id].on || L.elements[id].lock) more.delete(id);
   document.body.style.background = TOKEN ? (d.back_css || '#22262d') : 'transparent';
 });
+setInterval(() => {                                   // the next column's turn, also while the replay stands still
+  if (L && S && T && Object.entries(L.elements).some(([id, e]) => e.type === 'tower' && els[id] && els[id].rows && els[id].turn !== turnNow(e.opts))) render();
+}, 250);
 on('tick', d => { T = d; radarTick(); });
 let page = null;                                     // Studio has a newer page: load it
 on('page', d => { if (page && page !== d) location.reload(); page = d; });

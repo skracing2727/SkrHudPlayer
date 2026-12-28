@@ -13,6 +13,7 @@ MAS2Extract), reading by seek so a 1 GB archive is not loaded whole.
 Read only: the .mas files are never written. The index of layouts and each
 track's extracted map are cached under <here>/work/aiwcache.
 """
+import hashlib
 import json
 import os
 import re
@@ -32,8 +33,8 @@ FHK = bytes([
 0xA0,0x99,0xDC,0xB7,0xFC,0x76,0xF4,0x19,0x3F,0xAA,0x5D,0x04,0x26,0x7C,0xF0,0xF1,0x37,0xA7,0xED,0x86,0xDD,0x98,0xC4,0x82,0x89,0x31,
 0x5B,0x74,0x0C,0x92,0x0D,0x6C,0x38,0xCF,0x51,0x2C,0x7B,0x44,0x50,0x0A,0x9B,0x5E,0x00,0x73,0x29,0x85,0xC8,0xE2])
 M64 = 0xFFFFFFFFFFFFFFFF
-CACHE_VERSION = 1      # the layout index
-MAP_VERSION = 2        # a track's map: 2 added 'road' (the radar's edges)
+CACHE_VERSION = 2      # the layout index: 2 added EventName
+MAP_VERSION = 3        # a track's map: 2 added 'road' (the radar's edges); 3 the track version the replay names, a path stored in pieces put in the order of the lap
 
 
 def read_table(f):
@@ -91,20 +92,20 @@ def _stem(name):
     return os.path.splitext(os.path.basename(name.replace('\\', '/')))[0].lower()
 
 
-def gdb_track_name(text):
+def gdb_track_name(text, key='trackname'):
     """'TrackName = Monza // comment' from a .gdb."""
     for line in text.splitlines():
         line = line.split('//', 1)[0]
         if '=' not in line:
             continue
         k, v = line.split('=', 1)
-        if k.strip(' \t"').lower() == 'trackname':
+        if k.strip(' \t"').lower() == key:
             return v.strip(' \t\r"')
     return ''
 
 
 def index_archive(path):
-    """[(track name, aiw entry)] of one archive."""
+    """[(track name, aiw entry, event name)] of one archive."""
     out = []
     try:
         with open(path, 'rb') as f:
@@ -125,17 +126,19 @@ def index_archive(path):
                 body = read_entry(f, *g[1:])
                 if body is None:
                     continue
-                name = gdb_track_name(body.decode('latin-1'))
-                if name:
-                    out.append((name, list(aiw)))
+                body = body.decode('latin-1')
+                name, event = gdb_track_name(body), gdb_track_name(body, 'eventname')
+                if name or event:
+                    out.append((name, list(aiw), event))
     except OSError:
         pass
     return out
 
 
-def build_index(locations, cache_dir):
+def build_index(locations, cache_dir, progress=None):
     """Every layout under Installed\\Locations: [{track, mas, aiw}]. Archives
-    already indexed (same size and write time) come from the cache."""
+    already indexed (same size and write time) come from the cache.
+    progress(done, all): while archives that are new are read."""
     idx_path = os.path.join(cache_dir, 'index.json')
     old = {}
     try:
@@ -146,23 +149,22 @@ def build_index(locations, cache_dir):
     except (OSError, ValueError):
         pass
     new, changed = {}, False
-    for root, dirs, files in os.walk(locations):
-        for fn in files:
-            if not fn.lower().endswith('.mas'):
-                continue
-            p = os.path.join(root, fn)
-            try:
-                st = os.stat(p)
-            except OSError:
-                continue
-            key = os.path.normcase(p)
-            o = old.get(key)
-            if o and o['size'] == st.st_size and o['mtime'] == st.st_mtime:
-                new[key] = o
-                continue
-            new[key] = {'path': p, 'size': st.st_size, 'mtime': st.st_mtime,
-                        'layouts': index_archive(p)}
-            changed = True
+    found = [os.path.join(root, fn) for root, dirs, files in os.walk(locations) for fn in files if fn.lower().endswith('.mas')]
+    for n, p in enumerate(found):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        key = os.path.normcase(p)
+        o = old.get(key)
+        if o and o['size'] == st.st_size and o['mtime'] == st.st_mtime:
+            new[key] = o
+            continue
+        if progress:
+            progress(n, len(found))
+        new[key] = {'path': p, 'size': st.st_size, 'mtime': st.st_mtime,
+                    'layouts': index_archive(p)}
+        changed = True
     if changed or set(new) != set(old):
         try:
             os.makedirs(cache_dir, exist_ok=True)
@@ -170,8 +172,16 @@ def build_index(locations, cache_dir):
                 json.dump({'v': CACHE_VERSION, 'mas': new}, f)
         except OSError:
             pass
-    return [{'track': name, 'mas': e['path'], 'aiw': aiw}
-            for e in new.values() for name, aiw in e['layouts']]
+    return [{'track': name, 'event': event, 'mas': e['path'], 'aiw': aiw}
+            for e in new.values() for name, aiw, event in e['layouts']]
+
+
+def find(track, layouts):
+    """The layouts a replay's name belongs to. A replay's "Layout" is the .gdb's
+    EventName, one per layout; its TrackName may be shared or be another text
+    (Fuji: "Fuji Speedway Endurance" / "Fuji International Speedway")."""
+    t = _norm(track)
+    return [l for l in layouts if _norm(l['event']) == t] or [l for l in layouts if _norm(l['track']) == t]
 
 
 _NUM = r'\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)(?:\s*,\s*([-+0-9.eE]+))?'
@@ -228,6 +238,7 @@ def parse_aiw(text):
 def map_from_aiw(loop, sectors, pit, game_len):
     """The player's map dict (as rec_map's), built as TrackMap.cpp's
     BuildMapData: points in TinyPedal's (x, -z)."""
+    loop, sectors, sorted_ = in_order(loop, sectors)
     n = len(loop)
     s1 = s2 = -1
     for i in range(n):
@@ -236,6 +247,10 @@ def map_from_aiw(loop, sectors, pit, game_len):
             s1 = i
         if sectors[i] == 2 and prev != 2:
             s2 = i
+    if sorted_ and sectors[0] == 0 and 1 in sectors and 2 in sectors and sectors.index(1) < sectors.index(2):
+        # in the order of the lap: a sector starts at its first point (Castle Combe has single points of
+        # another sector in between, which the rule above would take for a start)
+        s1, s2 = sectors.index(1), sectors.index(2)
     pts = [(w['x'], -w['z']) for w in loop]
     dist = [w['d'] for w in loop]
     # NormalizeLapDist: smallest distance first, then strictly increasing.
@@ -268,7 +283,27 @@ def map_from_aiw(loop, sectors, pit, game_len):
         m['pit'] = {'points': [[round(w['x'], 2), round(-w['z'], 2)] for w in pit],
                     'dist': [round(w['d'], 2) for w in pit]}
     m['road'] = road_edges(loop, pit)
+    if sorted_:
+        m['sorted'] = True                  # the file's points were put in the order of the lap
     return m
+
+
+def in_order(loop, sectors):
+    """(loop, sectors, were they put in order). Some tracks' files have the path in pieces that are not
+    in the order of the lap (Castle Combe classic, Mondello, some Nurburgring and Silverstone layouts: the
+    lap distance goes back more than once). Ordered by lap distance they are one clean loop: checked
+    21 Dec 2026 on the 267 installed layouts, 12 such files, biggest step then at most 1.6 times the usual
+    one (700 m jumps before). Left as it is when that does not give a clean loop (6 Nurburgring 'Timing'
+    layouts keep 126 m gaps)."""
+    n = len(loop)
+    if n < 3 or sum(loop[i]['d'] < loop[i - 1]['d'] for i in range(n)) <= 1:
+        return loop, sectors, False
+    order = sorted(range(n), key=lambda i: loop[i]['d'])
+    new = [loop[i] for i in order]
+    step = sorted(((new[i]['x'] - new[i - 1]['x']) ** 2 + (new[i]['z'] - new[i - 1]['z']) ** 2) ** 0.5 for i in range(n))
+    if step[-1] > 5 * max(step[n // 2], 0.5):         # clean files: at most 4.5 times
+        return loop, sectors, False
+    return new, [sectors[i] for i in order], True
 
 
 def road_edges(loop, pit):
@@ -289,24 +324,40 @@ def _norm(s):
     return re.sub(r'[\s_]+', ' ', (s or '').strip().lower())
 
 
-def load(track, game_len, rf2_root, cache_dir):
+def prefer(layouts, track_dir):
+    """The layouts with the one the replay itself names first: track_dir = (folder, version) of its
+    header, e.g. ('LeMans_2018', '2.83') for Installed\\Locations\\LeMans_2018\\2.83. Then the same
+    folder in another version, then the rest; the order is kept otherwise. track_dir None: as they are."""
+    if not track_dir:
+        return list(layouts)
+    folder, version = (x.strip().lower() for x in track_dir)
+
+    def rank(l):
+        p = os.path.normpath(l['mas']).lower().split(os.sep)
+        return 0 if p[-3:-1] == [folder, version] else 1 if folder in p[:-1] else 2
+    return sorted(layouts, key=rank)
+
+
+def load(track, game_len, rf2_root, cache_dir, progress=None, track_dir=None):
     """(map dict, note) or (None, reason). 'track' is the name scoring (or
-    the replay) reports; 'game_len' rF2's lap length, 0 = unknown."""
+    the replay) reports; 'game_len' rF2's lap length, 0 = unknown. track_dir: see prefer()."""
     if not track:
         return None, 'no track name'
     locations = os.path.join(rf2_root or '', 'Installed', 'Locations')
     if not os.path.isdir(locations):
         return None, 'no Installed\\Locations under %s' % rf2_root
     safe = re.sub(r'[^A-Za-z0-9._-]+', '_', track)
-    cfile = os.path.join(cache_dir, 'map_%s_%d.json' % (safe, int(round(game_len or 0))))
-    layouts = [l for l in build_index(locations, cache_dir) if _norm(l['track']) == _norm(track)]
+    layouts = prefer(find(track, build_index(locations, cache_dir, progress)), track_dir)
     if not layouts:
         return None, 'no installed layout named %r has an AI path' % track
     stamp = sorted([l['mas'], os.path.getmtime(l['mas'])] for l in layouts)
+    first = layouts[0]['mas']                 # two replays of one layout name may name different versions:
+    cfile = os.path.join(cache_dir, 'map_%s_%d_%s.json' % (       # each has its own file, they do not overwrite each other
+        safe, int(round(game_len or 0)), hashlib.sha1(os.path.normpath(first).lower().encode('utf-8', 'replace')).hexdigest()[:8]))
     try:
         with open(cfile, encoding='utf-8') as f:
             j = json.load(f)
-        if j.get('v') == MAP_VERSION and j.get('stamp') == stamp:
+        if j.get('v') == MAP_VERSION and j.get('stamp') == stamp and j.get('first') == first:
             return j['map'], j['note'] + ' (cached)'
     except (OSError, ValueError, KeyError):
         pass
@@ -336,10 +387,12 @@ def load(track, game_len, rf2_root, cache_dir):
     m, l, npit = best
     note = 'map from the track\'s AI path %s in %s: %d points, %.0f m lap, pit lane %d points' % (
         l['aiw'][0], os.path.basename(l['mas']), len(m['points']), m['length'], npit)
+    if m.get('sorted'):
+        note += ' (the file has them in pieces: put in the order of the lap)'
     try:
         os.makedirs(cache_dir, exist_ok=True)
         with open(cfile, 'w', encoding='utf-8') as f:
-            json.dump({'v': MAP_VERSION, 'stamp': stamp, 'map': m, 'note': note}, f)
+            json.dump({'v': MAP_VERSION, 'stamp': stamp, 'first': first, 'map': m, 'note': note}, f)
     except OSError:
         pass
     return m, note
