@@ -43,6 +43,7 @@ TIPS = {
     'Change picture…': 'Choose another picture for this logo.',
     'Lap length': 'Shows how long the track is.', 'Sector lines': 'Shows where the sectors begin.',
     'Speed': 'Shows the speed of the car on camera.', 'Gear': 'Shows its gear.', 'Throttle and brake': 'Shows how far both pedals are pressed.',
+    'Tyre type beside the name (front, rear)': 'Shows the tyre type next to the driver\'s name.', 'Tyre type as four circles': 'One circle for each wheel, in the colour of its tyre type.',
     'Damage': 'Shows damage on the drawing of the car. Needs a recording of the same race.', 'Damage: % intact, as TinyPedal': 'How much of the car is still whole, worked out as TinyPedal does.',
     'Road and its edges': 'Draws the road in the radar.', 'Also on the chase camera (swingman)': 'Shows the radar on the chase camera too.',
     'Sector number': 'Says in which sector the yellow flag is.',
@@ -76,8 +77,9 @@ COLUMN = {     # the timing tower's columns
     'Gap to leader': 'Time behind the leader', 'Gap to car ahead': 'Time behind the next car', 'Last lap': 'Time of the last lap', 'Best lap': 'The driver\'s fastest lap so far', 'Lap': 'Laps done',
     'Places gained': 'Places won or lost since the start', 'Pit stops': 'How many stops so far', 'Last stop: time stopped': 'How long the car stood still at its last stop',
     'Last stop: time in pit lane': 'How long it was in the pit lane at its last stop', 'In pit': 'A mark while the car is in the pits', 'Front wheel lost': 'A mark when a front wheel is gone',
-    'Laps since stop': 'Laps since its last stop', 'Damage (from a recording)': 'A drawing of the car with its damage. Empty = no damage, or no recording of the same race',
+    'Tyre type': 'The type of tyre on the car', 'Laps since stop': 'Laps since its last stop', 'Damage (from a recording)': 'A drawing of the car with its damage. Empty = no damage, or no recording of the same race',
     'Car intact % (as TinyPedal)': 'How much of the car is still whole, worked out as TinyPedal does', 
+    'Tyres changed at each stop': 'Which tyres were changed at each stop',
 }
 KINDS = (QAbstractButton, QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QSlider, QListWidget)
 

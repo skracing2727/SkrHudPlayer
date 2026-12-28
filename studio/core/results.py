@@ -1,6 +1,7 @@
 """rF2's own results file (UserData\\Log\\Results\\*.xml), written on this PC at
 the end of each session. It has what the replay has not: the class names (DPi,
 GTE) and the car numbers.
+Also the names of the tyre types.
 
 The right file is the one whose lap times of day (et) are the replay's own line
 crossings, driver by driver, not the one with the nearest date or name. Not
@@ -24,6 +25,7 @@ def _drivers(s):
         num = re.search(r'#\s*(\d+)', _tag(b, 'VehName'))
         d = dict(veh=_tag(b, 'VehFile').lower(), group=_tag(b, 'CarClass'), num=num[1] if num else '',
                  ets=[float(x) for x in re.findall(r'<Lap [^>]*?\bet="([\d.]+)"', b)])
+        d['tyres'] = {int(i): unescape(n).strip() for i, n in re.findall(r'compound="(\d+),([^"]*)"', b)}
         out[_tag(b, 'Name')] = d
     return out
 
@@ -73,7 +75,7 @@ def _one_class(race, d, out):
         if r.get('safetyCar'):
             continue
         if c not in out:
-            out[c] = dict(veh=r.get('vehicle', '').lower(), group=g, num='', ets=[], only_class=True)
+            out[c] = dict(veh=r.get('vehicle', '').lower(), group=g, num='', ets=[], tyres={}, only_class=True)
         elif out[c]['group'] in ('', 'Unknown'):       # named in the file, but without a class
             out[c] = dict(out[c], group=g, only_class=True)
     return out

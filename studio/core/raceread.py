@@ -41,6 +41,9 @@ RECORDS USED
                                  line = top 2 bits of next byte (0 = S/F).
 
   speed, gear, pedals  the car state record, see drive().
+  tyre type     b3 0x45 b2 0x20 len 4   front, front, rear, rear: index in the
+                                 car's tyre list. Spa 24h: 1588 of 1588 records
+                                 equal the recorder's tyre names, 33 cars.
   yellow posts  id 255 b3>>5==3 b2 0x10   byte, then pairs (post, bits). Both Mount
                                  Panorama races: 8 of 8 yellow periods the
                                  recorder saw, none extra.
@@ -129,7 +132,7 @@ class _State:
     def __init__(self):
         self.raw = dict(lights=[], order=[], cross=defaultdict(list), parts=[], wing=[], drs=[],
                         contact=[], impact=[], pit=[], track={}, drive={},
-                        plan=[], flags=[], susp=[])
+                        plan=[], tyre=defaultdict(list), flags=[], susp=[])
         self.pos, self.bits, self.pit, self.drs = {}, {}, {}, {}
 
 
@@ -164,6 +167,10 @@ def _small(s, t, cid, b2, b3, ln, buf, p):
         if s.pit.get(cid) != 4:
             s.raw['pit'].append((t, cid, buf[p] & 15, buf[p]))
             s.pit[cid] = buf[p] & 15
+    elif b3 == 0x45 and b2 == 0x20 and ln == 4 and cid != 255:
+        v, ty = (buf[p], buf[p + 2]), s.raw['tyre'][cid]
+        if not ty or ty[-1][1] != v:
+            ty.append((t, v))
     elif b3 == 0x45 and b2 == 0x34 and cid != 255:
         s.raw['susp'].append((t, cid))
     elif cid == 255 and b3 >> 5 == 3 and b2 == 0x10:

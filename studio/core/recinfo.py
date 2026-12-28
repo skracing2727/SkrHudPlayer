@@ -1,5 +1,5 @@
 """What the recorder plugin saved and the replay does not have: the car's full
-name (with its race number) and the damage. Read from the
+name (with its race number), the tyre names and the damage. Read from the
 recording with the same name as the replay, if there is one and it is of the same race."""
 import os
 import re
@@ -52,20 +52,20 @@ def recording(replay, track=None, end=None):
 
 
 def read(replay):
-    """{slot: dict(driver, num)},
+    """{slot: dict(driver, num)}, tyres = {slot: [(t, front, rear)]},
     damage = {slot: [(t, dent levels 0-2 at 8 points, flat wheels, wheels off, part off)]},
     written at each change; None if that recorder did not save damage yet."""
     p = recording(replay)
-    cars, dmg = {}, {}
+    cars, tyres, dmg = {}, {}, {}
     if not p:
-        return cars, None
+        return cars, tyres, None
     try:
         with open(p, 'rb') as f:
             d = f.read()
     except OSError:
-        return cars, None
+        return cars, tyres, None
     if d[:8] != b'SKRREC\0\0':
-        return cars, None
+        return cars, tyres, None
     ver = [int(x) for x in re.findall(r'\d+', _s(d[168:184]))]
     o = struct.unpack_from('<I', d, 12)[0]
     while o + 8 <= len(d):
@@ -78,8 +78,11 @@ def read(replay):
             veh = _s(d[o + 40:o + 104])
             m = re.search(r'#\s*(\d+)', veh)
             cars.setdefault(i, {}).update(driver=_s(d[o + 8:o + 40]), num=m.group(1) if m else '')
+        elif kind == 3:
+            t, i = struct.unpack_from('<di', d, o)
+            tyres.setdefault(i, []).append((t, _s(d[o + 16:o + 36]), _s(d[o + 36:o + 56])))
         elif kind == 5:
             t, i = struct.unpack_from('<di', d, o)
             dmg.setdefault(i, []).append((t, tuple(d[o + 12:o + 20]), d[o + 20], d[o + 21], d[o + 22] & 1))
         o += n
-    return cars, dmg if ver >= [2026, 12, 1, 2] else None
+    return cars, tyres, dmg if ver >= [2026, 12, 1, 2] else None

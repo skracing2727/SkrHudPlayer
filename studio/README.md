@@ -1,4 +1,4 @@
-# SKR Studio 2026.12.28.1 (in testing)
+# SKR Studio 2026.12.28.2 (in testing)
 
 The successor to SkrHudPlayer, built step by step from parts that have been
 checked against rF2 itself. A Qt window that reads an rF2 replay (.Vcr)
@@ -29,7 +29,7 @@ it in a browser).
 - **Clip picking / Filming style**: the rules and the camera settings as files you
   can edit and share.
 - **Overlay** (OBS): a see-through page at http://127.0.0.1:8765/ that follows
-  rF2's replay clock. Timing tower, car on camera (speed, gear, pedals,
+  rF2's replay clock. Timing tower, car on camera (speed, gear, pedals, tyre type,
   damage), track map, event timeline and log, yellow flags, lap, clock and
   your own text. Drag and resize everything in the Overlay tab, choose the
   tower's columns, and save as many layouts as you like. Add the page in OBS
@@ -53,5 +53,17 @@ another order.
 Run from source (Python 3.13, PySide6, numpy):
 
     pythonw app/main.py "<path to a .Vcr replay>"
+
+Replays are read by a small Rust program, `rust/skrread`, about seven times
+faster than the Python code that does the same. It is compiled, unzips on one
+processor core while it reads on another, and passes on only the records Studio
+uses. What a record means is still decided in Python, in `core/raceread.py`. It
+is in the exe. From source it
+is optional: run `cargo build --release` in `rust/skrread` and copy `skrread.exe`
+into `studio/bin`. Without it, Studio reads in Python.
+
+When the exe starts, it asks GitHub if there is a newer version, and says so at
+the top of the window. It downloads nothing by itself. `"check_updates": false`
+in `settings.json` switches this off.
 
 Wait about 30 s after rF2 loads a replay before playing anything.

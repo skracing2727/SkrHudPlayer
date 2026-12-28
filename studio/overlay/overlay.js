@@ -27,6 +27,13 @@ function carInfo(id, at = T ? T.t : 0) {
   return { full: nm, sur, ini: parts.length > 1 ? parts[0][0] + '. ' + sur : sur, tla: ((k.tlas || {})[nm] || three).toUpperCase(), num: k.num || (S.nums || {})[id] || '', cls: c.cls, grp: c.grp, col: k.col || PAL[id % PAL.length] };
 }
 
+// the tyre type
+// the letter: S for 'Soft' and for 'S7M (Soft)', the number for a type without a name
+const tyLet = n => n.startsWith('type ') ? n.slice(5) : (n.match(/soft|medium|hard|inter|wet|rain/i) || [n])[0][0].toUpperCase();
+const tyDot = (n, col) => '<span class="ty" style="color:' + esc(col || '#b9c0cc') + '" title="' + esc(n) + '">' + esc(tyLet(n)) + '</span>';
+const tyreText = c => !c.tyre ? '' : tyDot(c.tyre[0], c.tyc[0]) + (c.tyre[0] === c.tyre[1] ? '' : tyDot(c.tyre[1], c.tyc[1]));
+// one circle per wheel, in the colour of its type, for the car card
+const typeDot = (c, i) => { const k = i < 2 ? 0 : 1, n = c.tyre ? c.tyre[k] : ''; return '<i class="wd" style="background:' + esc((c.tyc || [])[k] || '#b9c0cc') + '">' + esc(n ? tyLet(n) : '') + '</i>'; };
 // Damage, laid out as TinyPedal's: a frame of 8 parts and the 4 wheels.
 // rF2's order: front, front left, left, rear left, rear, rear right, right, front right.
 const DENT = [[12, 0, 16, 5], [0, 0, 10, 18], [0, 20, 5, 20], [0, 42, 10, 18], [12, 55, 16, 5], [30, 42, 10, 18], [35, 20, 5, 20], [30, 0, 10, 18]];
@@ -64,6 +71,7 @@ const COLS = {
   lane: ['PIT LANE', c => c.lane == null ? '' : c.lane.toFixed(1)],
   pit: ['PIT', c => c.pit ? '<span class="pit">PIT' + (c.pit_t != null ? ' ' + c.pit_t.toFixed(1) : '') + '</span>' : ''],
   drs: ['DRS', c => c.drs ? '<span class="td s' + c.drs + '">DRS</span>' : ''],      // amber: in range, green: activated
+  tyre: ['TYRE', c => tyreText(c)],
   stint: ['STINT', c => c.stint],
   dmg: ['DMG', c => c.dmg && (c.dmg.all < 100 || c.dmg.flat || c.dmg.off || c.dmg.d.some(x => x)) ? dmgIcon(c) : ''],      // only a damaged car
   dmgp: ['BODY %', c => c.dmg ? '<span style="color:' + (c.dmg.all > 99 ? 'inherit' : c.dmg.all > 60 ? '#f6c343' : '#ff5b5b') + '">' + c.dmg.all + '%</span>' : ''],
@@ -123,8 +131,10 @@ function drawCard(b, e) {
   if (d && o.gear) out.push('<div class="big"><b>' + d.g + '</b><small>gear</small></div>');
   if (d && o.pedals) { pedal('th', d.th); pedal('br', d.br); out.push('<div class="col w"><span>THR ' + bar(PED.th.now, '#2ed573').replace('class="br"', 'class="br pth"') + '</span><span>BRK ' + bar(PED.br.now, '#ff5b5b').replace('class="br"', 'class="br pbr"') + '</span></div>'); }
   if (c.drs != null && o.drs !== false) out.push('<div class="drs s' + c.drs + '">DRS<small>' + ['&nbsp;', 'RANGE', 'ACTIVATED'][c.drs] + '</small></div>');      // null: a race without it
+  if (c.tyre && o.circ) out.push('<div class="wr">' + [0, 1, 2, 3].map(n => typeDot(c, n)).join('') + '</div>');
   if (o.dmg) out.push(dmgIcon(c, o.dmgp));
   b.in.innerHTML = '<div class="ttl"><i style="background:' + esc(i.col) + '"></i><b>' + (c.pos ? 'P' + c.pos : '') + (i.num ? ' <span class="acc">#' + esc(i.num) + '</span>' : '') + ' ' + esc(i.full) + '</b>' + (c.cpos ? badge(i.grp, ' P' + c.cpos) : '') +
+    (o.tyre && !(c.tyre && o.circ) ? tyreText(c) : '') +      // the circles say it too
     (c.pit && !Object.values(L.elements).some(x => x.type === 'pits' && visible(x)) ? COLS.pit[1](c) : '') + '</div><div class="row">' + out.join('') + '</div>';
 }
 const EV = { contact: ['#ff5b5b', 'CONTACT'], wall: ['#ff5b5b', 'WALL'], 'wheel off': ['#ff4757', 'WHEEL LOST'], 'wing off': ['#ff4757', 'WING LOST'], finish: ['#f1f3f6', 'FINISH'], 'pit stop': ['#4fd3e0', 'PIT STOP'], 'driver change': ['#ffd166', 'DRIVER CHANGE'], 'off track': ['#f6a13c', 'OFF TRACK'], spin: ['#ff8c42', 'SPIN'], retired: ['#ff4757', 'OUT'], rejoined: ['#7bed9f', 'BACK IN'], slide: ['#e0b050', 'SLIDE'], 'close rejoin': ['#4fd3e0', 'REJOIN'], 'pit swap': ['#4fd3e0', 'PIT GAIN'], 'fastest lap': ['#b565f0', 'FASTEST LAP'], pass: ['#2ed573', 'PASS'], 'side by side': ['#7bed9f', 'SIDE BY SIDE'] };

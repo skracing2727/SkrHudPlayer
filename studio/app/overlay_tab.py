@@ -27,6 +27,7 @@ import ingame
 import tips
 import overlaydata
 import overlayserver
+import raceread
 import rf2
 
 # id, column name, width, alignment, on at first
@@ -37,7 +38,7 @@ COLS = [('pos', 'Position', 44, 'c', True), ('bar', 'Colour bar', 14, 'c', True)
         ('stops', 'Pit stops', 60, 'c', False), ('still', 'Last stop: time stopped', 80, 'r', False), ('lane', 'Last stop: time in pit lane', 80, 'r', False),
         ('pit', 'In pit', 56, 'c', True), ('wheel', 'Front wheel lost', 70, 'c', False),
         ('drs', 'DRS: amber = in range, green = activated', 56, 'c', False),
-        ('stint', 'Laps since stop', 60, 'c', False),
+        ('tyre', 'Tyre type', 60, 'c', False), ('stint', 'Laps since stop', 60, 'c', False),
         ('dmg', 'Damage (from a recording)', 50, 'c', False),
         ('dmgp', 'Car intact % (as TinyPedal)', 70, 'r', False)]
 EVENTS = [('contact', 'Contact', True), ('wall', 'Wall', True), ('off track', 'Off track', True), ('spin', 'Spin', True), ('slide', 'Big slide', False), ('close rejoin', 'Close rejoin after a pit stop', True), ('pit swap', 'Place won in the pits', True), ('wheel off', 'Wheel lost', True), ('wing off', 'Wing lost', True), ('retired', 'Car drops out', True), ('rejoined', 'Car is back after a tow', True), ('finish', 'Finish', True),
@@ -67,7 +68,7 @@ def default_layout():
                        each=10, rest=20, names='ini', live=True, gapd=3, lapd=3, order='class', badge=True, mark=True, watched=True, gone=True),
              map=_el('map', 'Track map', 1540, 40, 340, 420, 18, 1, line=7, dot=11, label='pos', sect=True, yellow=True, pit='file'))
     kinds = {k: on for k, _, on in EVENTS}
-    e.update(card=_el('card', 'Car on camera', 680, 790, 720, 132, 22, 7, speed=True, gear=True, pedals=True, drs=True, dmg=True, dmgp=True),
+    e.update(card=_el('card', 'Car on camera', 680, 790, 720, 132, 22, 7, speed=True, gear=True, pedals=True, drs=True, tyre=True, circ=True, dmg=True, dmgp=True),
              timeline=_el('timeline', 'Event timeline', 50, 938, 1820, 116, 17, 8, laps=5, labels=True, future=False, focus=False, kinds=dict(kinds)),
              flag=_el('flag', 'Yellow flag', 760, 50, 400, 54, 28, 9, text='YELLOW FLAG', sector=True),
              log=_el('log', 'Event log', 1440, 560, 430, 210, 18, 10, rows=6, focus=False, kinds=dict(kinds, **{'pass': True})))
@@ -201,7 +202,7 @@ class CarsDialog(QDialog):
         v.addWidget(bb)
 
     def auto(self, b):
-        """Right-click: back to the automatic colour."""
+        """Right-click: back to the automatic colour, as in Tyres."""
         b.setToolTip('Click to pick a colour, right-click for the automatic one')
         b.setContextMenuPolicy(Qt.CustomContextMenu)
         b.customContextMenuRequested.connect(lambda _, b=b: (b.setProperty('col', ''), self.show_colour(b)))
@@ -235,6 +236,85 @@ class CarsDialog(QDialog):
     def row_now(self, i):
         return (self.t.item(i, 2).text().strip().lstrip('#'), self.t.item(i, 3).text().strip()[:4],
                 self.t.cellWidget(i, 4).property('col') or '')
+
+
+class TyresDialog(QDialog):
+    """A name and a colour for each tyre type the race used, per car class.
+    The replay has only a number. Kept for every other race with that class."""
+
+    def __init__(self, parent, race, book, data):
+        super().__init__(parent)
+        self.setWindowTitle('Tyres')
+        self.resize(1000, 560)
+        v = QVBoxLayout(self)
+        x = QLabel('The replay only has a number for each tyre type. Give it a name and a colour here: they are used on the overlay and remembered '
+                   'for this car class. Soft, medium, hard and wet get their usual colour by themselves.')
+        x.setWordWrap(True)
+        v.addWidget(x)
+        seen = {}
+        for c, rows in race['raw']['tyre'].items():
+            r = race['roster'].get(c, {})
+            for k, (t, ty) in enumerate(rows):
+                if k + 1 < len(rows) and rows[k + 1][0] <= data.green:
+                    continue                        # swapped again before the start
+                for n in set(ty):
+                    d = seen.setdefault((r.get('carClass', ''), n), {})
+                    d[drivers.at(race, c, t)] = min(t, d.get(drivers.at(race, c, t), 1e9))
+        self.t = QTableWidget(len(seen), 5)
+        self.t.setHorizontalHeaderLabels(['Car class', 'Type', 'Name', 'Colour', 'Used by (race time it was first on the car)'])
+        self.t.verticalHeader().hide()
+        self.rows = []
+        for i, ((cls, n), who) in enumerate(sorted(seen.items())):
+            used = ', '.join('%s %s' % (w, 'start' if t <= data.green else raceread.clock(t - data.green).split('.')[0])
+                             for w, t in sorted(who.items(), key=lambda q: q[1]))
+            mine = (book['cls'].get(cls, {}).get('ty') or {}).get(str(n), {})
+            for j, txt in enumerate((cls, 'type %d' % (n + 1), data.names_for(cls).get(n, ''), '', used)):
+                it = QTableWidgetItem(txt)
+                if j != 2:
+                    it.setFlags(Qt.ItemIsEnabled)
+                it.setToolTip(txt if j != 2 else 'For example Soft')
+                self.t.setItem(i, j, it)
+            b = QPushButton()
+            b.setProperty('col', mine.get('col', ''))
+            b.setToolTip('Click to pick a colour, right-click for the automatic one')
+            b.clicked.connect(lambda _=False, b=b: self.colour(b))
+            b.setContextMenuPolicy(Qt.CustomContextMenu)
+            b.customContextMenuRequested.connect(lambda _, b=b: (b.setProperty('col', ''), self.show_colours()))
+            self.t.setCellWidget(i, 3, b)
+            self.rows.append((cls, n))
+        self.was = [self.now(i) for i in range(len(self.rows))]
+        self.t.itemChanged.connect(lambda it: self.show_colours())
+        self.show_colours()
+        for j, w in enumerate((250, 60, 170, 110, 380)):
+            self.t.setColumnWidth(j, w)
+        v.addWidget(self.t)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def now(self, i):
+        return self.t.item(i, 2).text().strip(), self.t.cellWidget(i, 3).property('col') or ''
+
+    def show_colours(self):
+        for i in range(len(self.rows)):
+            name, col = self.now(i)
+            b = self.t.cellWidget(i, 3)
+            c = col or overlaydata.tyre_colour(name)
+            b.setText('' if col else 'by name' if c else 'none')
+            b.setStyleSheet('background:%s;color:#111;padding:2px' % c if c else 'padding:2px')
+
+    def colour(self, b):
+        c = QColorDialog.getColor(QColor(b.property('col') or '#ffffff'), self)
+        if c.isValid():
+            b.setProperty('col', c.name())
+            self.show_colours()
+
+    def into(self, book):
+        for (cls, n), was, i in zip(self.rows, self.was, range(len(self.rows))):
+            for k, v, w in zip(('name', 'col'), self.now(i), was):
+                if v != w:
+                    book['cls'].setdefault(cls, {}).setdefault('ty', {}).setdefault(str(n), {})[k] = v
 
 
 # Pictures that can be added. The last ones a browser cannot show: always converted.
@@ -451,7 +531,8 @@ class OverlayTab(QWidget):
         for label, tip, fn in (('Save as…', 'A copy under a new name, for example one per league', self.save_as),
                                ('Delete', 'Delete this layout', self.delete_layout),
                                ('Undo', 'Take back the last change (Ctrl+Z on the canvas)', self.undo),
-                               ('Cars…', 'Car numbers, three-letter names and colours', self.cars)):
+                               ('Cars…', 'Car numbers, three-letter names and colours', self.cars),
+                               ('Tyres…', 'Name and colour of each tyre type', self.tyres)):
             b = QPushButton(label)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, fn=fn: fn())
@@ -783,7 +864,7 @@ class OverlayTab(QWidget):
         """The map was turned here. main.py puts its own in place: it keeps the setting."""
 
     def car_table(self):
-        """{car: number, colour, three letters} for the page. Made once per race, and again after Cars."""
+        """{car: number, colour, three letters} for the page. Made once per race, and again after Cars or Tyres."""
         if self.cars_d is None:
             cars = {}
             if self.race:
@@ -1325,6 +1406,8 @@ class OverlayTab(QWidget):
             line('', tick(o, 'gear', 'Gear'))
             line('', tick(o, 'pedals', 'Throttle and brake'))
             line('', tick(o, 'drs', 'DRS: in range, activated (only in a race with DRS)'))
+            line('', tick(o, 'tyre', 'Tyre type beside the name (front, rear)'))
+            line('', tick(o, 'circ', 'Tyre type as four circles'))
             line('', tick(o, 'dmg', 'Damage'))
             line('', tick(o, 'dmgp', 'Damage: % intact, as TinyPedal'))
             line('', note('Damage comes from the recorder\'s file of the same race: grey = none, yellow = level 1, red = level 2. No recording, no damage shown.'))
@@ -1524,7 +1607,7 @@ class OverlayTab(QWidget):
     # -------------------------------------------------------------- race
     def book(self):
         """Car numbers, three letters, class names and colours, kept for every
-        race. Read from the file once per race and for Cars, else from memory."""
+        race. Read from the file once per race and for Cars and Tyres, else from memory."""
         if self.book_d is None:
             d, self.book_bad = {}, None
             try:
@@ -1555,6 +1638,9 @@ class OverlayTab(QWidget):
             return False
         self.book_bad = None
         return True
+
+    def tyres(self):
+        self.cars(TyresDialog)
 
     def cars(self, window=CarsDialog):
         if not self.race:

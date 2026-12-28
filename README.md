@@ -56,7 +56,7 @@ All are single HTML files. GitHub shows HTML files as source code: download them
 | Folder | What |
 |---|---|
 | `player/` | SkrHudPlayer: the Python player, the HUD page (`hud_template.html`) and the PyInstaller spec |
-| `studio/` | SKR Studio 2026.12.28.1, the successor app, in testing: see `studio/README.md` |
+| `studio/` | SKR Studio 2026.12.28.2, the successor app, in testing: see `studio/README.md` |
 | `recorder/` | rF2SkrRecorder: the C++ plugin source and its build script |
 | `sdk/` | Where you put Studio 397's SDK headers to build the recorder (git ignores both) |
 | `docs/` | The user guide and the reference |

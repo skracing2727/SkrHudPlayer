@@ -29,22 +29,31 @@ SEQ = {1: 0, 2: 1, 0: 2}        # S1, S2, S/F within a lap
 
 NEAR = 40.0                     # m: the same place on the track, also seen from the pit lane
 GROUP_COLS = ['#e5484d', '#3b9bff', '#46c46a', '#f2cf45', '#b57bee', '#f58a3c']
+TYRE_COLS = [('soft', '#ff4b4b'), ('medium', '#f6c343'), ('hard', '#f1f3f6'), ('inter', '#2ed573'), ('wet', '#3b9bff'), ('rain', '#3b9bff')]
+
+
+def tyre_colour(name):
+    return next((c for k, c in TYRE_COLS if k in name.lower()), '')
 
 
 class OverlayData:
     def __init__(self, race, tmap):
         r = race['raw']
-        self.rec, self.rec_dmg = recinfo.read(race['path'])
+        self.rec, self.rec_tyres, self.rec_dmg = recinfo.read(race['path'])
         two = race.get('rec2')              # the second recorder, where the first one has nothing
         if two and self.rec_dmg is None:
-            self.rec, self.rec_dmg = self.rec or two['cars'], two['damage']
-        self.cls = {}                       # car model -> {group}, typed by the user
+            self.rec, self.rec_tyres, self.rec_dmg = self.rec or two['cars'], self.rec_tyres or two['tyres'], two['damage']
+        self.cls = {}                       # class -> dict(group, ty), typed by the user
         self.results = race.get('results') or {}       # rF2's results file, see results.py
         # the number: recorder, else rF2's results file, else the digits the car file's name begins with (20_AMR.VEH)
         self.nums = {c: m[0] for c, x in race['roster'].items() if (m := re.match(r'\d{1,3}(?=[_\W])', x.get('vehicle') or ''))}
         self.nums.update((c, x['num']) for c, x in self.results.items() if x['num'])
         self.nums.update((c, x['num']) for c, x in self.rec.items() if x.get('num'))
         self.grp = {}                       # class name -> colour, picked by the user
+        self.tyre_names = self._names(race)
+        for c, x in self.results.items():
+            d = self.tyre_names.setdefault(race['roster'].get(c, {}).get('carClass', ''), {})
+            d.update(x['tyres'])                # number and name side by side in the file: these win
         self.drive_t = None
         self.flags = [(t, v) for t, v in r['flags']]
         self.flags_t = [t for t, _ in self.flags]
@@ -97,7 +106,7 @@ class OverlayData:
             for i, c in enumerate(o):
                 self.seen.setdefault(c, []).append((t, i + 1))
         self.seen_t = {c: [x[0] for x in rows] for c, rows in self.seen.items()}
-        self._ts, self._cgrid = {}, None
+        self._ts, self._cgrid, self._sig, self._tc = {}, None, None, {}
 
     def _over(self):
         """Was the race over in this recording? By the end rF2 itself had planned (a time or a number of
@@ -127,6 +136,25 @@ class OverlayData:
             k = self._ts[id(rows)] = rows, [x[0] for x in rows]
         return k[1]
 
+    def _names(self, race):
+        """{class: {index: tyre name}}: the recorder's names next to the
+        replay's indexes, at each moment the recorder wrote one."""
+        out = {}
+        for cid, rows in self.rec_tyres.items():
+            have = race['raw']['tyre'].get(cid)
+            if not have:
+                continue
+            d = out.setdefault(race['roster'].get(cid, {}).get('carClass', ''), {})
+            for i, (t, *names) in enumerate(rows):
+                if i + 1 < len(rows) and rows[i + 1][0] < t + 60:
+                    continue
+                k = bisect_right([x[0] for x in have], t + 30) - 1
+                if k < 0:
+                    continue                        # before the replay's first tyre record
+                for ix, n in zip(have[k][1], names):
+                    d.setdefault(ix, n)
+        return out
+
     def group(self, cid):
         """The car's racing class: typed by the user, else from the results
         file, else the replay's own class of that car model."""
@@ -140,6 +168,31 @@ class OverlayData:
         """{class: colour} of this race, or {} if all cars are in one."""
         g = sorted({self.group(c) for c in self.ids})
         return {n: self.grp.get(n) or GROUP_COLS[i % len(GROUP_COLS)] for i, n in enumerate(g)} if len(g) > 1 else {}
+
+    def names_for(self, cls):
+        typed = [x.strip() for x in (self.cls.get(cls, {}).get('tyres') or '').split(',') if x.strip()]
+        out = dict(enumerate(typed)) if typed else dict(self.tyre_names.get(cls, {}))
+        out.update((int(n), x['name']) for n, x in (self.cls.get(cls, {}).get('ty') or {}).items() if x.get('name'))
+        return out
+
+    def tyre_cols(self, cid, t):
+        """The colour of the front and the rear tyre type at t, '' = none known."""
+        names = self.tyre(cid, t)
+        if not names:
+            return ['', '']
+        cls = self.race['roster'][cid].get('carClass', '')
+        rows = self.race['raw']['tyre'][cid]
+        ty = self.cls.get(cls, {}).get('ty') or {}
+        k = max(0, bisect_right(self._times(rows), t) - 1)
+        return [ty.get(str(n), {}).get('col') or tyre_colour(name) for n, name in zip(rows[k][1], names)]
+
+    def tyre(self, cid, t):
+        rows = self.race['raw']['tyre'].get(cid)
+        if not rows:
+            return None
+        k = max(0, bisect_right(self._times(rows), t) - 1)
+        n = self.names_for(self.race['roster'][cid].get('carClass', ''))
+        return [n.get(i, 'type %d' % (i + 1)) for i in rows[k][1]]
 
     def damage(self, cid, t):
         """The recorder's own values: dent level 0/1/2 at 8 points in rF2's
@@ -325,11 +378,24 @@ class OverlayData:
         lap = (laps[n - 1][4] + 2) if n else 1
         lap = min(lap, self.done.get(cid, lap))     # it has finished: its last lap stays, there is no next one
         since = n - bisect_right(ts, done[-1]['go'] if done else self.green)
-        return dict(drs=self.drs_now(cid, t), dmg=self.damage(cid, t), stint=since, pit_t=round(t - into, 1) if into is not None else None,
+        return dict(drs=self.drs_now(cid, t), dmg=self.damage(cid, t), tyre=self.tyre(cid, t), stint=since, pit_t=round(t - into, 1) if into is not None else None,
                     lap=lap, last=self.lap_last[cid][n - 1] if n else None,
                     best=self.lap_best[cid][n - 1] if n else None, stops=len(st), still=round(done[-1]['stopped'], 1) if done else None,
                     lane=next((round(s['lane'], 1) for s in reversed(done) if s['lane'] is not None and s['out'] <= t), None),
-                    pit=into is not None, wheel=sorted(w for w, on in off.items() if on))
+                    tyc=self._cols(cid, t), pit=into is not None, wheel=sorted(w for w, on in off.items() if on))
+
+    def _cols(self, cid, t):
+        """tyre_cols for car(): worked out once per tyre record of the car, until the user changes a class."""
+        rows = self.race['raw']['tyre'].get(cid)
+        if not rows:
+            return ['', '']
+        sig = repr(self.cls)
+        if sig != self._sig:
+            self._sig, self._tc = sig, {}
+        k = cid, max(0, bisect_right(self._times(rows), t) - 1)
+        if k not in self._tc:
+            self._tc[k] = self.tyre_cols(cid, t)
+        return list(self._tc[k])
 
     def xy(self, cid, t):
         """The car on the map, (x, -z), between its two nearest records."""

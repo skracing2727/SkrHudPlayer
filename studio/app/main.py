@@ -40,6 +40,7 @@ import reel
 import rf2
 import filming
 import tvcuts
+import update
 sys.path.insert(0, HERE)
 import direction_tab
 import filming_tab
@@ -55,7 +56,7 @@ import passinfo
 import eventrules
 import overlay_tab                     # before QApplication: Qt's web view needs that
 
-VERSION = '2026.12.28.1'
+VERSION = '2026.12.28.2'
 CORNERS = os.path.join(DATA, 'corners.json')
 CAMFILE = os.path.join(DATA, 'cameras.json')
 SETTINGS = os.path.join(DATA, 'settings.json')
@@ -272,6 +273,7 @@ def usage(tell):
 
 class Main(QMainWindow):
     used = Signal(str)
+    update_told = Signal(object, str)     # (version, page) of a newer Studio or None, and what the log says
     said = ('', 0)                   # the last line of the Log, and how often in a row
 
     def __init__(self):
@@ -306,6 +308,22 @@ class Main(QMainWindow):
         self.banner.setStyleSheet('background:#d62839; color:#fff; padding:12px; border-radius:6px;')
         self.banner.hide()
         lay.addWidget(self.banner)
+        self.update_bar = QWidget()          # a newer Studio is out
+        self.update_bar.setObjectName('newer')
+        self.update_bar.setStyleSheet('#newer { background:#1f3a5f; border-radius:6px; } #newer QLabel { background:transparent; }')
+        ub = QHBoxLayout(self.update_bar)
+        ub.setContentsMargins(12, 6, 6, 6)
+        self.update_lbl = QLabel('')
+        self.update_lbl.setTextFormat(Qt.RichText)
+        self.update_lbl.setOpenExternalLinks(True)
+        ub.addWidget(self.update_lbl, 1)
+        ux = QPushButton('Not now')
+        ux.setToolTip('Hides this line until Studio is started again')
+        ux.clicked.connect(self.update_bar.hide)
+        ub.addWidget(ux)
+        self.update_bar.hide()
+        lay.addWidget(self.update_bar)
+        self.update_told.connect(self.show_update)
         flt = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText('Filter: driver or text…')
@@ -553,6 +571,26 @@ class Main(QMainWindow):
         super().resizeEvent(ev)
         if hasattr(self, 'frame'):
             QTimer.singleShot(0, self.place_frame)
+
+    def ask_update(self):
+        """Once, from a thread: see core/update.py. "check_updates": false in settings.json switches it off."""
+        def ask():
+            try:
+                got = update.newer(VERSION)
+                self.update_told.emit(got, 'SKR Studio %s is out: %s' % got if got else 'this is the newest version')
+            except Exception as e:                       # no internet, GitHub busy: never in the way
+                try:
+                    self.update_told.emit(None, 'could not ask GitHub for a newer version (%s)' % e)
+                except RuntimeError:                     # the window is already closed
+                    pass
+        if load_settings().get('check_updates', True):
+            threading.Thread(target=ask, daemon=True).start()
+
+    def show_update(self, got, said):
+        self.say(said)
+        if got:
+            self.update_lbl.setText('<b>SKR Studio %s is out.</b> You have %s. &nbsp; <a style="color:#8ec5ff" href="%s">See what is new and download it</a>' % (got[0], VERSION, got[1]))
+            self.update_bar.show()
 
     def say(self, s):
         if threading.current_thread() is not threading.main_thread():
@@ -4163,6 +4201,8 @@ def main():
             w.remote = remote.Remote(w, _key, os.path.join(DATA, 'work'), VERSION)      # studioctl.py
         except OSError as e:
             w.say('commands from outside are off: %s' % e)
+    if getattr(sys, 'frozen', False):
+        w.ask_update()
     if len(sys.argv) > 1:
         w.open(sys.argv[1])
     sys.exit(app.exec())

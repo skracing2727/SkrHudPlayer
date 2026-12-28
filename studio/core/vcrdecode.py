@@ -841,7 +841,7 @@ def replay_penalties(path):
 
 
 def decode(path, rate=5.0, progress=None):
-    """A dict shaped like skrrec.read(): header, roster, frames -- plus
+    """A dict shaped like skrrec.read(): header, roster, tyres, frames -- plus
     'map', the track outline traced from the same replay. `progress`, when
     given, is called with 0..1 as the work goes.
 
@@ -1266,7 +1266,7 @@ def _decode(path, rate, progress, info, S):
               'durationSeconds': (frames[-1]['et'] - frames[0]['et']) if frames else 0}
     if progress:
         progress(1.0)
-    return {'header': header, 'roster': roster, 'frames': frames,
+    return {'header': header, 'roster': roster, 'tyres': [], 'frames': frames,
             'cleanEnd': True, 'unknown': {}, 'strides': set(),
             'map': _with_pit(outline(track, L, green), track, pit_race),
             'replay': {'green': green, 'endET': end_et, 'trackLength': L,
@@ -1772,7 +1772,7 @@ def _rebuild(tmp, path, info, S, racers, rate, progress):
               'durationSeconds': (frames[-1]['et'] - frames[0]['et']) if frames else 0}
     if progress:
         progress(1.0)
-    return {'header': header, 'roster': roster, 'frames': frames,
+    return {'header': header, 'roster': roster, 'tyres': [], 'frames': frames,
             'cleanEnd': True, 'unknown': {}, 'strides': set(),
             'map': m,
             'replay': {'green': green, 'endET': end_et, 'trackLength': L,

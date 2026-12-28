@@ -1,7 +1,7 @@
 """The files of the second recorder plugin (UserData\\Log\\SkrRecordings2\\*.skr2,
 format: rF2SkrRecorder2\\src\\Writer.h): everything rF2 gives a plugin, for every
 car. Read here: when a car may open its DRS (mRearFlapLegalStatus, not found in
-the replay), dents, flat wheels, lost wheels and parts, and
+the replay), dents, flat tyres, lost wheels and parts, tyre names and
 car names. The layout of the structures is in the file itself.
 
 Which file belongs to a replay: the same track and session number, (nearly) the
@@ -300,7 +300,8 @@ def _green(path):
 def _watch(L):
     """The bytes of a telemetry record that _read looks at."""
     T, W = L['TelemInfoV01'], L['TelemWheelV01']
-    out = [(T['mDentSeverity'], T['mDentSeverity'] + 8), (T['mDetached'], T['mDetached'] + 1), (T['mRearFlapLegalStatus'], T['mRearFlapLegalStatus'] + 1)]
+    out = [(T['mDentSeverity'], T['mDentSeverity'] + 8), (T['mDetached'], T['mDetached'] + 1), (T['mRearFlapLegalStatus'], T['mRearFlapLegalStatus'] + 1),
+           (T['mFrontTireCompoundName'], T['mFrontTireCompoundName'] + 18), (T['mRearTireCompoundName'], T['mRearTireCompoundName'] + 18)]
     for i in range(4):
         w = T['mWheel'] + i * W['size']
         out += [(w + W['mFlat'], w + W['mFlat'] + 1), (w + W['mDetached'], w + W['mDetached'] + 1)]
@@ -308,7 +309,7 @@ def _watch(L):
 
 
 def _read(path, progress):
-    L, cars, dmg, drs, last, legal = {}, {}, {}, {}, {}, {}
+    L, cars, tyres, dmg, drs, last, legal = {}, {}, {}, {}, {}, {}, {}
     T = W = None
     for kind, b, o, _ in _records(path, L, progress, _watch):
         if kind == 1:
@@ -316,7 +317,7 @@ def _read(path, progress):
                 T, W = L['TelemInfoV01'], L['TelemWheelV01']
                 wheels = [T['mWheel'] + i * W['size'] for i in range(4)]
                 et, dent, part, flap = T['mElapsedTime'], T['mDentSeverity'], T['mDetached'], T['mRearFlapLegalStatus']
-                flat, off = W['mFlat'], W['mDetached']
+                flat, off, front, rear = W['mFlat'], W['mDetached'], T['mFrontTireCompoundName'], T['mRearTireCompoundName']
             c, = struct.unpack_from('<i', b, o)
             now = b[o + dent:o + dent + 8], bytes(b[o + w + k] for w in wheels for k in (flat, off)), b[o + part]
             if last.get(c) != now:
@@ -327,6 +328,10 @@ def _read(path, progress):
             if v != legal.get(c, 0):
                 legal[c] = v
                 drs.setdefault(c, []).append((struct.unpack_from('<d', b, o + et)[0], v))
+            names = b[o + front:o + front + 18], b[o + rear:o + rear + 18]
+            if last.get((c, 'ty')) != names:
+                last[c, 'ty'] = names
+                tyres.setdefault(c, []).append((struct.unpack_from('<d', b, o + et)[0], _s(names[0], 0, 18), _s(names[1], 0, 18)))
         elif kind == 2:
             for c, driver, veh in _cars(b, o, L):
                 x = cars.setdefault(c, {})
@@ -334,11 +339,11 @@ def _read(path, progress):
                     m = re.search(r'#\s*(\d+)', veh)
                     x.update(veh=veh, num=m[1] if m else '')
                 x['driver'] = driver
-    return dict(file=path, cars=cars, damage=dmg, drs=drs)
+    return dict(file=path, cars=cars, tyres=tyres, damage=dmg, drs=drs)
 
 
 def read(race, progress=None):
-    """dict(file, cars, damage: as recinfo.read; drs: {slot: [(t, 0 no /
+    """dict(file, cars, tyres, damage: as recinfo.read; drs: {slot: [(t, 0 no /
     1 close enough, not yet / 2 may open)]} at each change), or None."""
     r = find(race)
     if not r:

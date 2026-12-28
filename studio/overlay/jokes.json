@@ -17,6 +17,14 @@
    "pt": "Luzes apagadas. Lembrete geral: existe um pedal que faz o carro parar."
   },
   {
+   "en": "Green flag! Somewhere a tyre wall is bracing itself.",
+   "fr": "Drapeau vert ! Quelque part, un mur de pneus serre les dents.",
+   "es": "¡Bandera verde! En algún lugar, una barrera de neumáticos se prepara para lo peor.",
+   "it": "Bandiera verde! Da qualche parte un muro di gomme si prepara al peggio.",
+   "de": "Grüne Flagge! Irgendwo macht sich ein Reifenstapel schon mal bereit.",
+   "pt": "Bandeira verde! Há uma barreira de pneus por aí que já respira fundo."
+  },
+  {
    "en": "The race is on. Optimism levels: maximum. Grip levels: cold.",
    "fr": "La course est lancée. Optimisme : au max. Adhérence : au frigo.",
    "es": "Comienza la carrera. Optimismo: al máximo. Agarre: congelado.",
@@ -441,6 +449,14 @@
    "pt": "{driver} descobriu que a barreira não se desvia para ninguém."
   },
   {
+   "en": "{driver} tried to park in the tyre wall. Bold strategy.",
+   "fr": "{driver} tente un créneau dans le mur de pneus. Audacieux.",
+   "es": "{driver} intentó estacionar en las barreras de neumáticos. Estrategia audaz.",
+   "it": "{driver} ha provato a parcheggiare nel muro di gomme. Strategia audace.",
+   "de": "{driver} wollte im Reifenstapel einparken. Mutige Strategie.",
+   "pt": "{driver} tentou estacionar na barreira de pneus. Estratégia ousada."
+  },
+  {
    "en": "That's not a crash, that's a donation to the barrier fund, courtesy of {driver}.",
    "fr": "Ce n’est pas un crash, c’est un don à la fondation des rails, signé {driver}.",
    "es": "Eso no es un choque, es una donación de {driver} al fondo para barreras.",
@@ -660,6 +676,14 @@
   }
  ],
  "pit": [
+  {
+   "en": "Pit stop for {driver}. The crew remind everyone tyre changes are not a contact sport.",
+   "fr": "Arrêt pour {driver}. Rappel : changer des pneus n’est pas un sport de contact.",
+   "es": "Parada de {driver}. Recordatorio: cambiar neumáticos no es deporte de contacto.",
+   "it": "Sosta per {driver}. Ricordiamo che il cambio gomme non è uno sport di contatto.",
+   "de": "Boxenstopp für {driver}. Die Crew erinnert: Reifenwechsel ist kein Kontaktsport.",
+   "pt": "Box para {driver}. Lembrete dos mecânicos: trocar pneus não é luta livre."
+  },
   {
    "en": "{driver} drops in for a quick chat with the mechanics.",
    "fr": "{driver} passe papoter avec les mécanos.",

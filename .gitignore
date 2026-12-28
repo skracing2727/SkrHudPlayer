@@ -36,3 +36,5 @@ Exports/
 *.zip
 studio/dist/
 studio/build/
+studio/bin/
+studio/rust/skrread/target/
