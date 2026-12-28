@@ -7,6 +7,8 @@ and drives rF2's replay over its local REST API.
 How to use it, with pictures: `docs/SKR-Studio-manual.html` (download it and open
 it in a browser).
 
+Questions, bugs or news: [join the SKR Discord](https://discord.gg/Q69mSPDjBm).
+
 - **Replays**: every replay on the PC, with its track, session, length and size.
   Splits a replay that is too long for rF2, and cleans up old ones.
 

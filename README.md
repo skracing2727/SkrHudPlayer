@@ -2,6 +2,8 @@
 
 **A broadcast timing overlay and live TV director for rFactor 2, in step with its own replay.**
 
+**Questions, bugs or news?** [Join the SKR Discord](https://discord.gg/Q69mSPDjBm).
+
 rFactor 2's plugins, shared memory and usual web endpoints all freeze while a replay plays, so an overlay cannot follow one. SkrHudPlayer reads the replay's live clock instead, with no admin rights needed. Its timing tower, map, gaps and captions follow rF2's replay to the moment, as you play, pause, scrub or jump. It runs as an OBS Browser Source.
 
 On top of that clock it drives the replay itself, like a TV director:
