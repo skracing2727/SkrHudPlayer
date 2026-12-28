@@ -14,10 +14,12 @@ import struct
 import subprocess
 import time
 import urllib.request
+import zlib
 
 import findrf2
 import recinfo
 import skr2
+import vcrformat
 import vcrsplit
 
 CACHE = os.path.join(findrf2.DATA, 'replay_info.json')
@@ -274,6 +276,12 @@ def leftovers(d):
                     add(os.path.join(d, f), 'left behind by rF2')
                 except OSError:
                     pass
+    for f in os.listdir(d):
+        if f.lower().endswith('.vcr.part') and not in_use(os.path.join(d, f)):
+            try:
+                add(os.path.join(d, f), 'half of a compress or split that did not finish')
+            except OSError:
+                pass
     for p, when, size in split_folders(d):
         out.append(dict(path=p, why='folder of a split that did not finish', when=when, session='', length=0, size=size, tick=True))
     return out
@@ -291,6 +299,70 @@ def recordings_to_delete(vcrs):
         if x and x['here']:
             users.setdefault(x['path'], []).append(os.path.normcase(r['path']) in gone)
     return out + [p for p, u in users.items() if all(u)]
+
+
+# ------------------------------------------------------------------ compress
+
+class Stopped(Exception):
+    pass
+
+
+def packed(path):
+    """Is this replay compressed? rF2 writes it plain when "Compress Replay" in its settings is 0."""
+    with open(path, 'rb') as f:
+        return f.read(2) == b'\x1f\x8b'
+
+
+def compress(path, progress=None, stop=lambda: False):
+    """Makes a plain replay a compressed one, as rF2 writes them, under the same name and date.
+    The new file is unpacked again and compared with the old one byte for byte before it takes its
+    place; whatever goes wrong before that, the old one stays. Returns (size before, size after)."""
+    if packed(path):
+        raise ValueError('it is compressed already')
+    header(path)                                 # not a replay: an error, here
+    if in_use(path):
+        raise OSError('another program is using it')
+    was, new, step = os.stat(path), path + '.part', 4 << 20
+    size = was.st_size
+
+    def tell(n):
+        if stop():
+            raise Stopped()
+        if progress:
+            progress(n / max(1, 2 * size))
+    try:
+        with open(path, 'rb') as f, open(new, 'wb') as out:
+            c, crc, n = zlib.compressobj(6, zlib.DEFLATED, -15), 0, 0
+            out.write(vcrformat.RF2_GZIP_HEADER)
+            while b := f.read(step):
+                out.write(c.compress(b))
+                crc, n = zlib.crc32(b, crc), n + len(b)
+                tell(n)
+            out.write(c.flush() + struct.pack('<II', crc, n & 0xffffffff))
+            out.flush()
+            os.fsync(out.fileno())
+        with open(path, 'rb') as f, vcrsplit._open_raw(new) as g:
+            n = 0
+            while True:
+                a = f.read(step)
+                if g.read(len(a) or 1) != a:
+                    raise OSError('the compressed file is not the same as the replay')
+                if not a:
+                    break
+                n += len(a)
+                tell(size + n)
+        now = os.stat(path)
+        if (now.st_size, now.st_mtime_ns) != (was.st_size, was.st_mtime_ns):
+            raise OSError('the replay was changed in the meantime')
+        os.utime(new, ns=(was.st_atime_ns, was.st_mtime_ns))     # its recording and results are found by the date
+        os.replace(new, path)
+    except BaseException:
+        try:
+            os.remove(new)
+        except OSError:
+            pass
+        raise
+    return size, os.path.getsize(path)
 
 
 # ------------------------------------------------------------------ split

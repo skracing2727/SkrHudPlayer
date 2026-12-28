@@ -1,5 +1,5 @@
 """The Replays tab: every replay of rF2 in a table, to open, sort, narrow
-down, split and delete. From the old player's start window."""
+down, split, compress and delete. From the old player's start window."""
 import datetime
 import os
 import subprocess
@@ -25,6 +25,7 @@ COLS = [('when', 'Date', 130, 'When rF2 wrote the file'), ('type', 'Type', 90, '
         ('size', 'Size', 80, 'The size of the file'), ('rec', 'Recording', 85, 'yes = the recorder plugin saved this session too. It adds car numbers and damage.'),
         ('ready', 'Studio', 70, 'open = open in Studio now. ready = read before, so it opens fast.')]
 K = {c[0]: i for i, c in enumerate(COLS)}
+PACK_TIP = 'Makes the file of a replay smaller. Nothing in it is lost, and rF2 plays it as before.\nOnly for replays that rF2 saved without compression.'
 NUMBERS = ('length', 'cars', 'rate', 'size')
 TYPES = ('All types', 'Race', 'Qualifying', 'Practice', 'Warm-up', 'Test day')
 AGES = (('Any date', None), ('Today', 'today'), ('Last 7 days', 7), ('Last 30 days', 30), ('Older than 30 days', -30))
@@ -161,6 +162,7 @@ class ReplaysTab(QWidget):
         self.clean_btn = button('Clean up…', 'Finds files that no replay needs any more, such as recordings of replays you deleted. Shows them first.', self.clean)
         self.where_btn = button('Show in folder', 'Opens the folder of this replay in Windows.', self.where)
         self.split_btn = button('Split…', 'Cuts a long replay into pieces that rF2 can play. The replay itself is not changed.', self.split)
+        self.pack_btn = button('Compress…', PACK_TIP, self.compress)
         self.del_btn = button('Delete…', 'Sends the chosen replays and their recordings to the Recycle Bin. Asks first.', self.delete)
         self.other_btn = button('Open another file…', 'Choose a replay (.Vcr) from any folder.', self.browse)
         self.open_btn = button('Open', 'Reads the chosen replay. A double-click on its line does the same.', self.open)
@@ -359,6 +361,7 @@ class ReplaysTab(QWidget):
         self.where_btn.setEnabled(len(sel) == 1)
         self.split_btn.setEnabled(len(sel) == 1 and not busy)
         self.del_btn.setEnabled(bool(sel) and not busy)
+        self.pack_btn.setEnabled(bool(sel) and not busy and bool(self.plain(sel)))
         self.clean_btn.setEnabled(not busy)
         if not self.rows:
             self.count.setText('No replays found. Use "Open another file…" to look in another folder.')
@@ -370,7 +373,7 @@ class ReplaysTab(QWidget):
         if not self.chosen():
             return
         m = QMenu(self)
-        for b in (self.open_btn, self.where_btn, self.split_btn, self.del_btn):
+        for b in (self.open_btn, self.where_btn, self.split_btn, self.pack_btn, self.del_btn):
             m.addAction(b.text(), b.click).setEnabled(b.isEnabled())
         m.exec(self.table.viewport().mapToGlobal(pos))
 
@@ -514,6 +517,76 @@ class ReplaysTab(QWidget):
         if bad:
             QMessageBox.warning(self, 'Delete', 'Could not be deleted. Is rF2 using it?\n\n' + '\n'.join(os.path.basename(p) for p in bad))
         self.refresh()
+
+    def plain(self, paths):
+        """Those of these replays that are not compressed."""
+        out = []
+        for p in paths:
+            r = self.rows[p]
+            if 'packed' not in r:
+                try:
+                    r['packed'] = files.packed(p)
+                except OSError:
+                    continue                     # cannot be read now: asked again next time
+            if not r['packed']:
+                out.append(p)
+        return out
+
+    def compress(self):
+        sel = self.chosen()
+        todo = self.plain(sel)
+        if not todo or self.busy or self.looking:
+            return
+        size, skip = sum(self.rows[p]['size'] for p in todo), len(sel) - len(todo)
+        names = '\n'.join(os.path.basename(p) for p in todo[:12]) + ('\n…' if len(todo) > 12 else '')
+        if not self.ask('Compress', 'Compress %d replay%s, %s?\n\n%s\n\nThe name and date stay, and nothing in it is lost: Studio compares the new file with the '
+                        'old one before it takes its place. A big replay takes a few minutes.%s' % (
+                            len(todo), '' if len(todo) == 1 else 's', show('size', size), names,
+                            '\n\n%d of the chosen replays %s compressed already.' % (skip, 'is' if skip == 1 else 'are') if skip else ''), 'Compress'):
+            return
+        bar = QProgressDialog('', 'Stop', 0, 1000, self)
+        bar.setWindowTitle('Compressing')
+        bar.setWindowModality(Qt.WindowModal)
+        bar.setMinimumDuration(0)
+        bar.setMinimumWidth(480)
+        bar.setAutoReset(False)
+        bar.setAutoClose(False)
+        bad, before, after, state = [], 0, 0, dict(share=0.0, stop=False)
+
+        def work(p, out):
+            try:
+                out['got'] = files.compress(p, lambda v: state.update(share=v), lambda: state['stop'])
+            except Exception as e:
+                out['bad'] = e
+        self.looking = True                      # nothing else with replays while this runs
+        self.buttons()
+        try:
+            for n, p in enumerate(todo):
+                out, state['share'] = {}, 0.0
+                bar.setLabelText('%s%s' % (os.path.basename(p), '   (%d of %d)' % (n + 1, len(todo)) if len(todo) > 1 else ''))
+                th = threading.Thread(target=work, args=(p, out), daemon=True)
+                th.start()
+                while th.is_alive():
+                    th.join(.05)
+                    bar.setValue(int(1000 * (n + state['share']) / len(todo)))
+                    QApplication.processEvents()
+                    state['stop'] = state['stop'] or bar.wasCanceled()
+                if 'got' in out:
+                    before, after = before + out['got'][0], after + out['got'][1]
+                    self.main.say('compressed: %s, %s to %s' % (os.path.basename(p), show('size', out['got'][0]), show('size', out['got'][1])))
+                elif not isinstance(out['bad'], files.Stopped):
+                    bad.append('%s: %s' % (os.path.basename(p), out['bad']))
+                if state['stop']:
+                    break
+        finally:
+            self.looking = False
+            bar.close()
+            bar.deleteLater()
+            self.refresh()
+        if bad:
+            QMessageBox.warning(self, 'Compress', 'Not compressed, the replay is as it was:\n\n' + '\n'.join(bad))
+        elif before:
+            QMessageBox.information(self, 'Compress', '%s%s is now %s.' % ('Stopped. ' if state['stop'] else 'Done. ', show('size', before), show('size', after)))
 
     def split(self):
         sel = self.chosen()

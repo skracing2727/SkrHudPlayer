@@ -96,13 +96,20 @@ def _part(progress, lo, hi):
     return lambda f: progress(lo + (hi - lo) * min(max(f, 0.0), 1.0))
 
 
+def unpacked(raw):
+    """An open replay file, to read unpacked. With "Compress Replay" 0 rF2 writes it plain, starting with "//"."""
+    gz = raw.read(2) == b'\x1f\x8b'
+    raw.seek(0)
+    return gzip.GzipFile(fileobj=raw) if gz else raw
+
+
 def load(path, progress=None):
     """The decompressed replay. Read in pieces so a progress bar can follow
     it: how far through the COMPRESSED file we are is always known, even
     though the size it inflates to is not."""
     size = max(1, os.path.getsize(path))
     parts = []
-    with open(path, 'rb') as raw, gzip.GzipFile(fileobj=raw) as f:
+    with open(path, 'rb') as raw, unpacked(raw) as f:
         while True:
             b = f.read(8 << 20)
             if not b:
@@ -376,7 +383,7 @@ def _fast_exe():
 def load_head(path, n=4 << 20):
     """The first n decompressed bytes: enough for parse_header."""
     parts, have = [], 0
-    with gzip.open(path, 'rb') as f:
+    with open(path, 'rb') as raw, unpacked(raw) as f:
         try:
             while have < n:
                 b = f.read1(min(1 << 20, n - have))

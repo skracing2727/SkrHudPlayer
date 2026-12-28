@@ -53,7 +53,6 @@ RECORDS USED
 NOT USED (unproven): debris bits (6-17), finish, retirements.
 """
 import sys
-import gzip
 import math
 import os
 import struct
@@ -259,7 +258,7 @@ def _read_python(path, start, progress):
     s, cut = _State(), False
     pos, track, drv = s.pos, defaultdict(list), defaultdict(list)
     total, size = 0, max(1, os.path.getsize(path))
-    with open(path, 'rb') as file, gzip.open(file, 'rb') as f:
+    with open(path, 'rb') as file, vcrdecode.unpacked(file) as f:
         def more(n):                               # n unpacked bytes, fewer at the end
             nonlocal cut
             out, have = [], 0
@@ -308,6 +307,7 @@ def _read_python(path, start, progress):
                             drv[cid].append(drive(buf, p, b2))
                 _small(s, t, cid, b2, b3, ln, buf, p)
             if not ok:
+                cut = cut or f is file             # a plain file that stops in the middle of a moment
                 break
             total = t
     for c in track:

@@ -11,7 +11,7 @@
 //! Progress on stdout: "P <share>", at the end "OK".
 use flate2::read::MultiGzDecoder;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::sync::mpsc::sync_channel;
 
 const STEP: f64 = 0.1; // raceread.TRACK_STEP
@@ -19,6 +19,20 @@ const STEP: f64 = 0.1; // raceread.TRACK_STEP
 struct Counted<R> { inner: R, n: u64 }
 impl<R: Read> Read for Counted<R> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { let k = self.inner.read(b)?; self.n += k as u64; Ok(k) }
+}
+
+/// The replay unpacked. With "Compress Replay" 0 rF2 writes it plain, starting with "//".
+enum Src<R: Read> { Packed(MultiGzDecoder<BufReader<Counted<R>>>), Plain(BufReader<Counted<R>>) }
+impl<R: Read> Src<R> {
+    fn new(r: R) -> std::io::Result<(Self, bool)> {
+        let mut b = BufReader::with_capacity(1 << 20, Counted { inner: r, n: 0 });
+        let packed = b.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+        Ok((if packed { Src::Packed(MultiGzDecoder::new(b)) } else { Src::Plain(b) }, !packed))
+    }
+    fn done(&self) -> u64 { match self { Src::Packed(g) => g.get_ref().get_ref().n, Src::Plain(b) => b.get_ref().n } }
+}
+impl<R: Read> Read for Src<R> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { match self { Src::Packed(g) => g.read(b), Src::Plain(p) => p.read(b) } }
 }
 
 fn f32at(d: &[u8], o: usize) -> f32 { f32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]) }
@@ -116,9 +130,9 @@ impl Out {
 fn run(path: &str, start: usize, out: &str) -> Result<(), String> {
     let f = File::open(path).map_err(|e| e.to_string())?;
     let size = f.metadata().map_err(|e| e.to_string())?.len().max(1);
+    let (mut gz, plain) = Src::new(f).map_err(|e| e.to_string())?;
     let (tx, rx) = sync_channel::<Result<(Vec<u8>, f64), String>>(4);
     std::thread::spawn(move || {               // unpacking on one core, reading the records on another
-        let mut gz = MultiGzDecoder::new(Counted { inner: BufReader::with_capacity(1 << 20, f), n: 0 });
         loop {
             let mut b = vec![0u8; 8 << 20];
             let mut n = 0;
@@ -130,7 +144,7 @@ fn run(path: &str, start: usize, out: &str) -> Result<(), String> {
                 }
             }
             b.truncate(n);
-            if tx.send(Ok((b, gz.get_ref().n as f64 / size as f64))).is_err() || n == 0 { return; }
+            if tx.send(Ok((b, gz.done() as f64 / size as f64))).is_err() || n == 0 { return; }
         }
     });
     let mut s = Out { rows: vec![vec![]; 256], last: vec![None; 256], bits: vec![0; 256], ..Default::default() };
@@ -146,6 +160,7 @@ fn run(path: &str, start: usize, out: &str) -> Result<(), String> {
         while o + 6 <= buf.len() { match s.tick(&buf, o) { Some(e) => o = e, None => break } }
         println!("P {:.3}", share);
     }
+    if plain && o < buf.len() { return Err("cut short".to_string()); } // Python reads it then, and says so
     let mut w = BufWriter::with_capacity(4 << 20, File::create(out).map_err(|e| e.to_string())?);
     let mut put = |b: &[u8]| w.write_all(b).map_err(|e| e.to_string());
     put(b"SKRR1")?;

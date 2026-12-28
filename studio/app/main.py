@@ -56,7 +56,8 @@ import passinfo
 import eventrules
 import overlay_tab                     # before QApplication: Qt's web view needs that
 
-VERSION = '2026.12.28.2'
+VERSION = '2026.12.28.3'
+DISCORD = 'https://discord.gg/Q69mSPDjBm'      # never expires; do not delete this invite in Discord: it is in every exe
 CORNERS = os.path.join(DATA, 'corners.json')
 CAMFILE = os.path.join(DATA, 'cameras.json')
 SETTINGS = os.path.join(DATA, 'settings.json')
@@ -382,6 +383,10 @@ class Main(QMainWindow):
         rb.setToolTip('Open the folder of the event rules files: copy Standard.py, change it, and pick it here')
         rb.clicked.connect(lambda: os.startfile(self.erules.path))
         top.addWidget(rb)
+        hb = QPushButton('Help / Discord')
+        hb.setToolTip('Questions, bugs and new versions: opens the SKR Discord in your browser')
+        hb.clicked.connect(lambda: os.startfile(DISCORD))
+        top.addWidget(hb)
         self.setAcceptDrops(True)
         self.setup_rules()
         chips.addStretch(1)
@@ -589,7 +594,7 @@ class Main(QMainWindow):
     def show_update(self, got, said):
         self.say(said)
         if got:
-            self.update_lbl.setText('<b>SKR Studio %s is out.</b> You have %s. &nbsp; <a style="color:#8ec5ff" href="%s">See what is new and download it</a>' % (got[0], VERSION, got[1]))
+            self.update_lbl.setText('<b>SKR Studio %s is out.</b> You have %s. &nbsp; <a style="color:#8ec5ff" href="%s">See what is new and download it</a> &nbsp; <a style="color:#8ec5ff" href="%s">Ask on Discord</a>' % (got[0], VERSION, got[1], DISCORD))
             self.update_bar.show()
 
     def say(self, s):

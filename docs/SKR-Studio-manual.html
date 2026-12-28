@@ -26,7 +26,7 @@ dialog{border:0;padding:0;background:transparent;max-width:98vw;max-height:98vh}
 @media(max-width:900px){.page{display:block}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}main{padding:26px 18px 70px}h1{font-size:29px}td:first-child{white-space:normal}}
 @media print{nav{display:none}.page{display:block}figure,table{break-inside:avoid}}
 </style></head><body><div class="page">
-<nav><b>SKR Studio</b><small>Manual for version 2026.12.28.2</small>
+<nav><b>SKR Studio</b><small>Manual for version 2026.12.28.3</small>
 <p>Make a video</p><a href="#need">What you need</a><a href="#obs">Set up OBS, once</a><a href="#s1">1. Open a replay</a><a href="#s2">2. Check the track map</a><a href="#s3">3. Look at the events</a><a href="#s4">4. Choose the clips</a><a href="#s5">5. Check the overlay</a><a href="#s6">6. Load the replay in rF2</a><a href="#s7">7. Play and record</a>
 <p>More</p><a href="#ai">Clips written by an AI</a><a href="#kinds">What the events mean</a><a href="#tabs">The other tabs</a><a href="#trouble">When something is wrong</a></nav>
 <main>
@@ -42,7 +42,8 @@ dialog{border:0;padding:0;background:transparent;max-width:98vw;max-height:98vh}
 <li>SKR Studio on the same PC. Start it with <code>SkrStudio.exe</code>.</li>
 <li>OBS Studio, if you want to record. You can plan and watch a video without it.</li></ul>
 <p>When Studio starts, it looks on GitHub for a newer version. If there is one, a blue line with a link appears at the top. Nothing is downloaded by itself.</p>
-<p>rF2 does not have to run while you choose the clips. Studio never changes your replays unless you press Delete or Split.</p>
+<p>rF2 does not have to run while you choose the clips. Studio never changes your replays unless you press Delete or Compress.</p>
+<p>If rF2 saves your replays without compression, choose one in the Replays tab and press <span class="btn">Compress…</span>. The file gets smaller, nothing in it is lost, and rF2 plays it as before.</p>
 
 <h2 id="obs">Set up OBS, once</h2><ol>
 <li>In OBS, add a <b>Game Capture</b> source for rF2.</li>
