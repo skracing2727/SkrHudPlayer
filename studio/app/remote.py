@@ -37,6 +37,10 @@ OLD_PLAY = {'play video': ('video', 'start'), 'play all': ('list', 'start'), 'pl
 OLD_TABS = {'rules': 'clip picking'}     # tabs by their old name
 
 
+def w_in(w, x):
+    return w is x or w.isAncestorOf(x)
+
+
 class No(Exception):
     """Why a command was not done."""
 
@@ -257,7 +261,7 @@ class Remote(QObject):
         w = self.w
         root, named, n, out = QApplication.activeModalWidget() or w, {}, {}, []
         if root is w:
-            for where, o in (('', w), ('replays.', w.replays), ('overlay.', w.overlay), ('script.', w.script_tab), ('rules.', w.dir_tab), ('style.', w.film_tab)):
+            for where, o in (('', w), ('replays.', w.replays), ('overlay.', w.overlay), ('telemetry.', w.tele), ('script.', w.script_tab), ('rules.', w.dir_tab), ('style.', w.film_tab)):
                 for k, v in vars(o).items():
                     if isinstance(v, QWidget):
                         named.setdefault(id(v), where + k)
@@ -284,6 +288,8 @@ class Remote(QObject):
         if not hit:
             hit = [x for k, x in all_ if word(self.label(x)).lower() == word(name).lower()]
             hit = [x for x in hit if x.isVisible()] or hit
+            old = [x for x in hit if not w_in(self.w.tele, x)]
+            hit = old if len(old) == 1 else hit        # the Telemetry tab has buttons of the same name: a name alone means the one there was before
         if not hit:
             raise No('no control "%s": see `controls`' % name)
         if len(hit) > 1:

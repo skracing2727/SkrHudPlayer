@@ -1,0 +1,8 @@
+# Builds
+build/
+tools/harness/
+*.skrtel
+
+# Studio 397's proprietary SDK headers: never commit, wherever they are put
+InternalsPlugin.hpp
+PluginObjects.hpp

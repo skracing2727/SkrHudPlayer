@@ -604,7 +604,7 @@ def events(race):
         prev = order
 
     import moments                          # spins, close rejoins, places won in the pits; passes that were none go
-    out = moments.add(race, out, name, lambda c: ros[c].get('carClass', ''))
+    out = moments.add(race, out, name, lambda c: ((race.get('results') or {}).get(c) or {}).get('group') or ros[c].get('carClass', ''))      # the class it raced in; carClass is the model
     out.sort(key=lambda e: e['t'])
     # Single-car contact records: another car within NEAR m at that moment
     # (positions snapshotted with the record) = hit it, else the wall.

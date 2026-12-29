@@ -69,7 +69,7 @@ def default_layout():
              map=_el('map', 'Track map', 1540, 40, 340, 420, 18, 1, line=7, dot=11, label='pos', sect=True, yellow=True, pit='file'))
     kinds = {k: on for k, _, on in EVENTS}
     e.update(card=_el('card', 'Car on camera', 680, 790, 720, 132, 22, 7, speed=True, gear=True, pedals=True, drs=True, tyre=True, circ=True, dmg=True, dmgp=True),
-             timeline=_el('timeline', 'Event timeline', 50, 938, 1820, 116, 17, 8, laps=5, labels=True, future=False, focus=False, kinds=dict(kinds)),
+             timeline=_el('timeline', 'Event timeline', 50, 938, 1820, 116, 17, 8, laps=5, labels=True, names='tla', future=False, focus=False, kinds=dict(kinds)),
              flag=_el('flag', 'Yellow flag', 760, 50, 400, 54, 28, 9, text='YELLOW FLAG', sector=True),
              log=_el('log', 'Event log', 1440, 560, 430, 210, 18, 10, rows=6, focus=False, kinds=dict(kinds, **{'pass': True})))
     e['comment'] = _el('comment', 'Comment bar', 680, 690, 720, 84, 28, 11, before=2, hold=5, after=8, only=False, focus=False,
@@ -1462,6 +1462,7 @@ class OverlayTab(QWidget):
             else:
                 line('Laps shown', num(o, 'laps', 1, 60))
                 line('', tick(o, 'labels', 'Labels'))
+                line('Cars in the labels', combo(o, 'names', (('tla', 'Three letters'), ('num', 'Car number'))))
                 line('', tick(o, 'future', 'Show what is still to come'))
             line('', tick(o, 'focus', 'Only the car on camera'))
             line('', note('Events you marked wrong never show. Kinds still unconfirmed (rear wheels) show only once you marked them right on the Events tab.'))
@@ -1660,6 +1661,10 @@ class OverlayTab(QWidget):
             self.data.cls, self.data.grp = book['cls'], book.get('grp', {})
             self.marked_now()
             self.push()
+            self.cars_changed()
+
+    def cars_changed(self):
+        """Numbers, letters or colours were changed in Cars. main.py puts its own in place: the Telemetry tab shows them too."""
 
     def stop_words(self, car, s):
         """What was done at a pit stop, as the comment bar says it."""

@@ -2,6 +2,7 @@
 player/build/SkrHudPlayer/
 player/dist/
 recorder/build/
+telemetry-plugin/build/
 *.obj
 *.exp
 *.lib
@@ -12,8 +13,8 @@ __pycache__/
 *.pyc
 
 # Studio 397's proprietary SDK headers: never commit (see README.md)
-sdk/InternalsPlugin.hpp
-sdk/PluginObjects.hpp
+InternalsPlugin.hpp
+PluginObjects.hpp
 
 # Logos: no permission to publish them
 *_logo.*
@@ -26,6 +27,7 @@ profiles/
 logo/
 Exports/
 *.skrrec
+*.skrtel
 *.Vcr
 *.cut.json
 

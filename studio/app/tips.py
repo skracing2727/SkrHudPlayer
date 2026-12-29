@@ -17,6 +17,7 @@ TABS = {
     'Clip picking': 'Read, change or load the rules that pick the clips in Auto highlights. (How events are found is the Event rules, at the top.)',
     'Filming style': 'How clips are filmed: how long before and after each event, and which camera.',
     'Overlay': 'What viewers see on top of the race in OBS: the timing, the map and the cards. With a live preview.',
+    'Telemetry': 'Graphs of speed, pedals and everything else your telemetry files have, as a second overlay for OBS.',
     'Log': 'What Studio has done, line by line.',
 }
 COLUMNS = {

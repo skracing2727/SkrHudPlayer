@@ -1,4 +1,4 @@
-# SKR Studio 2026.12.28.3 (in testing)
+# SKR Studio 2026.12.29.3 (in testing)
 
 The successor to SkrHudPlayer, built step by step from parts that have been
 checked against rF2 itself. A Qt window that reads an rF2 replay (.Vcr)
@@ -19,7 +19,8 @@ Questions, bugs or news: [join the SKR Discord](https://discord.gg/Q69mSPDjBm).
   rules that find them are a Python file you can change.
   Per-event clip start/end and camera, duplicates, hide, verdict buttons.
 - **Cameras**: test which rF2 views work for each car and track.
-- **Corners**: corner names per track, by clicking the map or pasting a list.
+- **Corners**: corner names per track. They come from CrewChief by themselves if it is
+  installed; or click the map, or paste a list.
 - **Auto highlights**: rules choose the clips. *Standard* goes by weights per
   event type, *Everyone* gives each driver a fair share of the screen. Rules
   are small Python programs you can change or have an AI change. Load only
@@ -37,6 +38,12 @@ Questions, bugs or news: [join the SKR Discord](https://discord.gg/Q69mSPDjBm).
   tower's columns, and save as many layouts as you like. Add the page in OBS
   as a Browser source, in the size chosen on the tab (720p to 4K).
   Comment cards, a radar and your own logos too (none are included).
+- **Telemetry** (OBS): an overlay of its own at http://127.0.0.1:8765/telemetry, with graphs
+  of the channels you choose over the distance round the lap or over time, and a line for
+  the time gained or lost. Compare a car with another lap, another car, or the car it is
+  battling, which changes by itself. Speed, gear, pedals, steering and revs come from the
+  replay, for every car. Tyre temperatures, suspension and the rest come from a telemetry
+  file of your own car: a `.skrtel` from the plugin in `telemetry-plugin/`, or a MoTeC `.ld`.
 - **Play video** plays the whole reel in rF2. **Play and record** also starts and
   stops the recording in OBS by itself (OBS's WebSocket server, port 4455, no
   password).

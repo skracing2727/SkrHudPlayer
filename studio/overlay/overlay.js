@@ -157,7 +157,7 @@ function drawTimeline(b, e) {
     const px = X(p), [col, name] = EV[x.kind];
     parts.push(`<circle cx="${px}" cy="${y}" r="7" fill="${col}" stroke="#111" stroke-width="2"/>`);
     if (!o.labels) continue;
-    const pass = x.kind === 'pass', nm = id => pass ? carInfo(id, x.t).tla : who(id, x.t);      // passes: names, several cars may share a number
+    const pass = x.kind === 'pass', nm = id => o.names === 'num' ? who(id, x.t) : carInfo(id, x.t).tla;      // a car without a number: its letters
     const txt = name + ' ' + nm(x.car) + (x.other != null ? (pass ? ' > ' : ' / ') + nm(x.other) : ''), w = txt.length * e.fs * .56 + 14;
     const left = Math.max(2, Math.min(e.w - w - 2, px - w / 2)), r = ends.findIndex((v, i) => i < rows && v < left - 4);
     if (r < 0) continue;                                 // no room: the dot stays

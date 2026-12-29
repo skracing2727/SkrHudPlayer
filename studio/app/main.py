@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (QApplication, QProgressBar, QSlider, QSplitter, Q
                                QAbstractButton, QAbstractItemView)
 
 import comments
+import crewchief
+import replayfiles
 import directing
 import drivers
 import findrf2
@@ -55,8 +57,9 @@ import recording
 import passinfo
 import eventrules
 import overlay_tab                     # before QApplication: Qt's web view needs that
+import telemetry_tab
 
-VERSION = '2026.12.28.3'
+VERSION = '2026.12.29.3'
 DISCORD = 'https://discord.gg/Q69mSPDjBm'      # never expires; do not delete this invite in Discord: it is in every exe
 CORNERS = os.path.join(DATA, 'corners.json')
 CAMFILE = os.path.join(DATA, 'cameras.json')
@@ -456,6 +459,12 @@ class Main(QMainWindow):
         self.overlay.cut_scene = lambda: (self.loop or {}).get('scene')      # a script's cut may set the overlay's scene
         self.overlay.clip_running = lambda: bool(self.loop)       # also a clip without comment cards (the first lap)
         self.tabs.addTab(self.overlay, 'Overlay')
+        self.tele = telemetry_tab.TelemetryTab(self.overlay, DATA, load_settings, save_settings, self.say)
+        if self.tele.T:
+            QApplication.instance().aboutToQuit.connect(self.tele.T.stop)
+        self.tele.corners = lambda: getattr(self, 'corners', None) or []
+        self.overlay.cars_changed = self.tele.cars_changed
+        self.tabs.addTab(self.tele, 'Telemetry')
         self.build_video_row()
         self.quali_tab = quali_tab.QualiTab(self)
         self.tabs.addTab(self.quali_tab, 'Best laps')
@@ -690,6 +699,7 @@ class Main(QMainWindow):
         self.loading(.95, 'Getting the overlay ready: timing, comments, pit stops')
         self.overlay.set_race(race, self.events, self.tmap, lambda e: (self.verdicts.get(_key(e)) or {}).get('verdict'),
                               words=self.all_words, corner=lambda e: self.corner_at(e.get('dist')) if self.use_corners.isChecked() else '', key=_key)
+        self.tele.set_race(race, self.events)
         self.script_tab.race_opened()        # after the overlay has this race: a script is checked with its car numbers
         name = os.path.splitext(os.path.basename(race['path']))[0]
         remember_length(name, race['length'])
@@ -2499,13 +2509,14 @@ Main.cam_use_changed, Main.try_view, Main.view_for = _cam_use_changed, _try_view
 class TrackMapView(QWidget):
     """The track from its AI path; corners as numbered dots. Click the
     track to add a corner there (number and name asked); drag a dot along the
-    track to move it, e.g. onto the apex (user 2026-12-18)."""
+    track to move it, e.g. onto the apex (user 2026-12-18); right-click it to rename or remove it."""
     picked = Signal(float)
     moved = Signal(int, float)          # corner index, its new distance
+    changed = Signal(int, str)          # corner index, 'rename' or 'remove'
 
     def __init__(self):
         super().__init__()
-        self.m, self.corners, self.hover, self.drag = None, [], None, None
+        self.m, self.corners, self.hover, self.drag, self.over = None, [], None, None, None
         self.rot, self.mirror = 0.0, False     # degrees, and left-right flip
         self.setMinimumSize(420, 420)
         self.setMouseTracking(True)
@@ -2602,7 +2613,8 @@ class TrackMapView(QWidget):
             q = pts[i]
             qp.setPen(Qt.NoPen)
             qp.setBrush(QBrush(QColor('#f6c343')))
-            qp.drawEllipse(q, 5, 5)
+            big = 8 if n - 1 in (self.over, self.drag) else 5          # the one under the mouse
+            qp.drawEllipse(q, big, big)
             qp.setPen(QColor('#e6e8ec'))
             qp.drawText(q + QPointF(8, -6), name)
         if self.hover is not None:
@@ -2612,6 +2624,17 @@ class TrackMapView(QWidget):
             qp.drawEllipse(q, 8, 8)
             qp.setPen(QColor('#ffffff'))
             qp.drawText(q + QPointF(10, 16), '%.0f m' % dist[self.hover])
+        self._legend(qp)
+
+    def _legend(self, qp):
+        """What the dots are and what can be done with them, on the map itself."""
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(QBrush(QColor('#f6c343')))
+        qp.drawEllipse(QPointF(18, 20), 5, 5)
+        for i, (text, colour) in enumerate((('= the apex of a corner', '#ffffff'), ('Move: drag the dot along the track', '#c3c9d4'), ('Add: click the track', '#c3c9d4'),
+                                            ('Rename or remove: right-click the dot', '#c3c9d4'))):
+            qp.setPen(QColor(colour))
+            qp.drawText(QPointF(30 if i == 0 else 13, 25 + 19 * i), text)
 
     def mouseMoveEvent(self, ev):
         if not self.m:
@@ -2623,11 +2646,24 @@ class TrackMapView(QWidget):
             self.hover = i
         else:
             self.hover = self._nearest(ev.position())
-            self.setCursor(Qt.OpenHandCursor if self._corner_hit(ev.position()) is not None else Qt.ArrowCursor)
+            self.over = self._corner_hit(ev.position())
+            self.setCursor(Qt.OpenHandCursor if self.over is not None else Qt.PointingHandCursor if self.hover is not None else Qt.ArrowCursor)
+            self.setToolTip('Drag to move it, right-click to rename or remove it' if self.over is not None else 'Click to add a corner here' if self.hover is not None else '')
         self.update()
 
+    def contextMenuEvent(self, ev):
+        hit = self._corner_hit(QPointF(ev.pos())) if self.m else None
+        if hit is None or self.drag is not None:
+            return
+        menu = QMenu(self)
+        menu.addSection(self.corners[hit][1])
+        what = {menu.addAction('Rename…'): 'rename', menu.addAction('Remove'): 'remove'}
+        got = menu.exec(ev.globalPos())
+        if got in what:
+            self.changed.emit(hit, what[got])
+
     def mousePressEvent(self, ev):
-        if not self.m:
+        if not self.m or ev.button() != Qt.LeftButton:
             return
         hit = self._corner_hit(ev.position())
         if hit is not None:                     # a dot: drag it
@@ -2743,8 +2779,8 @@ def _build_corners_tab(self):
     mc.addWidget(ok)
     self.map_check.hide()
     v.addWidget(self.map_check)
-    v.addWidget(QLabel('Paste one corner per line: the distance along the lap in metres of the corner\'s APEX, '
-                       'then its name (e.g. "1450 The Cutting"). Order does not matter. Saved per track.'))
+    v.addWidget(QLabel('Each corner is one yellow dot on the map and one line in the list: how many metres from the start line its apex is, then its name '
+                       '(e.g. "1450 The Cutting").'))
     self.corner_text = QPlainTextEdit()
     self.corner_text.setPlaceholderText('0 Pit Straight\n170 Hell Corner\n...')
     self.corner_text.setStyleSheet('font-family: Consolas; font-size: 10pt;')
@@ -2752,6 +2788,7 @@ def _build_corners_tab(self):
     self.track_view = TrackMapView()
     self.track_view.picked.connect(self.add_corner_at)
     self.track_view.moved.connect(self.move_corner)
+    self.track_view.changed.connect(self.change_corner)
     left = QVBoxLayout()
     tb = QHBoxLayout()
     tb.addWidget(QLabel('Rotate'))
@@ -2781,8 +2818,7 @@ def _build_corners_tab(self):
     sp.splitterMoved.connect(lambda *_: save_settings(corner_split=sp.sizes()))
     mid.addWidget(sp)
     v.addLayout(mid, 1)
-    v.addWidget(QLabel('Click the track on the map to add a corner there (you type its number and name), drag a yellow dot along the track to move it onto the apex, '
-                       'or paste lines on the right and press Save. An event gets the name of the nearest corner.'))
+    v.addWidget(QLabel('Changes on the map are saved at once. After changing or pasting lines in the list, press Save corners. An event gets the name of the nearest corner.'))
     row = QHBoxLayout()
     self.use_corners = QCheckBox('Use corner names in events')
     self.use_corners.setChecked(bool(load_settings().get('use_corners', True)))
@@ -2791,6 +2827,10 @@ def _build_corners_tab(self):
     ab.setToolTip('Copies a request for this track\'s corner list to paste into any AI; paste its answer on the right and Save')
     ab.clicked.connect(self.copy_ai_prompt)
     row.addWidget(ab)
+    cb = QPushButton('From CrewChief')
+    cb.setToolTip('Takes the corner names of this track from CrewChief, when it is installed on this PC. Asks before it replaces yours.')
+    cb.clicked.connect(self.from_crewchief)
+    row.addWidget(cb)
     sb = QPushButton('Save corners')
     sb.clicked.connect(self.save_corners)
     self.corner_info = QLabel('')
@@ -2807,8 +2847,40 @@ def _corner_db(self):
     return d if isinstance(d, dict) else {}
 
 
+def _crewchief(self):
+    """CrewChief's corners for the open track, checked against its bends (core/crewchief.py)."""
+    name = os.path.splitext(os.path.basename(self.race['path']))[0]
+    cut = replayfiles.SESSION_IN_NAME.search(name)
+    return crewchief.find([self.race['track'], name[:cut.start()] if cut else name], self.tmap)
+
+
+def _from_crewchief(self):
+    """The button: CrewChief's corners in place of the ones there now."""
+    if not self.race:
+        return self.corner_info.setText('Open a replay first.')
+    got = self.crewchief()
+    if got.get('why'):
+        return self.corner_info.setText(got['why'][:1].upper() + got['why'][1:] + '.')
+    if self.corner_text.toPlainText().strip() and QMessageBox.question(
+            self, 'Corners from CrewChief', 'Replace the %d corners of this track with the %d from CrewChief?' % (len(self.corners), len(got['corners']))) != QMessageBox.Yes:
+        return
+    self.corner_text.setPlainText('\n'.join('%g %s' % c for c in got['corners']))
+    self.save_corners()
+    self.corner_info.setText('%d corners from CrewChief (%s): check them on the map' % (len(got['corners']), got['source']))
+
+
 def _fill_corners(self):
     db = self.corner_db()
+    self.corners_from = ''
+    if self.race['track'] not in db and self.tmap:             # never had any (a list you emptied stays empty)
+        got = self.crewchief()
+        if got.get('corners'):
+            db[self.race['track']] = [list(c) for c in got['corners']]
+            write_json(CORNERS, db, ensure_ascii=False, indent=1)
+            self.corners_from = got['source']
+            self.say('corners for %s: %d from CrewChief (its "%s"%s)' % (self.race['track'], len(got['corners']), got['source'], '' if got['exact'] else ', a version of the same track'))
+        else:
+            self.say('corners for %s: none yet. %s' % (self.race['track'], got['why'][:1].upper() + got['why'][1:]))
     lst = db.get(self.race['track'], [])
     m = self.tmap
     self.corner_lbl.setText('Track: %s   ·   lap %s m (from the AI path)%s' % (
@@ -2816,7 +2888,7 @@ def _fill_corners(self):
         '' if m else '   ·   NO AI PATH FOUND: lap distances cannot be worked out'))
     self.corner_text.setPlainText('\n'.join('%g %s' % (d, n) for d, n in lst))
     self.corners = lst
-    self.corner_info.setText('%d corners' % len(lst))
+    self.corner_info.setText('%d corners%s' % (len(lst), ' from CrewChief: check them on the map' if self.corners_from else ''))
     mv = (load_settings().get('map_view') or {}).get(self.race['track'], {})
     self.track_view.rot, self.track_view.mirror = mv.get('rot', 0.0), mv.get('mirror', False)
     self.rot_slider.blockSignals(True)
@@ -2846,6 +2918,7 @@ def _save_corners(self):
     self.track_view.set(self.tmap, lst)
     self.fill()
     self.overlay.marked()
+    self.tele.look()
 
 
 def _save_map_view(self):
@@ -2910,6 +2983,9 @@ def _copy_ai_prompt(self):
     self.corner_info.setText('prompt copied: paste the answer on the right, then Save')
 
 
+Main.crewchief, Main.from_crewchief = _crewchief, _from_crewchief
+
+
 def _add_corner_at(self, d):
     n = len(_parse_corners(self.corner_text.toPlainText())) + 1
     name, ok = QInputDialog.getText(self, 'Corner at %.0f m' % d, 'Number and name (e.g. "2 Hell Corner"):', text='%d ' % n)
@@ -2933,6 +3009,29 @@ def _move_corner(self, n, d):
     lst[i] = (d, lst[i][1])
     self.corner_text.setPlainText('\n'.join(['%g %s' % x for x in sorted(lst)] + _corner_rest(text)))
     self.save_corners()
+
+
+def _change_corner(self, n, what):
+    """Right-click on a dot: another name for its corner, or away with it."""
+    text = self.corner_text.toPlainText()
+    lst, old = _parse_corners(text), getattr(self, 'corners', None) or []
+    i = next((i for i, x in enumerate(lst) if abs(x[0] - old[n][0]) < .01 and x[1] == old[n][1]), None) if 0 <= n < len(old) else None
+    if i is None:
+        return self.corner_info.setText('Not changed: this corner was changed in the list. Press Save corners first.')
+    if what == 'rename':
+        name, ok = QInputDialog.getText(self, 'Corner at %.0f m' % lst[i][0], 'Number and name (e.g. "2 Hell Corner"):', text=lst[i][1])
+        if not ok or not name.strip():
+            return
+        lst[i] = (lst[i][0], name.strip())
+    else:
+        gone = lst.pop(i)
+    self.corner_text.setPlainText('\n'.join(['%g %s' % x for x in lst] + _corner_rest(text)))
+    self.save_corners()
+    if what == 'remove':
+        self.corner_info.setText('removed: %g %s' % gone)
+
+
+Main.change_corner = _change_corner
 
 
 def _corner_at(self, d):
@@ -3725,7 +3824,7 @@ WHAT = (('video', 'Video (ticked events)', 'The events ticked in the Reel column
         ('event', 'Open event, looped', 'The event that is open in the Events list, again and again.'),
         ('rf2', 'rF2 only (no cameras)', 'Lets the replay in rF2 run on from where it is. Studio chooses no cameras and no clips.'))
 FROM = (('start', 'the start'), ('here', 'the open event'), ('stopped', 'where it stopped'))
-VIDEO_TABS = ('Auto highlights', 'Scripted highlights', 'Overlay')      # on these, Play means the video
+VIDEO_TABS = ('Auto highlights', 'Scripted highlights', 'Overlay', 'Telemetry')      # on these, Play means the video
 GO_STYLE = {False: 'QPushButton { font-weight:bold; padding:7px 22px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#6b7280; }',
             True: 'QPushButton { font-weight:bold; padding:7px 22px; background:#ff6b6b; color:#10141a; }'}
 NOW_STYLE = {'play': 'color:#f6c343; font-weight:600;', 'no': 'color:#ffa94d;', 'hint': 'color:#9aa3b2;', 'good': 'color:#4bd07a; font-weight:600;'}
@@ -3997,7 +4096,7 @@ def _transport_go(self):
 
 def _play_video(self, start=None):
     self.play_reel('picked', start)
-    if self.reel and self.tabs.tabText(self.tabs.currentIndex()) != 'Auto highlights':      # there the list shows the clip that plays
+    if self.reel and self.tabs.tabText(self.tabs.currentIndex()) not in ('Auto highlights', 'Telemetry'):      # there the list shows the clip that plays; the telemetry shows the race too
         self.tabs.setCurrentWidget(self.overlay)
 
 
@@ -4005,7 +4104,7 @@ def _typing(self):
     """Is the keyboard in a box where Space and Esc are for the text."""
     x = p = QApplication.focusWidget()
     while p is not None and p is not self:
-        if type(p).__name__ == 'QWebEngineView':       # the overlay preview has boxes of its own
+        if isinstance(p, overlay_tab.QWebEngineView):              # the previews of the Overlay and Telemetry tabs have keys of their own
             return True
         p = p.parentWidget()
     return (isinstance(x, (QLineEdit, QAbstractSpinBox)) or (isinstance(x, (QPlainTextEdit, QTextEdit)) and not x.isReadOnly())
@@ -4031,7 +4130,17 @@ def _key_go(self):
 
 def _key_stop(self):
     """Esc ends what Studio plays. A replay that just runs in rF2 is left alone, unless Play is on 'rF2 only'."""
-    if not self.typing() and (self.busy() or self.what_box.currentData() == 'rf2'):
+    x = p = QApplication.focusWidget()
+    while p is not None and not isinstance(p, overlay_tab.QWebEngineView):
+        p = p.parentWidget()
+    if p is not None:                        # in a preview: Esc lets go of the elements picked there
+        self.keys[1].setEnabled(False)
+        try:
+            for kind in (QEvent.KeyPress, QEvent.KeyRelease):
+                QApplication.sendEvent(x, QKeyEvent(kind, Qt.Key_Escape, Qt.NoModifier))
+        finally:
+            self.keys[1].setEnabled(True)
+    elif not self.typing() and (self.busy() or self.what_box.currentData() == 'rf2'):
         self.stop_loop()
 
 
@@ -4058,8 +4167,8 @@ def _ask_map_check(self):
         '1. Is the map the right way round? Rotate it and use Mirror until it looks like the real track.<br>'
         '2. %s<br>'
         '3. Then press the button: Studio does not ask again for this track.' % (
-            track, 'Drag each yellow dot onto the apex of its corner, and add the missing ones by clicking the track.' if n else
-            'There are no corners yet: click the track at each apex to add it (number and name), or press Copy AI prompt and paste the answer on the right.'))
+            track, ('The corner names come from CrewChief. ' if getattr(self, 'corners_from', '') else '') + 'Each yellow dot is the apex of a corner: drag it to the right place, click the track to add a missing one, right-click a dot to rename or remove it.' if n else
+            'There are no corners yet: click the track at each apex to add it (number and name), press From CrewChief if you have that program, or press Copy AI prompt and paste the answer on the right.'))
     self.map_check.show()
     self.tabs.setCurrentWidget(self.corners_page)
 

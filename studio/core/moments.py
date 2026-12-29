@@ -29,6 +29,9 @@ CLEAR = 1.2 * 4.6         # m between the middles of two cars along the track: c
                           # was clear before and the other one is clear after (user, 21 Dec 2026)
 TOW = 30.0, 150.0, 5.0      # m, m/s, s: a car that is put this far away this fast, and then stands this long, was towed to
                           # its garage (28 Dec 2026). A car that jumps because its connection is bad drives on at once
+FIGHT, APART = 1.0, 1.5    # s: a battle begins within the first (as directing.battles and the filming style), and is over beyond the second
+STAY = 3.0                # s: so long another car must be the nearer one, or the rival too far away, before it changes: no flicker in a train of cars
+ROUND_IT = 5.0, 3.0, 2.0  # s before and after a pass or a time side by side in which the other car of it is the rival; and the least between two changes for that
 SPELL = 300.0             # s looked at either side for the end of a time alongside
 
 
@@ -206,6 +209,126 @@ def rejoins(race):
             out.append(dict(t=t, car=c, stop=s, near=sorted(near)))
     race['_rejoins'] = out
     return out
+
+
+def rivals(race, events=()):
+    """{car: [[from, to, the car it is battling], ...]} of a race, for the comparison in the telemetry graphs.
+
+    A battle: the car right in front or right behind, on the same lap and of the same class (if the results file
+    says it), not further than FIGHT s away. s = metres between them round the lap / the speed of the faster one, as TinyPedal's relative_time_gap.
+    Where Studio found a pass or a time side by side the other car of that is the rival (ROUND_IT). No cars in the pit lane, out of the race, or past the flag."""
+    out, w = {}, way(race) if race.get('session') in (None, 'Race') else None
+    if not w:
+        return out
+    raw, ros, dt = race['raw'], race['roster'], .25
+    start, (_, end) = raceread.green(raw), _finish(race)
+    T = np.arange(start, race['length'], dt)
+    lane, gone, tow, classes = pitstops.lane(race), retired(race), towed(race), {}
+    # the class it raced in is only in rF2's results file: carClass is the model of the car (a Ferrari and a Porsche of one class differ)
+    known = {c: x['group'] for c, x in (race.get('results') or {}).items() if x.get('group')}
+    model = {ros[c].get('carClass', ''): g for c, g in known.items() if c in ros}                 # a car that is not in that file: as another of its model,
+    only = next(iter(known.values()), '') if len(set(known.values())) < 2 else ''                 # or the one class there is
+    for c in raw['track']:
+        if c in ros and not ros[c].get('safetyCar') and w(c) is not None and raw['drive'].get(c) is not None and len(raw['drive'][c]) == len(raw['track'][c]):
+            classes.setdefault(known.get(c) or model.get(ros[c].get('carClass', ''), only), []).append(c)
+    deeds = {}
+    for e in sorted((e for e in events if e['kind'] in ('pass', 'side by side') and e.get('other') is not None and e['t'] >= start), key=lambda e: e['t']):
+        for x, y in ((e['car'], e['other']), (e['other'], e['car'])):
+            deeds.setdefault(x, []).append((e['t'], e['t'] - ROUND_IT[0], max(e['t'], e.get('end') or 0) + ROUND_IT[1], y))
+    for cars in classes.values():
+        n = len(cars)
+        W, V = np.full((n, len(T)), np.nan, np.float32), np.zeros((n, len(T)), np.float32)
+        for i, c in enumerate(cars):
+            t, m = w(c)
+            W[i] = np.interp(T, t, m, np.nan, np.nan)
+            V[i] = np.interp(T, t, np.asarray(raw['drive'][c].col(0), float)) / 3.6
+            W[i, T >= min(end.get(c, race['length']), gone.get(c, 1e18))] = np.nan
+            for a, b in list(lane.get(c, ())) + list(tow.get(c, ())):
+                W[i, (T >= a) & (T < b)] = np.nan
+        gap = lambda i, j, k: abs(float(W[i, k] - W[j, k])) / max(float(V[i, k]), float(V[j, k]), 1.0)      # nan: one of them is not racing now
+        order = np.argsort(-np.nan_to_num(W, nan=-1e9), axis=0)
+        place = np.argsort(order, axis=0)
+        for i, c in enumerate(cars):
+            near, who = np.full(len(T), np.inf), np.full(len(T), -1)
+            for d in (-1, 1):
+                p = place[i] + d
+                ok = (p >= 0) & (p < n)
+                j = order[np.clip(p, 0, n - 1), np.arange(len(T))]
+                g = np.abs(W[i] - W[j, np.arange(len(T))]) / np.maximum(np.maximum(V[i], V[j, np.arange(len(T))]), 1)
+                ok &= g < near                         # nan is not
+                near[ok], who[ok] = g[ok], j[ok]
+            rows, now, far, other, since = [], None, None, None, None
+            busy = np.flatnonzero(near <= FIGHT)
+            k = int(busy[0]) if len(busy) else len(T)
+            while k < len(T):
+                if now is None:                        # to where one begins
+                    x = np.searchsorted(busy, k)
+                    if x == len(busy):
+                        break
+                    k = int(busy[x])
+                    now, far, other = int(who[k]), None, None
+                    rows.append([float(T[k]), None, cars[now]])
+                    k += 1
+                    continue
+                g = gap(i, now, k)
+                far = (k if far is None else far) if g > APART else None
+                if near[k] <= FIGHT and who[k] != now:
+                    if other != who[k]:
+                        other, since = who[k], k
+                else:
+                    other = None
+                if other is not None and (g != g or (k - since) * dt >= STAY):
+                    rows[-1][1] = float(T[k])
+                    now, far, other = int(other), None, None
+                    rows.append([float(T[k]), None, cars[now]])
+                elif g != g or far is not None and (k - far) * dt >= STAY:
+                    rows[-1][1] = float(T[k])
+                    now = None
+                    continue
+                k += 1
+            if rows and rows[-1][1] is None:
+                rows[-1][1] = float(T[-1])
+            rows = _with_events(rows, [e for e in deeds.get(c, ()) if e[3] in cars], start)
+            if rows:
+                out[c] = rows
+    return out
+
+
+def _with_events(rows, deeds, start):
+    """The rows of one car with the passes and times side by side in them: in a train of cars the nearest one is not always
+    the one it is fighting. deeds: [(moment, from, to, the other car)] by moment."""
+    spans = []
+    for t, a, b, d in deeds:
+        a = max(a, start)
+        if spans and a < spans[-1][1]:                 # two at once: from halfway between them
+            if spans[-1][2] == d:
+                spans[-1][1], spans[-1][3] = max(b, spans[-1][1]), t
+                continue
+            a = max(a, (t + spans[-1][3]) / 2, spans[-1][0] + ROUND_IT[2])
+            if a >= b:
+                continue
+            spans[-1][1] = min(spans[-1][1], a)
+        spans.append([a, b, d, t])
+    out = [[a, b, d] for a, b, d, _ in spans]
+    for a, b, d in rows:                               # what is left of the others
+        for x, y, *_ in spans:
+            if y <= a or x >= b:
+                continue
+            if x > a:
+                out.append([a, x, d])
+            a = max(a, y)
+        if b > a:
+            out.append([a, b, d])
+    out.sort()
+    n = 1
+    while n < len(out):                                # one and the same car: one row
+        if out[n][2] == out[n - 1][2] and out[n][0] - out[n - 1][1] < .01:
+            out[n - 1][1] = out.pop(n)[1]
+        elif out[n][1] - out[n][0] < .5 and out[n - 1][1] == out[n][0]:      # a scrap between two others
+            out[n - 1][1] = out.pop(n)[1]
+        else:
+            n += 1
+    return [[round(a, 3), round(b, 3), d] for a, b, d in out]
 
 
 def swaps(race, group, near=30.0, laps=6):
