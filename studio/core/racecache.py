@@ -15,13 +15,18 @@ import results
 LIMIT = 4 << 30           # bytes kept in all, the longest unused go first
 OFF_AS_RACED = False      # cars off the track: False = by the road edges of the first installed track with this layout
                           # name, as always (the same events as before); True = by the track version the replay names
-CACHE_VERSION = 2         # what is kept and how: a change here reads every race again
+CACHE_VERSION = 3         # what is kept and how: a change here reads every race again. 3: the cars of each slot, with their times (drivers.cars)
 HERE = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIR = os.path.join(HERE, 'work', 'racecache')
+# One file per replay, named after its path: first the key (_key), then (race as raceread.read() gave it, the off track
+# list, the key of that list). NOT in it: the map, the results file, the corrected running order, the cars of a replay
+# that Studio made (hotlaps.made_cars), the events. They are made again each time, so a change in moments.py or the event rules needs no new reading.
+# load() is called from the loading thread (app/main.py, Loader), ready() from the Replays tab.
 
 
 def _code(*names):
-    """Changes when the code does. A built exe has no .py files: then the exe's own date."""
+    """Changes when the code does, also when only a comment did. A built exe has no .py files: then the exe's own date,
+    so every new build reads every race again."""
     h, here = hashlib.sha1(), os.path.dirname(os.path.abspath(__file__))
     for n in names:
         try:
@@ -33,10 +38,12 @@ def _code(*names):
 
 
 def _file(path):
+    """The cache file of this replay."""
     return os.path.join(DIR, hashlib.sha1(os.path.abspath(path).lower().encode('utf-8', 'replace')).hexdigest() + '.pkl')
 
 
 def _save(p, key, what):
+    """Writes the file p, then removes the files that were not used for the longest time until LIMIT is kept. Never raises."""
     try:
         os.makedirs(DIR, exist_ok=True)
         with open(p + '.part', 'wb') as f:
@@ -59,6 +66,8 @@ def _save(p, key, what):
 
 
 def _key(path):
+    """What must be the same for the kept race to be used: the replay's size and date, the code that reads it, the
+    form of the file, and the fast reader."""
     st = os.stat(path)
     return st.st_size, st.st_mtime_ns, _code('raceread.py', 'vcrdecode.py', 'drivers.py'), CACHE_VERSION, _reader()
 
@@ -115,15 +124,24 @@ def load(path, progress=None, ready=None, off_progress=None, map_progress=None, 
         kept = None
     race, off, offkey = kept or (raceread.read(path, progress=progress), None, None)
     race['path'] = path
+    # the kept file goes by the path in small letters: this is the path as it was asked for
     if ready:
         ready()
     fresh = dict(race)                        # what goes in the file: only what came from the replay
+    # before the cars off the track and the pit stops: when a session ends depends on it (raceread.flag)
+    try:
+        import replayfiles
+        i = replayfiles.info(path)                            # from the replay's own header
+        race['session'], race['begin'] = i['type'], i['end'] - i['length']      # 'Race', 'Qualifying' ...; the ET of its first moment
+    except Exception:
+        race['session'] = race['begin'] = None
     step('map')
     race['tmap'] = raceread.track_map(race, map_progress)
     if race.get('cut'):                       # shown in the Log with the map's line
         race['map_note'] = 'The replay file is not complete: it is shown as far as it goes. ' + (race.get('map_note') or '')
     road = (_first_map(race, map_progress) or {}).get('road')
-    now = hashlib.sha1(repr(road).encode()).hexdigest() + _code('offtrack.py', 'pitstops.py') + repr((offtrack.MIN_T, offtrack.JOIN))      # numbers the event rules may change
+    # the key of the off track list: the road, the code that finds it, and the numbers of the rules it is made with
+    now = hashlib.sha1(repr(road).encode()).hexdigest() + _code('offtrack.py', 'pitstops.py') + repr((offtrack.MIN_T, offtrack.JOIN, offtrack.GARAGE, offtrack.OUT_KMH))      # numbers the event rules may change
     if off is None or offkey != now:
         step('off')
         off, kept = offtrack.find(race, dict(road=road), off_progress), None
@@ -134,11 +152,8 @@ def load(path, progress=None, ready=None, off_progress=None, map_progress=None, 
     if not kept:
         step('save')
         _save(p, key, (fresh, off, now))
-    try:
-        import replayfiles
-        race['session'] = replayfiles.info(path)['type']      # 'Race', 'Qualifying' ...: from the replay's own header
-    except Exception:
-        race['session'] = None
     moments.order(race)                       # after saving: the file keeps what the replay says
+    import hotlaps                            # not at the top: only for this, and it brings a lot with it
+    hotlaps.made_cars(race)                   # after saving too: what is known of a replay that Studio made is not in the replay
     return race
 

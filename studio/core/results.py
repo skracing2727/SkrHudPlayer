@@ -5,7 +5,11 @@ Also the names of the tyre types.
 
 The right file is the one whose lap times of day (et) are the replay's own line
 crossings, driver by driver, not the one with the nearest date or name. Not
-used from it: its pit stop count, which misses stops."""
+used from it: its pit stop count, which misses stops.
+
+find() is called by racecache.load() in the loading thread, each time a race
+is opened (not kept in the cache: the file can come later). Out: race['results']
+and race['results_file']."""
 import os
 import re
 import drivers
@@ -15,11 +19,15 @@ NEED = 5             # laps that must agree, to 0.01 s
 
 
 def _tag(s, name):
+    """The text of the first <name>...</name> in s, or ''."""
     m = re.search('<%s>([^<]*)</%s>' % (name, name), s)
     return unescape(m[1]).strip() if m else ''
 
 
 def _drivers(s):
+    """{driver: dict(veh, group, num, ets, tyres)} from the whole text of a results file. ets: the time (s, the replay's
+    clock) at which each lap ended; tyres: {index in the car's list: name}. Two drivers with the same name: only the
+    later one in the file is kept."""
     out = {}
     for b in re.findall(r'<Driver>(.*?)</Driver>', s, re.S):
         num = re.search(r'#\s*(\d+)', _tag(b, 'VehName'))
@@ -31,7 +39,8 @@ def _drivers(s):
 
 
 def find(race):
-    """{slot: dict(group, num, ..)} and the file's path, or ({}, None)."""
+    """{slot: dict(group, num, ..)} and the file's path, or ({}, None). A car the file does not have is not in it,
+    but see _one_class. The folder is UserData\\Log\\Results next to the replay's own Replays folder."""
     folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(race['path']))), 'Log', 'Results')
     try:
         date = os.path.getmtime(race['path'])
@@ -43,6 +52,7 @@ def find(race):
         rows = race['raw']['cross'].get(c, [])
         who = drivers.names(race, c) + [r.get('driver', '')]      # a shared car: the file names whoever drove it last
         mine[c] = who, r.get('vehicle', '').lower(), {round(x[0], 2) for x in rows if x[2] == 0}
+    # the 60 files nearest in date, nearest first (why 60: reason not found); the track's name is near the top of a file
     for _, p in files[:60]:
         try:
             with open(p, encoding='utf-8', errors='replace') as f:
@@ -53,6 +63,7 @@ def find(race):
         except OSError:
             continue
         d, out, same = _drivers(s), {}, 0
+        # same: laps that end at the same time as in the replay, all cars together. Also the car's file must be the same
         for c, (who, veh, ets) in mine.items():
             x = next((d[n] for n in who if n in d and d[n]['veh'] == veh), None)
             if x:

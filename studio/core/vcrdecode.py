@@ -1,10 +1,18 @@
 """Timing straight out of an rFactor 2 .Vcr replay -- no recorder plugin.
 
+WHAT STUDIO USES OF THIS FILE: unpacked, load_head, parse_header (with find_stream) and TICK,
+by raceread.py and fulltrace.py, plus load in the tools. Studio's own reader of the records is
+raceread.py. The timing code here (read_stream, decode and all it needs, Frames, compare) comes
+from the older program SkrHudPlayer and nothing in Studio calls it (searched 30 Dec 2026). It also
+looks for a program vcrfast.exe that Studio does not have; without it the Python code does the work.
+racecache.py makes a checksum of this file: any change here, also in a comment, makes a Studio
+that runs from source read every race again once (the built program goes by its own date).
+
 WHY THIS EXISTS. The HUD's timing comes from a .skrrec, recorded live by the
 rF2SkrRecorder plugin, because nothing in rF2 serves timing while a replay
 plays back. But the replay FILE carries everything rF2 needs to redraw the
-race, and that turns out to include the timing: every car's position at
-roughly 50 Hz, every sector and lap crossing to the millisecond, pit lane
+race, and that turns out to include the timing: every car's position 9 to
+100 times a second (fewer with more cars), every sector and lap crossing to the millisecond, pit lane
 entries and exits, and every few seconds rF2's own running order. This reads
 all of that and rebuilds a recording-shaped dict from it, so a race nobody
 recorded can still get a timing tower.
@@ -15,17 +23,27 @@ STATUS: validated against live recordings of three races -- Silverstone
 replay that has a recording. Races only: the running order is built from
 race distance, which means nothing in practice or qualifying.
 
-THE FORMAT (measured, not documented -- nobody has published it)
+THE FORMAT (measured)
 
-  * gzip. Decompressed: a text-ish header (mod, track, scoring defaults),
+  * gzip, or plain when rF2's "Compress Replay" is 0. Decompressed: a text-ish header (mod, track, scoring defaults),
     then one entry per car: slot id byte, name length byte, name, NUL,
     vehicle class as u16 length + text, a 64-hex hash glued to the .VEH file
     name. The header ends with the replay's last time (f32) and the event
-    stream starts immediately after it.
+    stream starts immediately after it. vcrformat.py has the exact layout.
   * The stream is TICKS: f32 time, u16 event count, then that many events.
   * Every event: id (car slot, or 255 for the session), a 9-bit payload
     length (byte 1, plus bit 0 of byte 2), byte 2 (type bits above the
     length bit), byte 3 (type), byte 4 (sub-tick), then the payload.
+    Written as in the public description: class = byte 3 >> 5, type =
+    (byte 2 & 0x7f) >> 1. "3-6" in comments means class 3, type 6.
+  * The top bit of byte 2 and the low 3 bits of byte 3 are not part of the
+    type: together they are the number of the session, (byte 3 & 7) << 1 |
+    byte 2 >> 7: 1-4 practice, 5-8 qualifying, 9 warm-up, 10-13 race. Equal
+    to the session in the header in all 174 replays looked at (their first
+    MB, 30 Dec 2026), but for a few records of the session before or after
+    at either end. Below, the values are those of a race (5 and 0).
+  * Ticks are NOT in order of time: some are up to 1.5 s earlier than the
+    one before. The records of one car are.
   * Byte 4 is a sub-tick: each 10 is a further 2.5 ms (a quarter of the
     100 Hz tick), each 1 a further 0.2 ms. Ignoring it makes cars jitter by
     up to 7.5 ms -- 0.6 m at speed.
@@ -39,7 +57,10 @@ THE FORMAT (measured, not documented -- nobody has published it)
                   byte2 0x0c               crossing, u8 lap, top 2 bits of the
                                            next byte = line (1 S1, 2 S2, 0 S/F)
     pit lane      len 4, type 0x25,        f32 ET; toggles in/out of the pit
-                  byte2 0x0e               lane (incomplete -- see below)
+                  byte2 0x0e               lane (incomplete -- see below). In 4
+                                           races looked at it came before the
+                                           green and once a car's race was over,
+                                           never at a pit stop
     to garage     len 5, type 0x7d,        u8, f32 lap distance; a car leaving
                   byte2 0x1e               the session (retired, or parked)
     session state id 255, type 0x7d,       u8 n, 3 f32 session best lap and
@@ -51,16 +72,23 @@ THE FORMAT (measured, not documented -- nobody has published it)
     player inputs len 40, type 0x2d,       only the recording PC's own car
                   byte2 0x30
 
-INPUTS (car state, every car, ~50 Hz; matched 2026-11-03 against the
+INPUTS (car state, every car; matched 2026-11-03 against the
 player's own logged pedals at Kyalami: brake p99 error 1.7 %, steering r 0.995)
     bits 0-10  of the payload   steering, 0..2047, centre 512 (+-512 = full lock)
+                                (it is bits 0-9, 1..1023: bit 10 was 0 in all 47
+                                million records of 157 replays, 28 Dec 2026)
     bits 11-16                  throttle, 0..63
     byte 36 & 63                brake, 0..63
 
 KNOWN GAPS
   * Pit lane events: present for most transitions but not all (some
     pre-race exits are missing). Validated only on a race with no pit stops.
-  * Penalties: not located yet.
+    The pit state record (5-2) is the one that comes at pit stops.
+  * Tyre types: not read here. They are in record 2-16, see raceread.py.
+  * The end of a race is not found when rF2 writes a new end time after the
+    finish: _decode takes the last one in the file.
+  * On some races laps are counted wrong (a race of 21 laps gave 19; another
+    "ended" on lap 9 of 34, 1 Dec 2026). Cause not found.
   * Gaps are computed as "how long since the car ahead was exactly here",
     which is the broadcast definition. rF2's live figure is an estimate
     that wobbles about half a second around it through corners.
@@ -82,7 +110,7 @@ import drivers
 F32 = struct.Struct('<f')
 TICK = struct.Struct('<fH')
 XYZ = struct.Struct('<3f')
-INT_MAX = 2147483647
+INT_MAX = 2147483647                     # what rF2 writes as lap limit when there is none
 # The session code rF2 puts in a replay's file name: "<track> R1 25.Vcr".
 SESSION_IN_NAME = re.compile(r'\s+(P\d+|Q\d+|R\d+|WU)\s+\d+(\s.*)?$')
 
@@ -97,7 +125,8 @@ def _part(progress, lo, hi):
 
 
 def unpacked(raw):
-    """An open replay file, to read unpacked. With "Compress Replay" 0 rF2 writes it plain, starting with "//"."""
+    """An open replay file, to read unpacked. With "Compress Replay" 0 rF2 writes it plain, starting with "//".
+    raw: opened 'rb'; it stays the caller's to close, and its tell() is how far the file on disk has been read."""
     gz = raw.read(2) == b'\x1f\x8b'
     raw.seek(0)
     return gzip.GzipFile(fileobj=raw) if gz else raw
@@ -121,8 +150,18 @@ def load(path, progress=None):
 
 
 def parse_header(d):
-    """Roster and setup from the text-ish header. Returns (info, stream start)."""
-    head = d[:min(len(d), 200000)]
+    """Roster and setup from the text-ish header. Returns (info, stream start).
+
+    d: the first bytes of the unpacked replay (load_head) or all of it. info: mod, track (the text of "Layout",
+    '' if there is none), safetyCar (its .veh, lower case), raceLaps and raceMinutes as the rules file has them,
+    roster = {slot: id, driver, vehicle (.veh), carClass (the car's model, not its racing class), safetyCar}.
+    When drivers share a car, or a driver takes another car, the header has an entry for each: the last one stays in the
+    roster, drivers.stints and drivers.cars_in have them all. Stream start: the offset of the first tick in the unpacked bytes.
+    ValueError if no start is found.
+
+    This searches for text that looks like an entry; it was written before the exact layout was known
+    (vcrformat.parse_header goes from field to field)."""
+    head = d[:min(len(d), 200000)]          # the longest header seen has 73,110 bytes (24 h race, 332 stints)
     info = {'mod': '', 'track': '', 'safetyCar': '', 'raceLaps': None,
             'raceMinutes': None, 'roster': {}}
     m = re.search(rb'Mod Name = ([^\r\n\x00]+)', head)
@@ -144,7 +183,7 @@ def parse_header(d):
     # .VEH file name.
     # Names, classes and car files may have any letter (accents: one byte in
     # Windows' own alphabet, two or more as UTF-8), only no control bytes.
-    last_end = 0
+    last_end = 0                      # where the last car file name ends: the ticks begin somewhere after it
     vehs = list(re.finditer(rb'[0-9a-f]{64}([\x20-\x7e\x80-\xff]{1,200}?\.[Vv][Ee][Hh])', head))
     for exact in (True, False):       # False: a header laid out another way, the nearest entry before the car file
         for m in vehs:
@@ -170,7 +209,10 @@ def parse_header(d):
 
 def _entry(head, end, exact):
     """(slot, driver, class) of the entry that ends at `end`, where its hash begins; None if there is none.
-    Not exact: the last "slot, len, name, NUL, u16 len, class" in the 260 bytes before it."""
+    Not exact: the last "slot, len, name, NUL, u16 len, class" in the 260 bytes before it.
+    z: a zero byte that may be the one after the name; o: where that name would begin; cl, cls: the class text;
+    e: the end of the class. Exact: a version text and the length of the hash (64, as u16) must fill the gap
+    up to `end` completely. Where 260 and the longest name of 63 come from: reason not found."""
     lo = max(0, end - 260)
     best = None
     for z in range(lo + 3, end):
@@ -196,13 +238,22 @@ def _entry(head, end, exact):
 
 
 def _text(b):
-    """Bytes of the header as text: UTF-8 when they are that, else Windows' western alphabet (drivers.header_text)."""
+    """Bytes of the header as text: UTF-8 when they are that, else latin-1 (drivers.header_text)."""
     return drivers.header_text(b)
 
 
 def _plausible(d, o, ids, ticks=40):
-    """ids None: any slot will do; then more ticks must fit, and their times must not jump."""
-    last = None
+    """Do `ticks` ticks in a row fit from offset o? ids: the slots that may occur, with 255.
+    ids None: any slot will do; then more ticks must fit, and their times must not jump.
+    A time may be up to 2 s before the last one: ticks are not in exact order (up to 1.5 s seen).
+    The picture a later piece of a split replay begins with (picture()) may hold any slot and any number of events: it has
+    number 103, which is in no driver list, and in a large field more than 400 events (24 h race, part 2: 688).
+    raceread._before sees to it that what is old in it does not count as new.
+    Where 40 ticks and 400 events come from: reason not found."""
+    last, pic = None, picture(d, o)
+    if pic:
+        last, evs, o = pic
+        ids = ids and ids | {e[0] for e in evs}
     for _ in range(ticks if ids is not None else 4 * ticks):
         if o + 6 > len(d):
             return False
@@ -220,8 +271,39 @@ def _plausible(d, o, ids, ticks=40):
     return True
 
 
+def picture(d, o):
+    """The picture at the start of a piece that vcrsplit (or ghostvcr) made: (time, [(slot, b2, b3, payload)], offset of the
+    tick after it), or None when the tick at o is no such picture. b2, b3: as raceread._small gets them.
+    It is known by how it is made, not by how much is in it: the newest record of every kind, so no kind is there twice, with
+    the time of the tick that follows, the same to the bit. None of the 171 replays by rF2 itself that were looked at begins
+    with the same time twice (30 Dec 2026)."""
+    if o + 6 > len(d):
+        return None
+    at = o
+    t, n = TICK.unpack_from(d, o)
+    if not -1 <= t <= 1e6 or n == 0:
+        return None
+    o += 6
+    evs, kinds = [], set()
+    for _ in range(n):
+        if o + 5 > len(d):
+            return None
+        b2, b3 = d[o + 2] & 0x7F, (d[o + 3] & 0xF8) | 5
+        typ, p = b2 >> 1, o + 5
+        # the kind as vcrsplit._ticks has it: all gears of a car are one
+        kind = (d[o], 'car') if b3 >> 5 == 0 and 7 <= typ <= 16 else (d[o], b3 >> 5, typ)
+        if kind in kinds:
+            return None
+        kinds.add(kind)
+        o = p + (d[o + 1] | ((b2 & 1) << 8))
+        evs.append((kind[0], b2, b3, bytes(d[p:o])))
+    return (t, evs, o) if o + 6 <= len(d) and d[o:o + 4] == d[at:at + 4] else None
+
+
 def find_stream(d, after, ids):
-    """First offset after the roster where the tick stream parses cleanly."""
+    """First offset after the roster where the tick stream parses cleanly. after: the end of the last car's
+    file name; the bytes between it and the first tick are searched one by one (at most 100,000).
+    ids: see _plausible. ValueError when there is none."""
     for o in range(after, min(len(d), after + 100000)):
         if _plausible(d, o, ids):
             return o
@@ -229,7 +311,12 @@ def find_stream(d, after, ids):
 
 
 def read_stream(d, start, roster_ids, progress=None):
-    """One pass over the ticks, keeping only what the timing needs."""
+    """One pass over the ticks, keeping only what the timing needs. NOT used by Studio (see the top of the file).
+
+    d: the whole unpacked replay; start: offset of the first tick; roster_ids is not used.
+    Times: t is the tick's time (f32, s); positions and pedals get the sub-tick added (ts).
+    In the loop: o = offset of the record, cid = car slot (255 = session), b1..b4 = the rest of its header,
+    ln = payload length, p = offset of the payload. ValueError or IndexError when the replay is cut short."""
     pos = defaultdict(list)             # slot -> [(t, x, y, z)]
     cross = defaultdict(list)           # slot -> [dict]
     pit = defaultdict(list)             # slot -> [et]
@@ -246,8 +333,9 @@ def read_stream(d, start, roster_ids, progress=None):
     damage = defaultdict(list)
     dmg_now = {}
     # The car's pit state (same class and type, 1 byte; found the same
-    # day): 0x21 stop asked for, 0x22 into the pit lane, 0x23 stop done,
-    # 0x20 back out on track. slot -> [(t, state)]
+    # day): 0x21 stop asked for, 0x22 into the pit lane, 0x23 stopped in the
+    # box, 0x20 back out on track. slot -> [(t, state)]. The low 4 bits are
+    # rF2's mPitState.
     pit_state = defaultdict(list)
     session_name = ''
     names = []                 # every one: a race replay can end on the next session's
@@ -261,24 +349,28 @@ def read_stream(d, start, roster_ids, progress=None):
             progress(o / n_all)
         for _ in range(cnt):
             cid, b1, b2, b3, b4 = d[o], d[o + 1], d[o + 2], d[o + 3], d[o + 4]
-            # The low 3 bits of the type byte vary by replay (5 in offline and
-            # most replays, 0 in some online P1 ones); every known type has 5.
+            # The low 3 bits of the type byte and the top bit of b2 are the
+            # number of the session (see the top of the file), 5 and 0 in a race:
+            # set to that everywhere, so the values below fit every session.
             b3 = (b3 & 0xF8) | 5
-            b2 &= 0x7F          # and those replays set the top bit of b2
+            b2 &= 0x7F
             ln = b1 | ((b2 & 1) << 8)
             p = o + 5
+            # Car state, about 50 a second for each car
             if b3 == 0x05 and ln == 65:
                 x, y, z = XYZ.unpack_from(d, p + 41)
                 if abs(x) < 1e5 and abs(z) < 1e5:      # 1e18 = not placed yet
                     ts = t + (b4 // 10) * 0.0025 + (b4 % 10) * 0.0002
                     pos[cid].append((ts, x, y, z))
+                    # w: bits 0-10 steering, 11-16 throttle; brake is in byte 36
                     w = d[p] | (d[p + 1] << 8) | (d[p + 2] << 16)
                     drive[cid].append((ts, (w >> 11) & 63, d[p + 36] & 63, w & 2047))
                 bits = (d[p + 4] | (d[p + 5] << 8) | (d[p + 6] << 16)) & 0x3FFFF
                 if bits != dmg_now.get(cid, 0):
                     damage[cid].append((t, bits))
                 dmg_now[cid] = bits
-            elif b3 == 0x7d:
+            elif b3 == 0x7d:                           # class 3
+                # line crossing; el = -1: rF2 took the lap away (track limits)
                 if b2 == 0x0c and ln in (16, 19):
                     el, et = struct.unpack_from('<2f', d, p)
                     cross[cid].append({'et': et, 'el': el, 'lap': d[p + 8],
@@ -287,8 +379,10 @@ def read_stream(d, start, roster_ids, progress=None):
                     # Comes with every pit lane entry, also where the 0x22
                     # state record is missing: taken as one.
                     pit_state[cid].append((t, 0x22))
+                # to the garage
                 elif b2 == 0x1e and ln == 5:
                     garage[cid].append((t, F32.unpack_from(d, p + 1)[0]))
+                # rF2's running order and the plan of the session, about every 4 s
                 elif cid == 255 and (b2 >> 1) == 0x30 and ln >= 21:
                     k = d[p]
                     best = struct.unpack_from('<3f', d, p + 1)
@@ -297,14 +391,18 @@ def read_stream(d, start, roster_ids, progress=None):
                     states.append({'t': t, 'best': best, 'maxLaps': laps,
                                    'endET': end,
                                    'order': list(d[p + 21:p + 21 + k])})
+            # Penalty given (its reason as text from byte 3) and penalty served
             elif (b3 >> 5) == 2 and (b2 >> 1) == 5 and 3 <= ln < 120 and cid != 255:
                 pens[cid].append((t, 1, d[p + 3:p + ln].split(bytes(1))[0].decode('latin-1').strip()))
             elif (b3 >> 5) == 2 and (b2 >> 1) == 7 and ln >= 1 and cid != 255:
                 pens[cid].append((t, -1, ''))
+            # Pit state
             elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 1 and cid != 255:
                 pit_state[cid].append((t, d[p]))
+            # Edge of the pit lane
             elif b3 == 0x25 and b2 == 0x0e and ln == 4:
                 pit[cid].append(F32.unpack_from(d, p)[0])
+            # Only the car of the PC that saved the replay has these: counted, to find that car
             elif b3 == 0x2d and b2 == 0x30 and ln == 40:
                 inputs[cid] += 1
             elif cid == 255 and b3 == 0x5d and b2 == 0x26 and 0 < ln < 40:
@@ -320,15 +418,18 @@ def read_stream(d, start, roster_ids, progress=None):
 
 # ------------------------------------------------------------------ fast path
 #
-# read_stream's loop, done by bin/vcrfast.exe (Rust; source in rust/vcrfast).
+# read_stream's loop, done by the older program's vcrfast.exe (Rust; its source is there too, not in Studio).
 # It writes the small records in stream order to events.bin and each car's
 # positions to pos_<slot>.bin, which are read here back into exactly what
 # read_stream returns -- except that pos and drive are numpy arrays per car,
 # loaded only when asked for. Anything wrong and the Python reader is used.
+# NOT IN STUDIO: vcrfast.exe belongs to the older program. Studio's fast
+# reader is bin/skrread.exe (rust/skrread), used by raceread.py and fulltrace.py.
 # (decode() goes further: "vcrfast decode" does all of _decode too -- see
 # the fast decode section below. This reader alone serves replay_penalties and
 # the Python fallback.)
 
+# One record of a car in pos_<slot>.bin: time with sub-tick, place, raw pedal and steering codes
 _POS_ROW = np.dtype([('t', '<f8'), ('x', '<f4'), ('y', '<f4'), ('z', '<f4'),
                      ('thr', 'u1'), ('brk', 'u1'), ('steer', '<u2')])
 
@@ -371,6 +472,7 @@ class _CarFiles(dict):
 
 
 def _fast_exe():
+    """Path of vcrfast.exe, or None (always None in Studio, which does not have it)."""
     here = os.path.dirname(os.path.abspath(__file__))
     name = 'vcrfast.exe' if os.name == 'nt' else 'vcrfast'
     for d in (getattr(sys, '_MEIPASS', None), here, os.path.join(here, 'bin'),
@@ -381,7 +483,8 @@ def _fast_exe():
 
 
 def load_head(path, n=4 << 20):
-    """The first n decompressed bytes: enough for parse_header."""
+    """The first n decompressed bytes: enough for parse_header. Fewer if the file is shorter or cut short.
+    4 MB hold the header and the first ticks; raceread and fulltrace try again with 64 MB when that fails."""
     parts, have = [], 0
     with open(path, 'rb') as raw, unpacked(raw) as f:
         try:
@@ -397,7 +500,8 @@ def load_head(path, n=4 << 20):
 
 
 def _events(buf, outdir):
-    """read_stream's result from vcrfast's files."""
+    """read_stream's result from vcrfast's files. buf: events.bin, records of a tag byte, a slot byte and the
+    fields read below; o: how far it has been read. ValueError if it is not whole."""
     pos_files = {}
     cross, pit, garage = defaultdict(list), defaultdict(list), defaultdict(list)
     pens, damage = defaultdict(list), defaultdict(list)
@@ -442,7 +546,7 @@ def _events(buf, outdir):
         elif tag == 0x51:                     # Q penalty served
             pens[cid].append((f32(buf, o)[0], -1, ''))
             o += 4
-        elif tag == 0x59:                     # Y a stop's record: not read
+        elif tag == 0x59:                     # Y: not used here
             o += 9
         elif tag == 0x49:                     # I pit lane
             pit[cid].append(f32(buf, o)[0])
@@ -536,14 +640,19 @@ class _Stream:
 
 def reference_lap(pos, cross):
     """The cleanest single lap in the replay, as a 1 m resampled path that
-    starts on the start/finish line: the fastest S/F-to-S/F lap with dense
-    position samples."""
+    starts on the start/finish line: the fastest S/F-to-S/F lap. How dense
+    its position samples are is not checked.
+    pos, cross: as read_stream returns them. Returns (ref, L, info): ref the
+    path as (n, 3) x, y, z in m, one point per metre, L its length in m, info
+    the car and the lap time. ValueError if no car drove a whole timed lap."""
     best = None
     for cid, cs in cross.items():
         sf = sorted(c['et'] for c in cs if c['line'] == 0)
         laps = {c['et']: c['el'] for c in cs if c['line'] == 0}
         for a, b in zip(sf, sf[1:]):
             lt = laps[b]
+            # rF2's own lap time must agree with the two crossings: leaves out
+            # laps it took away (-1) and pairs with a crossing missing between
             if abs((b - a) - lt) > 0.05 or lt < 10:
                 continue
             if best is None or lt < best[0]:
@@ -554,11 +663,11 @@ def reference_lap(pos, cross):
     P = np.array(pos[cid])
     P = P[np.argsort(P[:, 0])]
     k = (P[:, 0] >= a) & (P[:, 0] <= b)
-    def at(t):
+    def at(t):                    # the place at exactly t, between two records
         return np.array([np.interp(t, P[:, 0], P[:, i]) for i in (1, 2, 3)])
     seg = np.vstack([at(a), P[k, 1:4], at(b)])
     step = np.linalg.norm(np.diff(seg[:, [0, 2]], axis=0), axis=1)
-    keep = np.r_[True, step > 1e-3]
+    keep = np.r_[True, step > 1e-3]       # np.interp needs a distance that grows
     seg = seg[keep]
     dd = np.r_[0, np.cumsum(np.linalg.norm(np.diff(seg[:, [0, 2]], axis=0), axis=1))]
     L = float(dd[-1])
@@ -615,7 +724,7 @@ def _nearest(ref, pts, cells=(16.0, 128.0, 1024.0), budget=2000000):
     """Index of the path point nearest each point, in 3-D.
 
     Three ways, tried in turn, all giving the same index: vcrfast's k-d tree
-    (bin/vcrfast.exe, what the packaged exe has), scipy's cKDTree if that is
+    (only in the older program: Studio has no vcrfast.exe), scipy's cKDTree if that is
     installed, and the numpy grid below. VCR_NEAREST=rust|scipy|grid in the
     environment forces one; VCRFAST=0 leaves vcrfast out.
 
@@ -626,6 +735,8 @@ def _nearest(ref, pts, cells=(16.0, 128.0, 1024.0), budget=2000000):
     left (pit lane, garage) goes round again on a coarser grid, and anything
     still left after that is done the slow way. 3-D rather than flat so a
     track that crosses over itself does not put a car on the wrong level.
+    cells: the grid's cell sizes in m. budget: how many distances are worked
+    out at once, which limits the memory used.
     """
     how = os.environ.get('VCR_NEAREST', '')
     if len(ref) and how in ('', 'rust') and os.environ.get('VCRFAST', '1') != '0':
@@ -675,7 +786,9 @@ def _nearest(ref, pts, cells=(16.0, 128.0, 1024.0), budget=2000000):
 
 
 def project(ref, pts):
-    """Lap distance and signed lateral offset of each point on the path."""
+    """Lap distance and signed lateral offset of each point on the path, both in m.
+    ref: a closed path with a point every metre (reference_lap). Lateral is measured flat (x, z);
+    for a path that goes towards +z, a point at a larger x has a negative offset."""
     idx = _nearest(ref, pts)
     nxt = ref[(idx + 1) % len(ref)]
     tang = nxt[:, [0, 2]] - ref[idx][:, [0, 2]]
@@ -745,7 +858,8 @@ def pit_trace(runs, min_len=120.0, track=None):
 def _pit_collect(et, cid, in_pits, sample, cur, runs):
     """Gathers each car's pit visits for pit_trace, with the PIT_ROAD s
     before it (a rolling buffer while out on track) and after it -- the
-    roads in and out. cur: car -> state; runs: the finished visits."""
+    roads in and out. cur: car -> state; runs: the finished visits.
+    Not called in this file: the older program does, for its recordings."""
     road = PIT_ROAD
     st = cur.setdefault(cid, {'buf': [], 'run': None, 'left': None})
     if in_pits:
@@ -795,7 +909,9 @@ def outline(track, L, green, bins=720):
     mean -- cars side by side take different lines, and the average of two
     lines through a corner sits off the inside of it where no car went.
     Points are world x, z, the same as vcrmap's, so a map rotation saved for
-    a track still fits. None when too little of the lap was driven."""
+    a track still fits. None when too little of the lap was driven.
+    track: {slot: t, s, lat, xz} as _decode makes it; L: lap length in m;
+    green: start of the race. Samples 12 m or more off the path are left out."""
     S_, X, Z = [], [], []
     for tr in track.values():
         k = (tr['t'] >= green) & (np.abs(tr['lat']) < 12.0)
@@ -822,7 +938,7 @@ def outline(track, L, green, bins=720):
     ii = np.arange(bins)
     for c in (0, 1):            # bridge anything nobody drove past
         pts[:, c] = np.interp(ii, ii[have], pts[have, c], period=bins)
-    pts = sum(np.roll(pts, k, axis=0) for k in (-2, -1, 0, 1, 2)) / 5.0
+    pts = sum(np.roll(pts, k, axis=0) for k in (-2, -1, 0, 1, 2)) / 5.0      # smoothed: the mean of 5 neighbours
     return {
         'points': [[round(float(a), 2), round(float(c), 2)] for a, c in pts],
         'dist': [round(i * step, 2) for i in range(bins)],
@@ -852,9 +968,11 @@ def decode(path, rate=5.0, progress=None):
     'map', the track outline traced from the same replay. `progress`, when
     given, is called with 0..1 as the work goes.
 
-    Done by bin/vcrfast.exe ("vcrfast decode", the whole of _decode in Rust:
-    minutes and gigabytes less on a long race, the same numbers) when it is
-    there and works; otherwise, or with VCRFAST=0, here in Python."""
+    NOT used by Studio. In the older program vcrfast.exe does it ("vcrfast decode",
+    the whole of _decode in Rust: minutes and gigabytes less on a long race, the
+    same numbers); without that program, or with VCRFAST=0, it is done here in Python.
+
+    rate: frames per second of the result. ValueError for anything but a race."""
     if os.environ.get('VCRFAST', '1') != '0':
         rec = _decode_fast(path, rate, progress)
         if rec is not None:
@@ -905,6 +1023,10 @@ def _check_session(path, info, S):
 
 
 def _decode(path, rate, progress, info, S):
+    """The timing, in Python. info: parse_header's, S: read_stream's result. Names: cid = car slot, L = lap
+    length in m, s = distance round the lap, D = distance since the start (laps * L + s), et = session time in s,
+    line 0 = start/finish. The steps: a reference lap, every car's D, the finish and who retired, one row per
+    car and frame, the running order (by D), the gaps, the map."""
     racers = _check_session(path, info, S)
 
     ref, L, ref_info = reference_lap(S['pos'], S['cross'])
@@ -914,6 +1036,9 @@ def _decode(path, rate, progress, info, S):
               if c['line'] == 0 and c['lap'] == 0]
     green = min(starts) if starts else 0.0
 
+    # The planned end. KNOWN PROBLEM: this takes the LAST end time in the file, and rF2 can write another one
+    # after the finish (Mount Panorama R1 2: 1268.8, later 3630): then no finish is found. The one in force
+    # at the last line crossing is right.
     states = S['states']
     end_et = next((st['endET'] for st in reversed(states)
                    if 0 < st['endET'] < 1e30), 0.0)
@@ -934,6 +1059,10 @@ def _decode(path, rate, progress, info, S):
         t = np.ascontiguousarray(P[:, 0])
         n = np.searchsorted(sf, t, side='right')
         dist = n * L + s
+        # Near the line the counted laps and the distance round the lap can
+        # disagree by a moment: just after a crossing s may still be nearly a
+        # whole lap, just before one it may already be small. Within 20 s of a
+        # crossing that is put right by one lap.
         if len(sf):
             last = np.where(n > 0, sf[np.maximum(n - 1, 0)], -1e9)
             nxt = np.where(n < len(sf), sf[np.minimum(n, len(sf) - 1)], 1e9)
@@ -1018,7 +1147,7 @@ def _decode(path, rate, progress, info, S):
               for cid in racers}
     pit_pre = {cid: [p for p in ev if p < green] for cid, ev in pit_ev.items()}
     pit_race = {cid: [p for p in ev if p >= green] for cid, ev in pit_ev.items()}
-    PIT_GUESS = 40.0
+    PIT_GUESS = 40.0            # s in the pit lane when the way out was not recorded
     def stop_end_at(cid):
         return min([x for x in (finish[cid][0] if cid in finish else None,
                                 retired.get(cid)) if x is not None], default=1e18)
@@ -1131,6 +1260,8 @@ def _decode(path, rate, progress, info, S):
     is_race_sess = S['session'].lower().startswith('race')
     pending = defaultdict(list)     # ahead -> [(row, key, t, d_me, d_ahead)]
 
+    # One frame after the other: each car's row, then the order, then who is
+    # behind whom. The gaps in seconds are filled in after the loop.
     for fi, et in enumerate(et_list):
         rows = {}
         for cid in racers:
@@ -1191,6 +1322,8 @@ def _decode(path, rate, progress, info, S):
                                else (green if et >= green else 0.0)),
             }
 
+        # Sorted from high to low: before the green the grid, then the cars still racing or finished by
+        # distance, the retired ones last
         def key(cid):
             r = rows[cid]
             if et < green:
@@ -1255,6 +1388,8 @@ def _decode(path, rate, progress, info, S):
             when = np.interp(dme, dd, tt).tolist()
             lo = dd[0]
         for (r, gk, t, d_me, d_ahead), w in zip(items, when if len(dd) else [None] * len(items)):
+            # The car ahead was never at this distance since the green: its
+            # lead in metres at 40 m/s instead. Why 40: reason not found.
             if w is None or d_me < lo:
                 r[gk] = max(0.0, (d_ahead - d_me) / 40.0)
             else:
@@ -1329,6 +1464,7 @@ class _FrameStore:
         self.radar = None            # (nfr, nc, 4) f8 in place order, NaN = none
 
     def frame(self, fi):
+        """Frame fi as the dict _decode would have made, car dicts in order of place."""
         rows = self.cells[fi].tolist()
         et = float(self.et[fi])
         pre = et < self.green
@@ -1587,7 +1723,8 @@ class Frames:
 
 # ------------------------------------------------------------------ fast decode
 #
-# _decode, done by "vcrfast decode" (rust/vcrfast/src/main.rs). The exe reads
+# NOT IN STUDIO, which has no vcrfast.exe: _decode_fast always gives None there.
+# _decode, done by the older program's "vcrfast decode". The exe reads
 # the replay (events.bin and pos_<slot>.bin as above), says READ and waits;
 # the session and roster checks run here on events.bin, exactly as in the
 # Python path, and GO sends it on through the reference lap, every car's
@@ -1597,6 +1734,8 @@ class Frames:
 # values. Anything wrong and _decode runs in Python.
 
 def _decode_fast(path, rate, progress):
+    """The dict of _decode by vcrfast.exe, or None when there is no such program or it fails (then Python does
+    it). ValueError, as from _decode, when the replay is not a race."""
     import shutil
     import subprocess
     import tempfile
@@ -1791,7 +1930,10 @@ def _rebuild(tmp, path, info, S, racers, rate, progress):
 # ------------------------------------------------------------------ checking
 
 def compare(rec, dec, skip_start=30.0):
-    """How closely the replay-derived timing matches a live recording."""
+    """How closely the replay-derived timing matches a live recording. rec: the recording as skrrec.read gives
+    it, dec: decode's result. Frames of the same time (to 0.1 s) are compared while the race is on, from
+    skip_start s after the green. Returns the share of equal places and laps, and how far the gaps in seconds
+    differ (p50 = middle value, p90 = 90 % are below it)."""
     green = dec['replay']['green']
     by_et = {round(f['et'], 1): f for f in dec['frames']}
     n = place = laps = 0
@@ -1842,6 +1984,6 @@ if __name__ == '__main__':
               % (c['place'], dec['roster'][c['id']]['driver'], c['laps'],
                  c['bestLap'], {0: '', 1: 'finished', 2: 'retired'}[c['finishStatus']]))
     if '--compare' in args:
-        import skrrec
+        import skrrec            # in the older program's folder only: --compare cannot run in Studio's
         rec = skrrec.read(args[args.index('--compare') + 1])
         print('  vs recording:', compare(rec, dec))

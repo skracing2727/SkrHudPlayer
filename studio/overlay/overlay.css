@@ -1,6 +1,12 @@
+/* The overlay page. The background must stay see-through: OBS shows the game behind it.
+   Sizes in px are pixels of the 1920 x 1080 layout; overlay.js scales #stage as a whole.
+   Set by overlay.js on each element: --fg text, --bg background, --bga how solid it is (0 to 1), --acc second
+   colour, --fs text size. .bg is a layer of its own, so a see-through background leaves the text solid.
+   em sizes follow the text size of the element, so everything in a box grows with it. */
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 #stage,#guides{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
 #guides{pointer-events:none}
+/* any element: digits of equal width, so that numbers do not dance */
 .el{position:absolute;box-sizing:border-box;overflow:hidden;color:var(--fg);font-size:var(--fs);line-height:1.15;
  font-variant-numeric:tabular-nums;font-stretch:80%}
 .el .bg{position:absolute;inset:0;background:var(--bg);opacity:var(--bga);border-radius:inherit}
@@ -9,12 +15,13 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 .el .acc{color:var(--acc)}
 .chip{border:1px solid currentColor;border-radius:.25em;padding:.02em .35em;font-size:.82em;opacity:.8}
 .el .in.logo{padding:0}.logo img{width:100%;height:100%;display:block;border-radius:inherit;pointer-events:none}
+/* comment bar: i = the coloured edge, em = the second language, u = its code */
 .el .in.say{justify-content:flex-start;align-items:stretch;white-space:normal;padding:0 .7em 0 0;gap:.6em}
 .say>i{flex:none;width:6px;border-radius:3px 0 0 3px}
 .say>div{align-self:center;line-height:1.2;overflow-wrap:anywhere}.say b{font-weight:700}
 .say em{display:block;font-size:.8em;opacity:.85;margin-top:.15em}
 .say u{text-decoration:none;font-style:normal;font-weight:700;font-size:.72em;border:1px solid currentColor;border-radius:.2em;padding:0 .3em;margin-right:.5em;opacity:.85}
-/* tower */
+/* tower. The transitions make a row slide to its new place and the box close when a column "in turns" goes */
 .tw{position:absolute;inset:0;overflow:hidden}
 .tw,.el .bg{transition:right .5s ease}
 .tr{position:absolute;left:0;right:0;display:flex;align-items:center;border-bottom:1px solid rgba(255,255,255,.12);box-sizing:border-box;transition:top .45s ease}
@@ -29,8 +36,9 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 .up{color:#2ed573}.down{color:#ff5b5b}
 .pit{background:#f6c343;color:#111;border-radius:.25em;padding:.05em .35em;font-size:.85em;font-weight:700}
 .whl{color:#ff5b5b;font-weight:700}
+/* every drawing fills its element, except the small ones that say so (position:static) */
 svg{position:absolute;inset:0;width:100%;height:100%}
-/* editor */
+/* editor: .hid = on, but not shown at this moment; .x = the red cross; .box, .h, .tag, .gl = frame, handles, label and snap lines */
 body.edit .el{cursor:move;outline:1px dashed rgba(255,255,255,.22)}
 body.edit .el.hid{opacity:.35}
 body.edit .el.lock{cursor:default}
@@ -42,7 +50,7 @@ body.edit .el:hover>.x,body.edit .el.sel>.x{display:block}
 .tag{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;background:#2f9bff;color:#fff;font:600 18px 'Segoe UI';padding:2px 8px;border-radius:4px;white-space:nowrap}
 .gl{position:absolute;background:#ff4fd8}
 body.edit #stage{outline:2px solid #3b414c}
-/* tyres, car card, log */
+/* tyre types, car card, log */
 .ty{display:inline-flex;align-items:center;justify-content:center;width:1.25em;height:1.25em;border:2px solid currentColor;border-radius:50%;font-size:.8em;font-weight:700;box-sizing:border-box;margin:0 1px;vertical-align:middle}
 .wd{display:inline-flex;align-items:center;justify-content:center;width:1.35em;height:1.35em;border-radius:50%;margin:0 1px;color:#111;font-style:normal;font-weight:700;font-size:.62em;vertical-align:middle}
 .el .in.card{flex-direction:column;align-items:stretch;justify-content:space-evenly;padding:.3em .7em;gap:.2em}
@@ -76,7 +84,9 @@ body.edit #stage{outline:2px solid #3b414c}
 .pits .ps>div{display:flex;gap:.75em}.pits .ps>div>span{display:flex;flex-direction:column}
 .pits .ps b{font-variant-numeric:tabular-nums}
 .pits .ps b i{display:inline-block;width:1.2em;height:1.2em;border-radius:50%;margin-left:.3em;font-style:normal;font-size:.82em;line-height:1.2em;text-align:center;color:#14171d;vertical-align:.04em}
+/* where the tower measures its texts, never seen (fitCols) */
 .ruler{position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden}.ruler .rl{width:max-content}.ruler .rl.head{font-size:.72em}.ruler .tc{display:inline-block;width:auto}
+/* DRS in the card and the tower: s1 = close enough, s2 = open */
 .card .drs{flex:none;box-sizing:border-box;min-width:5.6em;padding:.3em .5em;border-radius:.25em;font-weight:700;line-height:1.05;text-align:center;background:rgba(255,255,255,.1);color:rgba(255,255,255,.38)}.card .drs small{display:block;opacity:1;font-size:.72em}
 .card .drs.s1,.td.s1{background:#f6c343;color:#1b1503}.card .drs.s2,.td.s2{background:#2ed573;color:#0c1a11}
 .td{border-radius:.2em;padding:.06em .35em;font-weight:700;font-size:.82em}

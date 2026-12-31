@@ -1,5 +1,11 @@
 """The Filming style tab: the rules file in use, to read, edit, copy to an AI
-and paste its answer back. The rules themselves: core/filming.py."""
+and paste its answer back. The rules themselves: core/filming.py.
+
+The style in use, its text and its values belong to the main window (style_name, style_text, film;
+main.py _open_styles, _read_style, _change_style). This tab shows the text and saves it; the
+main window sees that the file changed and reads it, also when another program changed it.
+So the box here can have three states: as in the file, changed and not saved, or with a mistake.
+With a mistake the last good rules stay in use. A style is data: nothing in it runs."""
 import os
 
 from PySide6.QtCore import Qt, QUrl
@@ -11,6 +17,7 @@ import filming
 
 
 class Colors(QSyntaxHighlighter):
+    """[section] yellow, the setting's name blue, notes grey."""
     def highlightBlock(self, t):
         def paint(a, n, color):
             f = QTextCharFormat()
@@ -28,6 +35,7 @@ class Colors(QSyntaxHighlighter):
 class FilmingTab(QWidget):
     def __init__(self, main):
         super().__init__()
+        # saved: the text of the file as it was last shown here; the box differs from it = not saved
         self.main, self.saved = main, ''
         v = QVBoxLayout(self)
         row = QHBoxLayout()
@@ -82,6 +90,7 @@ class FilmingTab(QWidget):
         return self.text.toPlainText() != self.saved
 
     def set_text(self, t):
+        """This text in the box, where the user was looking."""
         if t != self.text.toPlainText():
             bar = self.text.verticalScrollBar()
             at = bar.value()
@@ -107,6 +116,8 @@ class FilmingTab(QWidget):
             self.check()
         else:
             self.set_text(self.saved)
+    # the name of the style whose text is in the box: refresh() needs it to know whether unsaved text belongs to
+    # the style that is in use now
     shown = None
 
     def typed(self, new):
@@ -115,6 +126,8 @@ class FilmingTab(QWidget):
             self.set_text(filming.put(self.text.toPlainText(), new))
 
     def check(self):
+        """Reads the text in the box and says what is wrong, or what would change. Runs at every key; it only reads,
+        nothing is used before Save."""
         v, bad, notes = filming.read(self.text.toPlainText())
         d = self.dirty()
         self.save_btn.setEnabled(d and not bad)
@@ -126,6 +139,8 @@ class FilmingTab(QWidget):
             ch = filming.changes(self.main.film, v)
             t = 'Not saved yet. ' + ('%d setting%s will change:\n' % (len(ch), '' if len(ch) == 1 else 's') + '\n'.join(ch[:12]) + ('\n…' if len(ch) > 12 else '')
                                      if ch else 'No setting changes, only the notes.')
+        elif self.main.style_bad:                # the file cannot be read: the box is empty then
+            t = '⚠ %s\nThe last good rules stay in use.' % self.main.style_bad[0]
         elif self.main.style_name == filming.STANDARD:
             t = 'In use. Standard itself stays as it is: when you save a change, it becomes a style of your own.'
         else:
@@ -140,6 +155,7 @@ class FilmingTab(QWidget):
             self, 'Filming style', 'The changes to "%s" are not saved. Drop them?' % self.shown) == QMessageBox.Yes
 
     def use(self, name):
+        """This style in use. The text in the box is no longer kept: the callers have asked or saved."""
         self.saved = self.text.toPlainText()      # dropped or saved: nothing to keep
         self.main.pick_style(name)
         self.refresh()
@@ -207,6 +223,7 @@ class FilmingTab(QWidget):
             name = self.ask_name(self.main.styles.free('My style'))
             if not name:
                 return
+        # changed by another program since it was last read: not replaced without asking
         elif self.main.styles.stamp(name) != self.main.style_seen[1] and QMessageBox.question(
                 self, 'Filming style', 'The file "%s" was also changed outside Studio. Replace it with this style?' % name) != QMessageBox.Yes:
             return
@@ -235,6 +252,7 @@ class FilmingTab(QWidget):
         self.info.setText('Copied. Paste it into any AI chat. Then copy its answer and press Paste answer.')
 
     def paste_ai(self):
+        """The style in an AI's answer, into the box only: the user sees the changes and presses Save."""
         t = filming.from_answer(QApplication.clipboard().text()[:filming.MAX * 4])
         if not t:
             self.info.setText('There is no filming style in what you copied. Copy the AI\'s whole answer, or only its code block.')

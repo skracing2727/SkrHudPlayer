@@ -16,7 +16,20 @@ replay with one, so 404 real logs were tried against stand-in races made of the 
 197 placed, none on a wrong car, and all refused once the right car was taken out; 127 never cross the line and
 cannot be placed.
 
-Channels are handed out from a list of what may be shown (CHANNELS). What is not on it is only counted.
+Channels are handed out from a list (CHANNELS). What is not on it is only counted.
+
+WORDS used below
+  own clock   the time in the file: rF2's session time in a .skrtel, seconds since the log began in a .ld
+  shift       replay time minus own clock: at most CLOCK for a .skrtel, anything for a .ld
+  piece       a stretch of a file in which its clock only goes forward (a restarted session can begin a second one)
+  part        a stretch in which the file and one car of the replay agree; a matched TelFile has values only there
+  sketch      a file cut down to one place a second; the index on disk keeps it, so that hundreds of files can be compared
+              with a race without opening them
+  p           the rows of a sketch, n x 5: own time, x, z (m, the game's axes), km/h, number of the piece
+  line        a crossing of the start/finish line
+  cid         the car's number in the replay (its slot)
+
+Used by teltrace.py: find() on its reading thread, get() also on the web server's threads; and by hotlaps.py. No Qt in here.
 """
 import ctypes
 import os
@@ -25,6 +38,7 @@ import re
 import struct
 import sys
 import threading
+import time
 from collections import OrderedDict, namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
@@ -45,11 +59,14 @@ CHANNELS = OrderedDict()            # name -> Kind. range: fixed ends for a grap
 
 
 def _allow(group, *rows):
+    """rows: (name, unit, range[, 1 = holds its value until the next one]). A name with ' *' at its end stands for four, one for each wheel."""
     for name, unit, rng, *step in rows:
         for w in WHEELS if name.endswith(' *') else ('',):
             CHANNELS[name[:-1] + w if w else name] = Kind(unit, group, rng, bool(step))
 
 
+# The names and units are those of the .skrtel. The telemetry page takes only the range (0, 100), see teltrace.FIXED: every other
+# scale is by the values, so the other ranges here have no effect now.
 _allow('Driver', ('Speed', 'km/h', (0, 350)), ('Throttle', '%', (0, 100)), ('Brake', '%', (0, 100)), ('Clutch', '%', (0, 100)),
        ('Steering', '%', (-100, 100)), ('Gear', '', (-1, 8), 1), ('Throttle Filtered', '%', (0, 100)), ('Brake Filtered', '%', (0, 100)),
        ('Steering Filtered', '%', (-100, 100)), ('Steering Torque', 'Nm', None), ('Steering Range', 'deg', None),
@@ -69,7 +86,8 @@ _allow('Forces', ('G Lat', 'G', (-4, 4)), ('G Long', 'G', (-4, 4)), ('G Vert', '
 _allow('Position', ('Pos X', 'm', None), ('Pos Y', 'm', None), ('Pos Z', 'm', None), ('Lap Number', '', None, 1), ('Sector', '', (0, 2), 1), ('In Pit Lane', '', (0, 1), 1),
        ('Path Lateral', 'm', None), ('Track Edge', 'm', None), ('Place', '', None, 1))
 
-# MoTeC's name -> ours. What is not here and not the same name is not handed out.
+# MoTeC's name -> ours. What is not here and not the same name is not handed out. (Its GPS channels are not degrees but the
+# place in the game's metres, see ldfile.DEGREE.)
 CANON = {'Ground Speed': 'Speed', 'Throttle Pos': 'Throttle', 'Brake Pos': 'Brake', 'Clutch Pos': 'Clutch', 'G Force Lat': 'G Lat', 'G Force Long': 'G Long',
          'G Force Vert': 'G Vert', 'Eng Oil Temp': 'Oil Temp', 'Eng Water Temp': 'Water Temp', 'Eng Overheating': 'Overheating', 'Steering Shaft Torque': 'Steering Torque',
          'Turbo Boost Pressure': 'Turbo Boost', 'Front 3rd Pos': 'Front 3rd Defl', 'Rear 3rd Pos': 'Rear 3rd Defl', 'GPS Longitude': 'Pos X', 'GPS Latitude': 'Pos Z'}
@@ -81,6 +99,7 @@ KELVIN_UP_TO = (26, 11, 13, 1)      # the plugin wrote brake temperatures in Kel
 
 
 def canon(name):
+    """The name used here for a channel of a MoTeC log; an unknown one stays as it is."""
     if name in CANON:
         return CANON[name]
     for rx, to in CANON_WHEEL:
@@ -90,6 +109,8 @@ def canon(name):
     return name
 
 
+# One channel of one file. rate: values a second, over the whole file; empty: rF2 gives nothing for this car, see _nothing;
+# discrete: the value holds until the next one (drawn in steps). The rest as in Kind.
 Channel = namedtuple('Channel', 'name unit rate empty discrete group range')
 ZERO = -273.0                       # C: absolute zero is not a temperature, rF2 gives it for a tyre the car does not model ...
 WRAPPED = 1037.58                   # ... and MoTeC's log cannot hold it: (-273.15 - 594) * 50 runs over its 16 bits and comes out as this
@@ -111,8 +132,12 @@ def _pieces(t):
     return list(zip([0, *cut.tolist()], [*(cut - 1).tolist(), len(t) - 1]))
 
 
-HOLE = .5             # s without a row in the file
+HOLE = .5             # s without a row in the file: longer is a hole. Measured 29 Dec 2026: 2 of 178 matched files have one (up to 8.55 s)
 
+
+# The two sources give TelFile the same things: kind, track, vehicle, driver, total (how many channels the file has), pieces and
+# holes [(from, to)] on the own clock, names(), count(name), and column(name, piece) in the unit and with the sign of CHANNELS;
+# for hotlaps.py also began() (when the file was begun, s since 1970, None = not known) and laps(piece).
 
 class _SkrSource:
     kind = 'skrtel'
@@ -120,14 +145,14 @@ class _SkrSource:
     def __init__(self, path):
         self.f = f = skrtel.SkrTel(path)
         self.track, self.vehicle, self.driver = f.track, f.vehicle, f.driver
-        self.where = {n: g for g in (skrtel.SCORING, skrtel.CAR) for n, _ in f.names.get(g, ())}
+        self.where = {n: g for g in (skrtel.SCORING, skrtel.CAR) for n, _ in f.names.get(g, ())}      # channel -> its group; the car's own wins if both have it
         self.total = sum(len(v) for v in f.names.values())
         self.units = {n: u for v in f.names.values() for n, u in v}
         t = f.times()
         if not len(t):
             raise ValueError('no telemetry in the file')
         self.pieces = [(float(t[a]), float(t[b])) for a, b in _pieces(t)]
-        self.rows = _pieces(t)
+        self.rows = _pieces(t)                       # the same pieces as row numbers
         self.holes = [(float(t[i]), float(t[i + 1])) for i in np.flatnonzero(np.diff(t) > HOLE)]      # nothing was written: a held value is not known there either
         self.kelvin = tuple(int(n) for n in re.findall(r'\d+', f.plugin)[:4]) <= KELVIN_UP_TO
 
@@ -143,6 +168,7 @@ class _SkrSource:
         row, v, holds = self.f.column(name, g)
         t = self.f.times(g)
         if g == skrtel.CAR:
+            # row: at which rows of the group the channel has a value; only those of this piece
             a, b = self.rows[piece]
             i, j = np.searchsorted(row, (a, b + 1))
             if holds and i and (i == len(row) or row[i] > a):      # the value that holds as the piece begins
@@ -168,8 +194,57 @@ class _SkrSource:
             v = v / 1000.0                      # written in Pa, without a unit
         return t, v, holds
 
+    def began(self):
+        with open(self.f.path, 'rb') as f:
+            return skrtel.HDR.unpack(f.read(skrtel.HDR.size))[8] or None
+
+    def track_length(self):
+        """rF2's own length of the lap, m, or None."""
+        v = self.column('Track Length', 0)[1] if 'Track Length' in self.where else ()
+        return float(np.median(v)) if len(v) and np.median(v) > 0 else None
+
+    def laps(self, piece):
+        """[dict(n, t0, t1, time, s1, s2, s3, valid, starts, ends, green)] of one piece: where rF2's "Lap Start ET" changes, a lap begins at
+        the time it then has. n: "Lap Number" + 1, because that counts the laps done; read at the change, not before it. time: "Last Lap"
+        in the second after the end (written 5 times a second), None = not counted; valid None: the file ends before it says so.
+        starts, ends: at such a change; the first piece of a stint has no start, the last one no end. green: lap 1 of a race.
+        A race has two rows with number 1, before the green light and after it: the first is no lap and is left out
+        (Albi, 29 Dec 2026: at 168.61 s the start changes to 176.86, the number stays 0)."""
+        a, b = self.pieces[piece]
+        if not all(n in self.where for n in ('Lap Start ET', 'Lap Number')):
+            return []
+        (t, start, _), (tn, num, _) = self.column('Lap Start ET', piece), self.column('Lap Number', piece)
+        if not len(t) or not len(tn):
+            return []
+        said = {n: self.column(n, piece)[:2] if n in self.where else (np.zeros(0),) * 2 for n in ('Last Lap', 'Cur S1', 'Cur S2')}
+
+        def last(name, x, y):                       # the last thing the channel says after x, up to y
+            q, v = said[name]
+            i, j = np.searchsorted(q, (x, y), 'right')
+            return float(v[j - 1]) if j > i else None
+        i = np.flatnonzero(np.r_[True, np.diff(start) != 0])
+        n = [int(num[max(np.searchsorted(tn, t[k], 'right') - 1, 0)]) + 1 for k in i]
+        out = []
+        for k, at in enumerate(i):
+            ends = k + 1 < len(i)
+            if ends and n[k] == n[k + 1] == 1:
+                continue
+            t0, t1 = float(start[at]) if k else a, float(start[i[k + 1]]) if ends else b
+            time = last('Last Lap', t1, t1 + 1) if ends else None
+            # rF2 writes it up to 0.2 s after the crossing: a file that ends just then can still have the time of the lap before
+            if time and b < t1 + .5 and abs(time - (t1 - t0)) > .01:
+                time = None
+            # the two sectors as rF2 shows them in the lap: the time at the first line, and at the second (both from the start of the lap)
+            s1, s2 = (last(x, t0 + 1, t1) for x in ('Cur S1', 'Cur S2'))
+            s1, s2 = (x if x and x > 0 else None for x in (s1, s2))
+            won = time is not None and time > 0
+            out.append(dict(n=n[k], t0=t0, t1=t1, time=time if won else None, s1=s1, s2=s2 - s1 if s1 and s2 else None, s3=time - s2 if won and s2 else None,
+                            valid=False if not ends else None if time is None else won, starts=k > 0, ends=ends, green=k > 0 and n[k] == n[k - 1] == 1))
+        return out
+
 
 class _LdSource:
+    """One piece and no holes: a MoTeC log has a value at every step from its first to its last."""
     kind = 'motec'
 
     def __init__(self, path):
@@ -199,15 +274,29 @@ class _LdSource:
             v = v * ldfile.DEGREE
         return np.arange(len(v)) / float(self.f.rate(n)), v, False
 
+    def began(self):
+        try:
+            return time.mktime(time.strptime(self.f.date + ' ' + self.f.time, '%d/%m/%Y %H:%M:%S'))
+        except (ValueError, OverflowError):
+            return None
+
+    def track_length(self):
+        return None
+
+
+def source(path):
+    """The file as one of the two. ValueError or OSError when it cannot be read."""
+    return (_SkrSource if path.lower().endswith('.skrtel') else _LdSource)(path)
+
 
 class TelFile:
     """kind 'skrtel' | 'motec', track, vehicle, driver as the file says; t0, t1 on the file's own clock; channels
     {name: Channel}; held_back = how many of its channels are not handed out. parts: [(from, to)], the times get()
     has values for (session time after matching; before that the file's own clock)."""
 
-    def __init__(self, path, source=None, shift=0.0, parts=None):
+    def __init__(self, path, src=None, shift=0.0, parts=None):
         self.path, self.shift = path, shift
-        self._src = s = source or (_SkrSource if path.lower().endswith('.skrtel') else _LdSource)(path)
+        self._src = s = src or source(path)
         self.kind, self.track, self.vehicle, self.driver = s.kind, s.track, s.vehicle, s.driver
         self.t0, self.t1 = min(a for a, _ in s.pieces), max(b for _, b in s.pieces)
         self._parts = sorted(parts if parts is not None else [(a, b, k) for k, (a, b) in enumerate(s.pieces)])      # own clock, and which piece
@@ -215,15 +304,16 @@ class TelFile:
         self.holes = [(a + shift, b + shift) for a, b in s.holes]
         self.held_back = s.total - sum(n in CHANNELS for n in s.names())
         self.damaged = []
-        self._lock, self._kept, self._channels = threading.Lock(), OrderedDict(), None
+        self._lock, self._kept, self._channels = threading.Lock(), OrderedDict(), None      # _kept: (name, piece) -> column, the last used at the end
 
     def matched(self, shift, parts):
-        """The same file on the replay's clock."""
+        """The same file on the replay's clock. parts: [(from, to, piece)] on the file's own clock."""
         t = TelFile(self.path, self._src, shift, parts)
         t._channels, t.damaged = self._channels, self.damaged
         return t
 
     def _column(self, name, piece):
+        """The source's column, kept in memory up to 48 MB a file: a page asks for the same few channels lap after lap."""
         with self._lock:
             c = self._kept.get((name, piece))
             if c is None:
@@ -299,7 +389,7 @@ def _sketch(path):
     pieces, lines (MoTeC: crossings of the line, own time), back (scoring stepped back: a restart), t0, t1, track} or {error},
     with now=True when it could only not be opened at this moment (another program has it)."""
     try:
-        src = (_SkrSource if path.lower().endswith('.skrtel') else _LdSource)(path)
+        src = source(path)
         out = dict(kind=src.kind, pieces=src.pieces, track=src.track, lines=None, back=0)
         rows = []
         for k in range(len(src.pieces)):
@@ -348,6 +438,7 @@ def _files(folders):
 
 
 def _index_load():
+    """{path: ((size, mtime), sketch)}, empty if there is none, it is of another version or it cannot be read."""
     try:
         with open(INDEX, 'rb') as f:
             v, d = pickle.load(f)
@@ -381,7 +472,7 @@ def index(files, progress=None, stop=None):
 
 
 def _index(files, progress, stop):
-    have, now = _index_load(), {}
+    have, now = _index_load(), {}                    # now: those that only could not be opened at this moment
     todo = sorted((p for p, key in files.items() if have.get(p, (None,))[0] != key), key=lambda p: -files[p][1])
     if todo:
         done, lock = 0, threading.Lock()
@@ -398,7 +489,7 @@ def _index(files, progress, stop):
                     have[p] = (files[p], s)
                 if progress:
                     progress(done, len(todo))
-                if done % 200 == 0:
+                if done % 200 == 0:                     # so that a program closed in between does not begin again
                     _index_save(have)
         for p in [p for p in have if p not in files and not os.path.exists(p)]:
             del have[p]
@@ -419,9 +510,10 @@ def folders(root):
 
 # ---- which file belongs to which car -----------------------------------------------------------------------------
 
+# tel: the TelFile on the replay's clock; how: in words, why it belongs to the car (or why it does not); error: why it cannot be read
 Match = namedtuple('Match', 'path tel cid shift how error')
 
-NEAR = 2.0            # m: the car is where the file says. Measured: see above
+NEAR = 2.0            # m: the car is where the file says. Measured: see above. (Other modules have a NEAR of their own that means something else)
 MOVING = 20.0         # km/h: only a moving car proves anything, places on the grid are the same in every race
 SURE = 20             # s of driving at the right places, at the least
 FEW = 8               # s: enough when the places are the same to EXACT, as in a replay of the user's own PC. Two races can
@@ -457,6 +549,7 @@ class _Car:
 
     def at(self, t):
         """(x, z, km/h, m/s along x, along z) at these times; nan where there is no record."""
+        # in a straight line between the record before and the one after
         n = len(self.t)
         k = np.clip(np.searchsorted(self.t, t), 1, n - 1)
         a, b = self.t[k - 1], self.t[k]
@@ -469,7 +562,8 @@ class _Car:
 
 
 def _late(p, car, s):
-    """How much later than s the car was where the file says, seconds, one per row; and the distance in m."""
+    """How much later than s the car was where the file says, seconds, one per row; and the distance in m.
+    The seconds are the part of the distance along the way the car goes, by its speed; nan below 5 m/s, where that says nothing."""
     x, z, _, vx, vz = car.at(p[:, 0] + s)
     dx, dz = p[:, 1] - x, p[:, 2] - z
     v2 = vx * vx + vz * vz
@@ -479,7 +573,7 @@ def _late(p, car, s):
 
 def _parts(p, good, known):
     """Where the file and the car agree: [(first row, last row)]. Rows not known (no record of the car) end a
-    part like rows that differ, when they last longer than JOIN."""
+    part like rows that differ, when they last longer than JOIN. In a part nine of ten known rows must agree."""
     i = np.flatnonzero(good)
     if not len(i):
         return []
@@ -492,6 +586,8 @@ def _parts(p, good, known):
     return out
 
 
+# A car and a clock that would fit. first, last: rows of p; middle: the median distance, m; seconds: of driving at the right places;
+# share: of all the driving in the file; drift: how much the clock error changes from the first third to the last third, s
 Try = namedtuple('Try', 'cid shift first last middle seconds share drift')
 
 
@@ -508,11 +604,11 @@ def _judge(p, cid, car, s, free=False):
     for a, b in _parts(p, good, known):
         i = np.arange(a, b + 1)
         i = i[(moving & known)[a:b + 1]]
-        n = int((good[i]).sum())
+        n = int((good[i]).sum())                       # one row a second, so this is seconds
         if n < FEW or n < LONG and n < .8 * allm:
             continue
         middle = float(np.median(e[i]))
-        if n < SURE and middle > EXACT:
+        if n < SURE and middle > EXACT:                # little driving proves it only when the places are the same to the centimetre
             continue
         if free and middle > 2 * EXACT and (n < 5 * LONG or n < .8 * allm):
             continue
@@ -532,17 +628,28 @@ def _by_clock(p, cars):
         if ok.sum() < FEW:
             continue
         s = float(np.nanmedian(late[ok])) if np.isfinite(late[ok]).any() else 0.0
-        if abs(s) <= CLOCK:
+        if abs(s) <= CLOCK:                            # less than 0.01 s is taken as none: the clocks are the same
             out += _judge(p, cid, car, s if abs(s) >= .01 else 0.0)
     return out
 
 
 def _by_lines(p, lines, cars):
     """A MoTeC log knows no session time: every crossing of the line in the file against every crossing of
-    every car gives a clock to try, and the place says whether it is the one."""
+    every car gives a clock to try, and the place says whether it is the one.
+
+    A clock is tried in three steps, each with fewer left: 12 places roughly, the clock put right, then _judge with the whole file.
+    The limits are for speed and for the late beacon; no reason for their values was found, and test_motec, the only test of this, did
+    not notice when any one of them was changed (30 Dec 2026). After a change try real logs, as at the top of the file.
+      24 crossings of the file      so many are tried, spread over it
+      10 rows                       a minute with less driving than that many seconds is left out
+      12 places, 9 of them known    of that minute; the car may have no record at 3 of them
+      .8 of the known ones          must be within NEAR and half a second of driving
+      4 rounds                      the clock moved by the middle of what the places say; .5 s: moved further, it is not this crossing.
+                                    It is also how near two clocks may be to count as the same one
+      .7 of the 12                  must then be within NEAR"""
     out = []
     lines = lines[(lines >= p[0, 0]) & (lines <= p[-1, 0])] if len(p) else lines[:0]
-    if len(lines) > 24:
+    if len(lines) > 24:                                # enough to find the clock, spread over the log: each costs a try with every car
         lines = lines[np.unique(np.linspace(0, len(lines) - 1, 24).astype(int))]
     for cid, car in cars.items():
         done = []
@@ -551,6 +658,7 @@ def _by_lines(p, lines, cars):
             near = np.flatnonzero((p[:, 0] - b > lo) & (p[:, 0] - b < hi) & (p[:, 3] > MOVING))
             if len(near) < 10:
                 continue
+            # 12 places of that minute, against the same minute of every crossing of the car: within 2 m and half a second of driving
             q = p[near[np.unique(np.linspace(0, len(near) - 1, 12).astype(int))]]
             if not len(car.lines):
                 break
@@ -561,7 +669,7 @@ def _by_lines(p, lines, cars):
             known = (~np.isnan(e)).sum(1)
             for c in car.lines[(known >= len(q) - 3) & ((e < 1).sum(1) >= .8 * known)]:
                 s = float(c - b)
-                if any(abs(s - d) < .5 for d in done):
+                if any(abs(s - d) < .5 for d in done):      # this clock was tried from another crossing
                     continue
                 for _ in range(4):                  # the beacon is up to 0.2 s late: how much, the places say
                     d = _late(q, car, s)[0]
@@ -578,10 +686,11 @@ def _choose(p, tries):
     """The sure ones among these, and why not if there is none."""
     out, why = [], None
     for t in sorted(tries, key=lambda t: (-t.seconds, t.middle)):
+        # another car, or the same car at another time, in the same stretch: it must be five times further off
         rivals = [u for u in tries if (u.cid != t.cid or abs(u.shift - t.shift) > .05) and min(u.last, t.last) > max(u.first, t.first)]
         if any(u.middle < 5 * max(t.middle, .02) for u in rivals):
             why = 'two cars or two times fit it about as well'
-        elif t.drift > .05:
+        elif t.drift > .05:                            # the clock error changes in the course of the file
             why = 'its clock does not run like the replay\'s'
         elif not any(o.first <= t.last and t.first <= o.last for o in out):
             out.append(t)
@@ -610,7 +719,8 @@ def _same_track(p, cells):
 
 
 def _same_line(p, lines, line):
-    """Does the log ever cross the start/finish line where a car of the replay did? True too if it has no crossing."""
+    """Does the log ever cross the start/finish line where a car of the replay did? True too if it has no crossing.
+    lines: the log's crossings (own time), line: places where the replay's cars crossed. Within 60 m (reason for this number not found)."""
     if not len(line) or not len(lines) or not len(p):
         return True
     x, z = (np.interp(lines, p[:, 0], p[:, k]) for k in (1, 2))
@@ -618,7 +728,7 @@ def _same_line(p, lines, line):
 
 
 def _cells(race):
-    """The 20 m squares the cars were in, and those around them."""
+    """The 20 m squares the cars were in, and those around them: a cheap test for the same track, before any car is looked at."""
     out = [np.zeros(0, np.int64)]
     for rows in race['raw']['track'].values():
         x, z = (np.asarray(rows.col(k), float) for k in (1, 2))
@@ -628,6 +738,7 @@ def _cells(race):
 
 
 def _cell(x, z):
+    """One whole number for the 20 m square of a place, so that places can be looked up with np.isin."""
     return np.floor(np.nan_to_num(x) / 20).astype(np.int64) * 1000003 + np.floor(np.nan_to_num(z) / 20).astype(np.int64)
 
 
@@ -636,6 +747,7 @@ def find(race, full=None, folders=None, extra=(), progress=None, stop=None):
     race: from raceread/racecache; full: fulltrace's, or None. folders: None = where the plugins write. extra: files
     the user picked himself; they are tested just as strictly, and a refused one always gives its reason.
     progress(done, all): files read for the index (the first time). One file can give two matches (a restart)."""
+    # 1. the files: those in the folders and those picked, each as its sketch
     if folders is None:
         import findrf2
         folders = _default_folders(findrf2.find(race.get('path'), deep=False))
@@ -650,6 +762,7 @@ def find(race, full=None, folders=None, extra=(), progress=None, stop=None):
         except OSError as e:
             errors[p] = e.strerror or str(e)
     sketches = index(files, progress, stop)
+    # 2. the race: where every car was, which 20 m squares were driven on, where the line is (rounded to 10 m), first and last time
     cars = {}
     for cid in race['raw']['track']:
         if len(race['raw']['track'][cid]) > 1:
@@ -659,11 +772,13 @@ def find(race, full=None, folders=None, extra=(), progress=None, stop=None):
     line = np.unique(np.round(line[~np.isnan(line[:, 0])] / 10), axis=0) * 10
     ends = min((c.t[0] for c in cars.values()), default=0.0), max((c.t[-1] for c in cars.values()), default=0.0)
     rows, refused = [], [Match(p, None, None, None, 'it cannot be read', e) for p, e in errors.items()]
+    # 3. each file against it: the cheap tests first
     for path, s in sketches.items():
         mine = path in picked
         # Told, not only left out: a picked file, one of a track of this name, one that drove on this track.
         # (The name only decides about the telling.)
         tell = mine or s.get('track') == race.get('track')
+        # `tell` is looked up when no() is called, so what is set further down counts too
         no = lambda why, err=None: refused.append(Match(path, None, None, None, why, err)) if tell else None
         if 'error' in s:
             no('it cannot be read', s['error'])
@@ -686,6 +801,7 @@ def find(race, full=None, folders=None, extra=(), progress=None, stop=None):
                 no('the car never crosses the start/finish line in it, so its time in the session is not known')
                 continue
             tries = _by_lines(p, s['lines'], cars)
+        # 4. what fits is checked once more with the speed, 3 km/h (measured: right ones are 0.03 to 0.04 km/h apart)
         good, why = _choose(p, tries)
         if good and max(_speed(p, [h], cars) for h in good) > 3:
             good, why = [], 'the place fits, the speed does not'
@@ -698,13 +814,14 @@ def find(race, full=None, folders=None, extra=(), progress=None, stop=None):
         except (ValueError, OSError) as e:
             no('it cannot be read', str(e))
             continue
+        # 5. a Match for each car and clock found; more than one only after a restart
         for g in {(g.cid, g.shift): g for g in good}.values():
             same = [h for h in good if (h.cid, h.shift) == (g.cid, g.shift)]
             parts = []
             for h in same:
                 k = int(p[h.first, 4])
                 lo, hi = s['pieces'][k]
-                # the file's own ends, when the part reaches to them
+                # the file's own ends, when the part reaches to them (a sketch has one row a second, so 1.5 s)
                 parts.append((lo if p[h.first, 0] - lo < 1.5 else p[h.first, 0], hi if hi - p[h.last, 0] < 1.5 else p[h.last, 0], k))
             how = _how(p, s, g, same, cars)
             rows.append(Match(path, tel.matched(g.shift, parts), g.cid, g.shift, how, None))
@@ -720,6 +837,7 @@ def _speed(p, same, cars):
 
 
 def _how(p, s, g, same, cars):
+    """The proof in words, for the tooltip in the tab's list of files."""
     n = sum(h.seconds for h in same)
     nxt = _next(p, g, cars)
     how = 'same place at the same time for %d s of driving, middle distance %.3f m' % (n, g.middle)
@@ -732,4 +850,4 @@ def _how(p, s, g, same, cars):
     return how
 
 
-_default_folders = folders
+_default_folders = folders            # find() has an argument of that name

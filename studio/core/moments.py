@@ -9,7 +9,36 @@ driven round the lap since the start, from the nearest point of that line.
 Why (14 Dec 2026, Oschersleben): rF2's own running order is wrong for some
 seconds after a pit stop: the car behind crosses the finish line and is put in
 front, until the one that stopped reaches the next line. 10 "passes" of cars
-that were 8 to 18 s apart all the time."""
+that were 8 to 18 s apart all the time.
+
+In:  the dictionary race after racecache.load(): the records,
+     the track map, the cars, the results file.
+Out: order() puts the running order in race['raw'] right, called once by
+     racecache.load(). add() and once_out() work on the list of events, called
+     by the event rules (eventrules/Standard.py).
+Both run in the loading thread. way(), rivals() and around() are asked later
+too, by the script and telemetry parts. What was worked out is kept in the race itself (_way,
+_rejoins, _towed, _retired, drops, back): other numbers in the event rules
+work only once the race is opened again.
+
+Short names: t = s on the replay's clock; c, d = slot numbers of cars; w = the
+Way of the race; "way" of a car = its metres since the start, laps included; a
+lead (in m or s) above 0 = the first car named is in front.
+
+Rows that are used by position, field by field (times in s, cars as slots):
+  race['raw']['alongside']  (a0, a1, front, back, n, passed_, x): from, to; in front at the end; the other car; how
+                            often rF2's order changed meanwhile; was it a pass; when that order put `front` in
+                            front for the last time (the moment of the pass event)
+  spells[{c, d}]            [a0, a1, f0, f1, n, went]: from, to; clear in front before, and after; n as above;
+                            went = {car: when rF2's order last put it in front}. _put_right makes the rows above from it
+  flips, race['order_fixed']  (a, b, c, d): from a to b car c has to stand behind car d
+  open_                     {(c, d): t}: rF2 put c in front of d at t, wrongly, and has not taken it back yet
+  deeds[car]                (t, a, b, d): moment of a pass or a time side by side; from, to; the other car
+  spans                     [a, b, d, t]: the same four in another order, cut so that they do not overlap
+  rows of rivals()          [a, b, d]: from, to, the rival
+  near of rejoins()         (s, d, laps): s after (below 0: before) the car that rejoins; that car; laps it is ahead
+The pass in the made-up race of the tests (slot 7 passes slot 5, level at 50 s) gives the alongside row
+(48.8, 51.4, 7, 5, 1, True, 52.0) and the flip (48.8, 52.0, 7, 5): until rF2's record at 52 slot 7 stays behind."""
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +48,8 @@ import numpy as np
 import pitstops
 import raceread
 
+# The event rules can set all of these (SETTINGS in eventrules/Standard.py). Where no source is given, here and at the
+# numbers inside the functions: reason for the value not found.
 LOOK = (20.0, 12.0)        # s before and after a change in rF2's order in which the car must really get in front
 NEAR = 3.0                # s: a close rejoin (user, 14 Dec 2026)
 ROUND, SLIDE = 90.0, 45.0 # degrees between the nose and the way the car goes: a spin; a big slide that was caught
@@ -36,7 +67,13 @@ SPELL = 300.0             # s looked at either side for the end of a time alongs
 
 
 class Way:
-    """way[car]: (times, metres since the start). None for a car with impossible positions."""
+    """way(car): (times, metres since the start), two arrays of the same length. None for a car with impossible positions.
+    The metres are measured along the middle line of the road in the track's AIW file. Its first point is 0: that need not be
+    the finish line (30 of 35 maps, 30 Dec 2026: 8 to 1030 m away from it), so compare cars with each other, and use the
+    track map for a distance along the lap.
+    Straight-line distance is no good for this: at Oschersleben two cars were 65 m apart across the infield and 13 s apart
+    on the lap.
+    loop: the points (x, z); seg: from each to the next; size: how long that is; at: metres before each; len: a whole lap."""
 
     def __init__(self, race):
         self.race, self.raw = race, race['raw']
@@ -56,11 +93,14 @@ class Way:
         return self.got[car]
 
     def _of(self, car):
+        """The way of one car from its positions: the nearest place on the line for each, then added up over the laps."""
         tr = self.raw['track'].get(car)
         if tr is None or len(tr) < 50:
             return None
         t, x, z = (np.asarray(tr.col(k), float) for k in (0, 1, 2))
         n, s, out = len(self.loop), np.empty(len(t)), np.empty(len(t))
+        # s: metres along the lap; out: metres from the line. In pieces of 4000 positions, for the memory:
+        # the nearest of every 4th point first, then exactly among the 11 pieces of the line around that one
         few = self.loop[::4].astype(np.float32)
         for a in range(0, len(t), 4000):
             q = np.stack([x[a:a + 4000], z[a:a + 4000]], 1)
@@ -74,8 +114,9 @@ class Way:
             s[a:a + 4000] = self.at[near[r, b]] + k[r, b] * self.size[near[r, b]]
             out[a:a + 4000] = np.sqrt(d[r, b])
         if (out <= 60).mean() < .1:                   # not on this track at all (the median was wrong for a car parked
-                                                      # off the line after it retired: EchoPark)
+                                                      # off the line after it retired: seen in EchoPark R1 1)
             return None
+        # from one position to the next at most half a lap, forward or back: so a step over the end of the line is no lap lost
         step = np.diff(s)
         step -= self.len * np.round(step / self.len)
         w = np.r_[0, np.cumsum(step)] + s[0]
@@ -84,6 +125,7 @@ class Way:
         return t, w - self.len * round(w[i] / self.len)
 
     def where(self, car, t):
+        """The car's metres since the start at t, or None when it has no positions there (1 s of grace)."""
         w = self(car)
         return None if w is None or t < w[0][0] - 1 or t > w[0][-1] + 1 else float(np.interp(t, *w))
 
@@ -118,9 +160,12 @@ def way(race):
 
 
 def passed(race, a, b, t):
-    """Did car a really get in front of car b on the track round t? None = cannot be told."""
+    """Did car a really get in front of car b on the track round t? None = cannot be told.
+    It asks only for level or behind first and in front later. That the car must be CLEAR in front is seen to by
+    alongside() and _put_right(). The callers act on False only, so a pass that cannot be told stays in the list."""
     w = way(race)
     d = w.lead(a, b, t - LOOK[0], t + LOOK[1]) if w else None
+    # True: at some moment b was level or in front, and later a was in front
     if d is None or len(d) < 10:
         return None
     d = d - w.len * np.round(np.median(d) / w.len)      # only the two on the road: a lap counted wrong does not matter
@@ -133,6 +178,7 @@ def alongside(race, a, b, t):
     None = cannot be told."""
     w = way(race)
     d = w.lead(a, b, t - SPELL, t + SPELL) if w else None
+    # d: metres a is in front, five times a second (as Way.lead); i: the sample at t
     if d is None or len(d) < 10:
         return None
     t0 = max(t - SPELL, w(a)[0][0], w(b)[0][0])
@@ -143,21 +189,33 @@ def alongside(race, a, b, t):
     if not len(k):
         return None
     k = int(k[np.abs(k - i).argmin()])                 # where the middles cross, nearest the change of order
+    # from there out to both sides, to the first sample at which one of them is clear
     far = np.flatnonzero(np.abs(d) > CLEAR)
     s0, s1 = far[far < k], far[far > k]
-    if not len(s0) or not len(s1):
+    if not len(s1):
         return None                                    # alongside longer than looked at
-    s0, s1 = int(s0[-1]), int(s1[0])
-    x = np.flatnonzero(np.sign(d[s0:s1]) != np.sign(d[s0 + 1:s1 + 1]))
-    last = t0 + (s0 + int(x[-1]) + 1) * .2 if len(x) else t0 + k * .2
-    return t0 + (s0 + 1) * .2, t0 + s1 * .2, int(np.sign(d[s0])), int(np.sign(d[s1])), last
+    s1 = int(s1[0])
+    cut, first = (race['raw'].get('before') or {}).get('t'), next((o for _, o in race['raw']['order']), [])
+    if len(s0):
+        s0 = int(s0[-1])
+        before = int(np.sign(d[s0]))
+    elif cut is not None and t0 - cut < 1 and a in first and b in first:
+        # side by side already where a piece of a split replay begins: in front before is what rF2's order at the cut says
+        s0, before = -1, 1 if first.index(a) < first.index(b) else -1
+    else:
+        return None
+    i0 = max(s0, 0)
+    x = np.flatnonzero(np.sign(d[i0:s1]) != np.sign(d[i0 + 1:s1 + 1]))
+    last = t0 + (i0 + int(x[-1]) + 1) * .2 if len(x) else t0 + k * .2
+    return t0 + (s0 + 1) * .2, t0 + s1 * .2, before, int(np.sign(d[s1])), last
 
 
 def side_by_side(race, out, name):
     """Times two cars were alongside and came out in the same order: one 'side by side' event each. A pass that came
-    out of a time alongside gets how long they were alongside. From race['raw']['alongside'] (order())."""
+    out of a time alongside gets how long they were alongside. From race['raw']['alongside'], see the top of the file."""
     for a0, a1, front, back, n, passed_, x in race['raw'].get('alongside', ()):
         if passed_:
+            # the pass event of these two at that moment. It can be gone: a pass of a car that is out of the race
             e = min((e for e in out if e['kind'] == 'pass' and e['car'] == front and e.get('other') == back and abs(e['t'] - x) < 5),
                     key=lambda e: abs(e['t'] - x), default=None)
             if e is not None:
@@ -171,14 +229,6 @@ def side_by_side(race, out, name):
     return out
 
 
-def _finish(race):
-    """(the leader's finish, {car: its own finish})."""
-    cr = race['raw']['cross']
-    top = max((x[1] for rows in cr.values() for x in rows if x[2] == 0), default=0)
-    flag = min((x[0] for rows in cr.values() for x in rows if x[2] == 0 and x[1] == top), default=race['length'])
-    return flag, {c: next((x[0] for x in rows if x[2] == 0 and x[0] >= flag), race['length']) for c, rows in cr.items()}
-
-
 def rejoins(race):
     """Every return to the track after a stop: [dict(t, car, stop, near)]. near: [(seconds, car, laps)]
     of the cars that come by the same place within 30 s: below 0 = it was there before (in front), and how many laps
@@ -188,8 +238,9 @@ def rejoins(race):
     w, out = way(race), []
     if not w:
         return out
-    _, end = _finish(race)
+    _, end = raceread.finish(race)
     for c, lst in pitstops.stops(race).items():
+        # each stop: where the car is as it is back on the track, and when every other car comes by that same place
         for s in lst:
             t = s['out']
             me = w.where(c, t) if t is not None and t < end.get(c, race['length']) else None
@@ -216,12 +267,17 @@ def rivals(race, events=()):
 
     A battle: the car right in front or right behind, on the same lap and of the same class (if the results file
     says it), not further than FIGHT s away. s = metres between them round the lap / the speed of the faster one, as TinyPedal's relative_time_gap.
-    Where Studio found a pass or a time side by side the other car of that is the rival (ROUND_IT). No cars in the pit lane, out of the race, or past the flag."""
+    Where Studio found a pass or a time side by side the other car of that is the rival (ROUND_IT). No cars in the pit lane, out of the race, or past the flag.
+
+    Example: A runs 0.8 s behind B, so B is its rival. At 100 s C comes to 0.5 s behind A and stays there: at 103 s (STAY)
+    the row of B ends and one of C begins. Had C fallen back at 102 s, nothing would have changed. Later C is more than
+    1.5 s away (APART) from 110 s on: at 113 s the row ends, and A has no rival until a car is within 1 s (FIGHT) again."""
     out, w = {}, way(race) if race.get('session') in (None, 'Race') else None
+    # used by teltrace.py. Four times a second; a class at a time, as a table: cars down, moments across
     if not w:
         return out
     raw, ros, dt = race['raw'], race['roster'], .25
-    start, (_, end) = raceread.green(raw), _finish(race)
+    start, (_, end) = raceread.green(raw), raceread.finish(race)
     T = np.arange(start, race['length'], dt)
     lane, gone, tow, classes = pitstops.lane(race), retired(race), towed(race), {}
     # the class it raced in is only in rF2's results file: carClass is the model of the car (a Ferrari and a Porsche of one class differ)
@@ -231,12 +287,14 @@ def rivals(race, events=()):
     for c in raw['track']:
         if c in ros and not ros[c].get('safetyCar') and w(c) is not None and raw['drive'].get(c) is not None and len(raw['drive'][c]) == len(raw['track'][c]):
             classes.setdefault(known.get(c) or model.get(ros[c].get('carClass', ''), only), []).append(c)
+    # deeds: the passes and the times side by side of each car
     deeds = {}
     for e in sorted((e for e in events if e['kind'] in ('pass', 'side by side') and e.get('other') is not None and e['t'] >= start), key=lambda e: e['t']):
         for x, y in ((e['car'], e['other']), (e['other'], e['car'])):
             deeds.setdefault(x, []).append((e['t'], e['t'] - ROUND_IT[0], max(e['t'], e.get('end') or 0) + ROUND_IT[1], y))
     for cars in classes.values():
         n = len(cars)
+        # W: way of each car at each moment, nan while it does not race; V: its speed in m/s
         W, V = np.full((n, len(T)), np.nan, np.float32), np.zeros((n, len(T)), np.float32)
         for i, c in enumerate(cars):
             t, m = w(c)
@@ -246,9 +304,11 @@ def rivals(race, events=()):
             for a, b in list(lane.get(c, ())) + list(tow.get(c, ())):
                 W[i, (T >= a) & (T < b)] = np.nan
         gap = lambda i, j, k: abs(float(W[i, k] - W[j, k])) / max(float(V[i, k]), float(V[j, k]), 1.0)      # nan: one of them is not racing now
+        # order: the cars at each moment from the front to the back; place: where each car is in that
         order = np.argsort(-np.nan_to_num(W, nan=-1e9), axis=0)
         place = np.argsort(order, axis=0)
         for i, c in enumerate(cars):
+            # the nearer of the car in front and the one behind at each moment: near in s, who = its row
             near, who = np.full(len(T), np.inf), np.full(len(T), -1)
             for d in (-1, 1):
                 p = place[i] + d
@@ -257,6 +317,7 @@ def rivals(race, events=()):
                 g = np.abs(W[i] - W[j, np.arange(len(T))]) / np.maximum(np.maximum(V[i], V[j, np.arange(len(T))]), 1)
                 ok &= g < near                         # nan is not
                 near[ok], who[ok] = g[ok], j[ok]
+            # now: the rival; far: since when it is too far away; other, since: another car that is nearer, and since when
             rows, now, far, other, since = [], None, None, None, None
             busy = np.flatnonzero(near <= FIGHT)
             k = int(busy[0]) if len(busy) else len(T)
@@ -296,7 +357,9 @@ def rivals(race, events=()):
 
 def _with_events(rows, deeds, start):
     """The rows of one car with the passes and times side by side in them: in a train of cars the nearest one is not always
-    the one it is fighting. deeds: [(moment, from, to, the other car)] by moment."""
+    the one it is fighting. deeds: by moment; fields of deeds and spans: top of the file.
+    Two that overlap are cut halfway between their moments: a pass on B at 100 s (95 to 103) and one on C at 104 s (99 to
+    107) give B until 102 s and C from there. In the end a row under 0.5 s that is left between two others goes to the one before it."""
     spans = []
     for t, a, b, d in deeds:
         a = max(a, start)
@@ -338,8 +401,9 @@ def swaps(race, group, near=30.0, laps=6):
     if not w:
         return []
     S = sorted(((s['t_in'] if s['t_in'] is not None else s['box'], s['out'], c, s) for c, l in pitstops.stops(race).items() for s in l if s['out'] is not None), key=lambda x: x[:3])
-    flag, _ = _finish(race)
+    flag, _ = raceread.finish(race)
     lap = np.median([x[3] for rows in race['raw']['cross'].values() for x in rows if x[2] == 0 and x[3] > 0] or [100])
+    # S: every stop as (into the pit lane, back on the track, car, stop), by time
     out, of = [], {}
     for x in S:                                        # each car's own stops: only these can lie in between
         of.setdefault(x[2], []).append(x)
@@ -348,6 +412,8 @@ def swaps(race, group, near=30.0, laps=6):
         v = w.where(c, t)
         at = None if v is None else w.when(d, v, t, 120.0)
         return None if at is None else at - t
+    # every pair of stops: the gap 1 s before the first car went in and 1 s after the last one came out. The sign must have
+    # changed, with no other stop of these two in between
     for i, (a, b, c, s) in enumerate(S):
         for a2, b2, d, s2 in S[i + 1:]:
             if a2 - a > laps * lap:
@@ -367,23 +433,27 @@ def spins(race):
     most; from ROUND on it is a spin. before: km/h just before; slow: the slowest until it points forward again."""
     r, out = race['raw'], []
     start = raceread.green(r)
-    _, end = _finish(race)
+    _, end = raceread.finish(race)
     for c, tr in r['track'].items():
         dr = r['drive'].get(c)
         if c not in race['roster'] or race['roster'][c].get('safetyCar') or dr is None or len(tr) < 50 or len(dr) != len(tr):
             continue
         t, x, z = (np.asarray(tr.col(k), float) for k in (0, 1, 2))
         v, yaw = np.asarray(dr.col(0), float), np.asarray(dr.col(4), float) + math.pi
+        # the way it goes: from two positions before to two after. yaw + pi is the nose (raceread.drive)
         dx, dz, dt = (np.zeros(len(t)) for _ in range(3))
         for q, p in ((dx, x), (dz, z), (dt, t)):
             q[2:-2] = p[4:] - p[:-4]
         real = np.hypot(dx, dz) / np.maximum(dt, .01) * 3.6         # km/h from the positions
+        # only where the positions agree with the car's own speed, and above 8 km/h: below that the direction is noise.
+        # With positions more than 0.25 s apart dt is over 1 s: no spin is seen there
         ok = (dt > 0) & (dt < 1) & (real > 8) & (np.abs(real - v) < .5 * np.maximum(v, real) + 15)
         ang = np.degrees(np.abs(np.remainder(yaw - np.arctan2(dx, dz) + math.pi, 2 * math.pi) - math.pi))
         ang[~ok] = 0
         big = np.flatnonzero((ang > SLIDE) & (t > start) & (t < end.get(c, race['length'])))
         if not len(big):
             continue
+        # g: the samples of one spin
         for g in np.split(big, np.flatnonzero(np.diff(t[big]) > JOIN) + 1):
             i = g[0]
             if abs(np.degrees(np.unwrap(yaw[max(0, i - 10):g[-1] + 1])[-(len(range(i, g[-1] + 1))):] - yaw[max(0, i - 10)])).max() < SLIDE / 2:
@@ -401,8 +471,7 @@ def spins(race):
 
 def _alongside_flip(race, spells, c, d, t):
     """c went in front of d at t in rF2's order: the time they were alongside round it, joined with the one seen
-    already. spells[{c, d}] = [[from, to, in front before, in front after, changes of order, {car: the last time rF2's
-    order put it in front}]]."""
+    already. spells: see the top of the file."""
     lst = spells.setdefault(frozenset((c, d)), [])
     sp = next((x for x in lst if x[0] - .5 <= t <= x[1] + .5), None)
     if sp is None:
@@ -423,30 +492,6 @@ def _alongside_flip(race, spells, c, d, t):
     sp[5][c] = t
 
 
-def _flag(race):
-    """(was the race over in this recording: True, False or None = not said, the winner's time at the line). By rF2's own
-    plan of the race, as directing.Race.over() and final_t()."""
-    raw = race['raw']
-    laps = {c: raceread.line_rows(race, c)[0] for c in race['roster'] if not race['roster'][c].get('safetyCar')}
-    # the line crossed from the grid is no lap: it has 0 laps done and no sector before it
-    for c, x in laps.items():
-        rows = raceread.line_rows(race, c)[1]
-        if rows and not rows[0][1] and not any(l and raceread.green(raw) < t < rows[0][0] for t, _, l, _ in raw['cross'].get(c, ())):
-            laps[c] = x[1:]
-    last, plan = max((x[-1] for x in laps.values() if x), default=None), raw.get('plan') or []
-    if last is None or not plan:
-        return None, _finish(race)[0]
-    _, n, end = ([p for p in plan if p[0] <= last] or plan[:1])[-1]
-    if 0 < end < 1e30:                                 # a race on time: the first car on the lead lap over the line once it is up
-        done = {c: sum(t < end for t in x) for c, x in laps.items()}
-        line = [t for c, x in laps.items() if done[c] == max(done.values()) for t in x if t >= end]
-        return last >= end, min(line, default=_finish(race)[0])
-    if 0 < n < 2 ** 31 - 1:                            # a race on laps: the first car to complete them
-        line = [x[n - 1] for x in laps.values() if len(x) >= n]
-        return bool(line), min(line, default=_finish(race)[0])
-    return None, _finish(race)[0]
-
-
 def _stood_from(t, v, k):
     """The first sample of the standing that sample k is in. A twitch of under 1 s while it stands does not end it
     (pitstops._still)."""
@@ -460,15 +505,16 @@ def _stood_from(t, v, k):
 
 def towed(race):
     """{car: [(when it stopped, when it was back in the race)]}: cars that stopped on the track, were towed to their
-    garage and drove out again (user, 28 Dec 2026: "car has rejoined after tow to pits for repairs"). The tow is a jump
+    garage and drove out again. The tow is a jump
     in the car's own positions (TOW). Back in the race = rF2's record that it left the pit lane; without one, when it
     drove off."""
     if '_towed' in race:
         return race['_towed']
+    # races only, as retired()
     if race.get('session') not in (None, 'Race'):
         return race.setdefault('_towed', {})
     raw, out = race['raw'], {}
-    start, flag = raceread.green(raw), _flag(race)[1]
+    start, flag = raceread.green(raw), raceread.flag(race)[1]
     for c, x in race['roster'].items():
         tr, dr = raw['track'].get(c), raw['drive'].get(c)
         if x.get('safetyCar') or not tr or not dr or len(tr) != len(dr) or len(tr) < 50:
@@ -478,6 +524,7 @@ def towed(race):
         d, dt = np.hypot(np.diff(px), np.diff(pz)), np.maximum(np.diff(t), .01)
         go = np.flatnonzero(v >= 1)
         for j in np.flatnonzero((d > TOW[0]) & (d / dt > TOW[1])) + 1:         # j: the first sample at the new place
+            # k: the samples from then on at which it moves; i: where its standing still began, before the jump
             k = go[go >= j]
             if v[j] >= 1 or not len(k) or t[k[0]] - t[j] < TOW[2] or t[k[0]] >= flag:
                 continue                               # it drives on at once, or never again before the flag
@@ -510,7 +557,7 @@ def once_out(race, events):
             return not (k == 'close rejoin' and is_out(race, e['car'], t + 1))     # out of its box and into its garage
         if k == 'driver change':
             return retired(race).get(e['car'], 1e18) > t                          # while it is repaired
-        return k in ('pit stop', 'wall', 'wheel off', 'wing off') and not is_out(race, e['car'], t - 1)
+        return k in ('pit stop', 'wall', 'kerb', 'wheel off', 'wing off') and not is_out(race, e['car'], t - 1)
     return [e for e in events if keep(e)]
 
 
@@ -523,7 +570,7 @@ def retired(race):
     if race.get('session') not in (None, 'Race'):      # practice, qualifying: a car that parks has lost no place
         return race.setdefault('_retired', {})
     raw, out = race['raw'], {}
-    start, (over, flag) = raceread.green(raw), _flag(race)
+    start, (over, flag) = raceread.green(raw), raceread.flag(race)
     for c, x in race['roster'].items():
         tr, dr = raw['track'].get(c), raw['drive'].get(c)
         if x.get('safetyCar') or not tr or not dr or len(tr) != len(dr):
@@ -549,11 +596,13 @@ def drop_out(race):
     if not (gone or tow) or not raw['order']:
         return
     rows, out, done = raw['order'], [], set()
+    # done: the cars that are out now. A row is added to the order at the moment itself, between two of rF2's records
     # (when, which car, None = out, else the seconds it was out: back)
     left = sorted([(t, c, None) for c, t in gone.items()] + [y for c, l in tow.items() for a, b in l for y in ((a, c, None), (b, c, b - a))], key=lambda y: y[:2])
     raw.setdefault('order_rf2', rows)
 
     def back(o):
+        """The order o with the cars that are out put behind all others."""
         return [c for c in o if c not in done] + [c for c in o if c in done]
 
     def fall(until, before, now):
@@ -585,7 +634,9 @@ def drop_out(race):
 
 
 def order(race):
-    """The running order of the race: rF2's, put right (_put_right), and the cars that stopped for good out of it."""
+    """The running order of the race: rF2's, put right (_put_right), and the cars that stopped for good out of it.
+    Once per race: race['raw']['order'] is replaced. racecache.load() saves the race before this, so the file on disk
+    has rF2's own order. A change here needs no new reading of the replays."""
     if 'drops' not in race:
         _put_right(race)
         drop_out(race)
@@ -594,11 +645,15 @@ def order(race):
 def _put_right(race):
     """rF2's running order with the wrong seconds taken out: where a car was put in front of one that stayed ahead of it
     on the track, and put back behind it later, it stays behind it all the time. race['raw']['order_rf2'] keeps
-    what the replay says."""
+    what the replay says.
+    Note: this also runs for practice and qualifying, where rF2's order is by lap time and the place on the road says nothing
+    about it. Leaving it out there is more than one line: Standard.events makes the passes
+    from changes in this same order, so the events of such a session change too."""
     raw = race['raw']
     if 'order_rf2' in raw or not way(race):
         return
     rows, start, flips, open_, spells = raw['order'], raceread.green(raw), [], {}, {}
+    # the fields of flips, open_ and spells: top of the file
     prev = None
     for t, o in rows:
         if prev and t >= start and o != prev:         # the same order as before: nobody went in front of anybody
@@ -641,6 +696,7 @@ def _put_right(race):
         out = []
         for t, o in rows:
             for a, b, c, d in flips:
+                # moved to just behind the other car: the cars between them move up
                 if start < t and a <= t < b and c in o and d in o and o.index(c) < o.index(d):      # the order at the green stays rF2's
                     o = [x for x in o if x != c]
                     o.insert(o.index(d) + 1, c)
@@ -649,16 +705,35 @@ def _put_right(race):
     race['order_fixed'] = flips
 
 
+def not_new(race, events):
+    """The events without those that only repeat how things stood where a piece of a split replay begins (raceread._before):
+    a part that was off already, a stop in the pits that had begun, a car that had dropped out. They happened in the piece
+    before. The state itself stays: such a car is in the pit lane, or behind all others in the order."""
+    b = race['raw'].get('before')
+    if not b:
+        return events
+    parts = {(c, 'part bits 0x%05x' % bits) for _, c, _, _, bits in b['parts']}      # with the bits: another part can go at that same moment
+    old = lambda e: (e['kind'] in ('wheel off', 'wing off') and (e['car'], e['raw']) in parts or e['kind'] == 'retired' or
+                     e['kind'] == 'pit stop' and e['car'] in b['pit'] and race['raw']['drive'][e['car']][0][0] < 1)      # it stood already
+    return [e for e in events if e['t'] != b['t'] or not old(e)]
+
+
 def add(race, out, name, group):
-    """The events of this file into the list `out` (see raceread.events), and the passes and cars off the track that
+    """The events of this file into the list `out` (made by events() of the event rules), and the passes and cars off the track that
     they replace taken out. No pass of a car that is out of the race: it dropped out
-    (retired(), towed()), and none by its getting its place back after a tow."""
+    (retired(), towed()), and none by its getting its place back after a tow.
+    name(car, t): the driver at that moment; group(car): the class it raced in. Without a track map only the first of
+    these is done. Take care with the words of a text: directing._coded and _rank read them again, and this file looks for
+    'on the left' in the text of an off track event."""
     back = {(c, t) for t, c, _, _ in race.get('back') or ()}
+    out = not_new(race, out)
     out = [e for e in out if e['kind'] != 'pass' or not any(is_out(race, c, e['t']) or (c, e['t']) in back for c in (e['car'], e.get('other')))]
     if not way(race):
         return out
     out = [e for e in out if e['kind'] != 'pass' or passed(race, e['car'], e['other'], e['t']) is not False]
     out = side_by_side(race, out, name)
+    # spins and slides. A spin takes the place of the off track event with it; a slide is left out when the car also went
+    # off or hit something then
     for s in spins(race):
         a, b, c = s['t'], s['end'], s['car']
         near = [e for e in out if c in (e['car'], e.get('other')) and a - 5 < e['t'] < b + 3 and e['kind'] in ('off track', 'contact', 'wall')]
@@ -675,6 +750,7 @@ def add(race, out, name, group):
             text = text + ' and goes off on the %s' % side if off['t'] >= a else '%s goes off on the %s and spins' % (name(c, a), side)
         out.append(dict(t=min(a, off['t']) if off else a, kind='spin', car=c, other=None, angle=s['angle'], text='%s (%s)' % (text, what),
                         raw='nose %.0f degrees off the way it goes%s' % (s['angle'], '; ' + off['raw'] if off else ''), proven=True, **({'off': off['off']} if off else {})))
+    # close rejoins: the nearest car within NEAR s; one it fights for the place with (same lap and class) goes first
     for x in rejoins(race):
         close = [n for n in x['near'] if abs(n[0]) <= NEAR]
         if not close:

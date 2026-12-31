@@ -6,7 +6,26 @@
                 read the race report (report() here). Only data.
 
 Both give the same: a list of cuts. Studio checks each one (check() here) and
-plays them with its own rules: shortest view, TV while side by side, merging."""
+plays them with its own rules: shortest view, TV while side by side, merging.
+
+The way of the data:
+  main.py _race_view()  makes a Race (r) of the race that is open
+  report() and prompt_race()   r as text for an AI, which answers with a script
+  run()                 a rule set's direct(r) in a thread of its own, at most LIMIT seconds
+  check()               cuts -> [(event, pick)], or Bad with every mistake named
+  remarks()             what is allowed but probably not meant (scripts only)
+  main.py _set_reel()   the picks become the Reel ticks: checks/<race>.picks.json
+  main.py _clip(), _parts(), _plan() and reel.py   picks -> clips with cameras
+
+Words used here:
+  car, slot    rF2's slot number of a car. It keeps it when the driver changes.
+  t            seconds in the replay. Race time ("clock") is t - r.green.
+  cut          what a script or a rule set gives: a dict with the KEYS below.
+  pick         what is left of a cut after the check, with Studio's own names: cam, shots,
+               before, after, film, part, say, say2 (comment, comment2), cards, scene,
+               auto (the score), moment (an event made for this cut), moved.
+  moment       an event of kind 'moment': a cut that names a time and a car, no event.
+Used by app/main.py, script_tab.py, direction_tab.py and remote.py."""
 import passinfo
 import eventrules
 import bisect
@@ -34,15 +53,16 @@ import raceread
 import radar
 import reel
 
-LIMIT = 60               # s a rule set may think
-MAX = 512 * 1024
+LIMIT = 60               # s a rule set may think. The text for the AI says it too (prompt_rules)
+MAX = 512 * 1024         # bytes of a file, and characters of pasted text, that are looked at. A script or rule set is far smaller
 SHIPPED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'directors')
 PROMPTS = os.path.join(os.path.dirname(SHIPPED), 'prompts')
-CAM_WORD = {v: k for k, v in filming.CAMERAS.items()}
+CAM_WORD = {v: k for k, v in filming.CAMERAS.items()}      # Studio's own camera name -> the word in scripts, rule sets and styles
 
 
 class Bad(Exception):
-    """Something in a rule set or direction that cannot be used."""
+    """Something in a rule set or direction that cannot be used. Its text is shown to the user
+    and, with "Copy mistakes for AI", sent to the AI: write it so that both understand it."""
 
 
 def seconds(clock):
@@ -57,15 +77,38 @@ def seconds(clock):
 
 
 # -------------------------------------------------------------------- the race
+# ATTENTION: the docstrings of the methods of Race are not only for programmers. _help() puts the
+# signature and docstring of every method without a leading _ into the text an AI gets to write a rule
+# set with. A changed docstring is a changed program: explain things in # comments instead. A new
+# public method is offered to every rule set at once; a removed one breaks the users' rule sets.
+#
+# The records it reads, race['raw'] (made by raceread.py):
+#   order      [(t, [slot, first place first])], the running order, corrected by moments.py
+#   order_rf2  the same as rF2 wrote it
+#   cross      {slot: [(t, laps done before it, line, lap time; 0 or less = none)]}, line 0 = the finish line, 1 and 2 = the sectors
+#   plan       [(from t, laps, end t)], the end of the race as rF2 planned it
+#   track      {slot: table of t, x, z}
 class Race:
     """What a rule set sees of the race. Times (t) are seconds in the replay;
     cars are slot numbers. Everything comes from the replay's own records."""
 
+    # events: Studio's list, with the user's copies. style: {(section, setting): value} (filming.py).
+    # focus: cars ticked in Auto highlights. The functions come from the main window, so that a rule
+    # set gets the same answers as the video: plan(picks, with_shots) -> [(from, to, shots)],
+    # clip(event, pick) -> dict(before, after, camera, film, shots), own_camera(event), hidden(event)
+    # (True = the user hid it or marked it wrong). numbers: {slot: car number typed or recorded}.
+    # stop_words(car, stop) -> the work done at a stop in words. main.py also makes a Race with only
+    # the first three arguments, for the finish events.
+    # Making one costs up to a second on a long race: it works out how each pass happened.
     def __init__(self, race, events, style, focus=(), plan=None, clip=None, own_camera=None, hidden=lambda e: False, numbers=None, stop_words=None, never=''):
         self._stop_words, self.never = stop_words, never       # never: what the AI must not write about
         self._numbers, self._codes = numbers or {}, {}
         self._race, self._plan, self._clip, self._own = race, plan, clip, own_camera
+        # The number of an event in scripts and in the AI's text is its place in this list. So the numbers
+        # move when the list changes: a copy the user makes, other event rules, a newer Studio. check_one()
+        # therefore also looks at the time.
         self._all = dict(enumerate(e for e in events if e['kind'] != 'moment'))
+        # copies: what a rule set changes in them does not reach Studio's own list
         ev = [dict(e, id=i) for i, e in self._all.items()]
         self.style = dict(style)
         self.minutes = style['highlights', 'length']
@@ -84,13 +127,15 @@ class Race:
         self._order_t = [o[0] for o in self._orders]
         self._fresh_t = [o[0] for o in race['raw'].get('order_rf2', self._orders)]      # rF2's own records, without the rows moments.drop_out() adds
         self.green = next((e['t'] for e in ev if e['kind'] == 'start'), 0.0)
+        # cars that raced: in the running order at least once, with positions, and not the safety car
         ran = {c for _, o in self._orders for c in o}
         self.cars = sorted(c for c in race['roster'] if c in ran and not race['roster'][c].get('safetyCar') and len(race['raw']['track'].get(c) or ()))
-        self._ts, self._fights, self._laps = {}, {}, {}
+        self._ts, self._fights, self._laps = {}, {}, {}          # worked out once: times of the positions, battles(), laps()
         for e in self.events:                        # the lap as laps() counts it, the same everywhere
             if e['car'] is not None and e['lap']:
                 e['lap'] = self.lap_at(e['car'], e['t'])
         self.length = race['length']
+        # how many cars have a driver of this name: with more than one, name() adds the car's number
         self._called = collections.Counter(n for c in self.cars for n in drivers.names(race, c))
 
     # who
@@ -231,6 +276,8 @@ class Race:
             line = []
         return line[0] - .01 if line else self.length
 
+    # The docstring's last sentence means: cars that never took the flag come after the others, in the
+    # running order of just before the first car finished.
     def final_order(self):
         """The finishing order as rF2's results have it: most laps first, then who crossed the line
         first; each car with its first crossing once the race time is up. Cars that never took the flag after it."""
@@ -245,6 +292,10 @@ class Race:
         fin = [c for _, _, c in sorted(done)]
         return fin + [c for c in self.order(t0 - .01) if c not in fin]
 
+    # The order of the list is the finishing order, not the order in which they cross the line (several
+    # classes: the second in the list can cross after the third). The time is finish(), the car's LAST
+    # crossing. Normally rF2 writes none after the flag: read from 19 finished races, it was the car's first
+    # crossing after the flag for every winner but one class winner, 3.8 s later (30 Dec 2026).
     def winners(self):
         """[(car, class, time at the line, text)]: who wins the race, then who wins each other class, as they cross the line. [] while the race is not over."""
         if self.over() is False:
@@ -290,6 +341,7 @@ class Race:
         return [dict(at=t, film=c, camera=CAM_WORD[f('camera')], before=min(f('before'), t), after=min(f('after'), self.length - t), title=x, comment=x, late=True)
                 for c, _, t, x in self.winners()] if f('show') else []
 
+    # (x, z, heading, km/h) or None: radar.pose, with the car's list of times kept between calls
     def _pose(self, car, t):
         if car not in self._ts:
             tr = self._race['raw']['track'].get(car)
@@ -306,6 +358,8 @@ class Race:
         p, q = self._pose(a, t), self._pose(b, t)
         return math.hypot(p[0] - q[0], p[1] - q[1]) if p and q else None
 
+    # [dict(t_in, box, go, out, ...)] of pitstops.py: into the lane, stops in the box, drives off, out of
+    # the lane, all times in the replay; one that is not known is None. race['pits'] can be a pair.
     def _stops(self, car):
         p = self._race.get('pits')
         return ((p[0] if isinstance(p, (tuple, list)) else p) or {}).get(car, ())
@@ -322,6 +376,8 @@ class Race:
                 for n, (t, _) in enumerate(self.laps(c), 1):
                     at[c][n] = t
             run, out = {}, []
+            # lap by lap; run: {(behind, ahead): (first lap, smallest gap)} of the pairs that are close now. One lap
+            # more than there are (+ 2), so that a fight that lasts to the end is closed too.
             for n in range(1, max((len(v) for v in at.values()), default=0) + 2):
                 o = sorted((v[n], c) for c, v in at.items() if n in v)
                 near = {(q, p): b - a for (a, p), (b, q) in zip(o, o[1:]) if b - a <= gap}
@@ -342,6 +398,7 @@ class Race:
         for e in self.events:
             if e['kind'] not in ('pass', 'contact', 'side by side') or e.get('copy') or e.get('other') is None or e['car'] is None or e['t'] < self.green:
                 continue
+            # the same two cars, whoever is in front
             k = frozenset((e['car'], e['other']))
             if k in open_ and e['t'] - max(x.get('end', x['t']) for x in open_[k]) <= gap:
                 open_[k].append(e)
@@ -361,6 +418,8 @@ class Race:
             end = won.get(car, self.length)
             if car is None:
                 car = lead(self.final_order())
+            # who led at each record of the order; the last record in which it was somebody else is the one before
+            # the winner took the lead for good
             rows = [(t, lead([c for c in o if c in self.cars])) for t, o in self._orders if self.green <= t <= end]
             lost = [i for i, (_, c) in enumerate(rows) if c != car]
             if car is None or not lost or lost[-1] + 1 >= len(rows):
@@ -377,6 +436,7 @@ class Race:
         a, b = s['t_in'] or s['box'], s['out'] or s['go']
         if b is None:
             return self.place(car, a - .01), None, []
+        # the first order rF2 itself wrote after the car was back: rows added by moments.py do not count here
         after = next((t for t in self._fresh_t if t >= b), b)      # rF2 writes the order every few seconds
         p, q, was = self.place(car, a - .01), self.place(car, after), self.order(a - .01)
         ahead = set(was[:p - 1]) if p else set()
@@ -393,6 +453,7 @@ class Race:
         S = [(s['t_in'] or s['box'], s['out'] or s['go'], c, s) for c in self.cars for s in self._stops(c) if (s['out'] or s['go'])]
         out, S = [], sorted(S, key=lambda x: x[:3])
         for i, (a, b, c, s) in enumerate(S):
+            # the middle lap time of this car: stops more than `laps` of those apart are not compared
             lap = sorted(v for _, v in self.laps(c) if v)
             for a2, b2, d, s2 in S[i + 1:]:
                 if not lap or a2 - a > laps * lap[len(lap) // 2]:
@@ -431,6 +492,8 @@ class Race:
         ago = [t - b for b in (s['out'] or s['go'] for s in self._stops(car)) if b and 0 <= t - b <= within]
         return 'left the pits %.0f s before' % min(ago) if ago else ''
 
+    # KNOWN PROBLEM: the first opening that fits counts. A car that closed it less than `within` s ago and has
+    # it open again gets "closed ... before" (seen with a made-up car, 30 Dec 2026). Not repaired.
     def drs_note(self, car, t, within=10.0):
         """'had DRS open', 'closed DRS 1.2 s before' (up to `within` s), or ''."""
         for a, b in self.drs.get(car, ()):
@@ -455,9 +518,13 @@ class Race:
         return n, dict(out)
 
     # the reel
+    # Cuts of a rule set -> [(event, pick)]. An event of r.events may be given as it is: it has an 'id' and
+    # no 'event'. Numbers as "at" are allowed (True): only rule sets come here.
     def _picks(self, cuts):
         return [check_one(self, c if 'event' in c or 'id' not in c else dict(event=c['id']), True) for c in cuts]
 
+    # One span, also for a pit stop that will play as two clips (main.py _parts): for the real length use
+    # seconds() or screen().
     def clip(self, event):
         """(from, to) this event's clip has by the filming style, or as the user set it."""
         e = self._all[event['id']]
@@ -491,6 +558,8 @@ class Race:
 
 
 # ------------------------------------------------------------- checking the cuts
+# All a cut may have. A word that is not here refuses the cut, so that a typing error does not pass unseen.
+# What is accepted but does nothing: "late" and "title" in a cut that has an "event" (only a moment uses them).
 KEYS = {'event', 'at', 'film', 'camera', 'shots', 'before', 'after', 'comment', 'comment2', 'part', 'score', 'title', 'late', 'cards', 'scene'}
 SCENES = ('start', 'race', 'finish')     # the overlay's scenes a cut may ask for
 SHOTS = 12               # cameras in one cut's "shots", at most
@@ -507,6 +576,7 @@ def _when(r, c, at):
     """The time of a cut: its "at", else that of its event."""
     if at is not None:
         return at
+    # the same reading of "event" as in check_one: a number, "12", "#12" or an event of r.events
     n = c.get('event')
     n = n.get('id') if isinstance(n, dict) else n
     n = int(n.strip('# ')) if isinstance(n, str) and re.fullmatch(r'\s*#?\d{1,6}\s*', n) else n
@@ -515,8 +585,10 @@ def _when(r, c, at):
 
 def _filmed(r, film, t):
     """The cars "film" may mean: a driver's name, "car 20", or "#20". With more than one
-    car that has a driver of that name: the one that driver is in at t."""
+    car that has a driver of that name: the one that driver is in at t. Returns [slot]: none
+    or several = the cut is refused, with a text that asks for the car."""
     w = ' '.join(film.lower().split())
+    # tried in this order: the name Studio itself uses for the car, the car's number or code, any of its drivers
     for said in (lambda x: w in {r.name(x).lower(), r.name(x, t).lower() if t is not None else ''},
                  lambda x: re.sub(r'^(car\s*)?#?', '', w) == r.code(x).lower(),
                  lambda x: w in {n.lower() for n in r.drivers(x)} | {('%s #%s' % (n, r.number(x))).lower() for n in r.drivers(x)}):
@@ -539,7 +611,11 @@ def _at(r, at, numbers):
 
 
 def _cards(r, cards, a, b, numbers=False):
-    """More cards in one cut: [[time in the replay, comment, comment2]]."""
+    """More cards in one cut: [[time in the replay, comment, comment2]]. a, b: the cut's start and
+    end, times in the replay. KNOWN PROBLEM: a cut without "before" or "after" is taken as 900 s
+    here, because the real length is only known later (main.py _clip). So a card can pass that is
+    outside its clip: one after the end is never shown (remarks() then says "on screen for -25 s"),
+    one from before the start is up from the first moment in place of the cut's own comment."""
     if not isinstance(cards, list) or len(cards) > 20:
         raise Bad('"cards" should be a list of at most 20')
     out = []
@@ -550,7 +626,7 @@ def _cards(r, cards, a, b, numbers=False):
             t = _at(r, x.get('at'), numbers)
         except (ValueError, TypeError, AttributeError):
             raise Bad('"at": "%s" in "cards" is not a race time like 1:02:03' % str(x.get('at'))[:30])
-        if not a - .05 <= t <= b:
+        if not a - .05 <= t <= b:                            # .05: times in a script are rounded to 0.1 s
             raise Bad('the card at %s is not inside its cut' % str(x['at'])[:30])
         out.append([round(t, 2)] + [_fill(r, ' '.join(str(x.get(k) or '').split()), t)[:160] for k in ('comment', 'comment2')])
     return sorted(out)
@@ -573,6 +649,8 @@ def _shots(r, shots, e, main):
     if e['kind'] == 'first lap':
         raise Bad('"shots" cannot be used for the first lap: it follows the battles by itself')
     out = []
+    # "seconds" is needed for all but the last, and not under reel.HAND (1 s): times set by hand play as
+    # written, without the 5 s rule for automatic views (user, 21 Dec 2026)
     for n, x in enumerate(shots):
         if not isinstance(x, dict) or set(x) - {'camera', 'seconds', 'film'} or x.get('camera') is None:
             raise Bad('each of "shots" needs "camera" (and "seconds", and "film" if wanted)')
@@ -598,9 +676,15 @@ def _shots(r, shots, e, main):
 
 def check_one(r, c, numbers=False):
     """One cut -> (event, pick). The event is Studio's own, or a new `moment`.
-    numbers: "at" may be a number, a time in the replay (rule sets only)."""
+    numbers: "at" may be a number, a time in the replay (rule sets only).
+    Raises Bad at the first mistake. Changes nothing outside itself.
+    When "event" and "at" do not belong together the time counts, not the number: the
+    numbers change with the event list (see Race.__init__), the times do not. The number is
+    searched for in three steps, and pick['moved'] tells remarks() what happened."""
     if not isinstance(c, dict):
         raise Bad('a cut should be { ... }, not %s' % str(c)[:40])
+    # --- "at" and "film". KNOWN PROBLEM: a number in "film" is a slot, also in a script. Whoever writes
+    # "film": 20 there for car number 20 gets the car in slot 20, if there is one.
     odd = [k for k in c if k not in KEYS]
     if odd:
         raise Bad('"%s" is not something a cut can have' % str(odd[0])[:40])
@@ -620,6 +704,8 @@ def check_one(r, c, numbers=False):
         film = hit[0]
     if film is not None and (isinstance(film, bool) or film not in r.cars):
         raise Bad('there is no car %s in this race' % str(film)[:20])
+    # --- the event. 1.1 s: how far "at" may be from the event's own time. The race text gives whole seconds in
+    # the short code, so half a second off is normal; why exactly 1.1: reason not found.
     pick, n = {}, c.get('event')
     if n is not None:
         n = n.get('id') if isinstance(n, dict) else n
@@ -629,13 +715,14 @@ def check_one(r, c, numbers=False):
             raise Bad('there is no event %s' % str(n)[:20])
         e = r._all[n]
         if at is not None and abs(at - e['t']) > 1.1:       # a script from before lost wings were in the list: its number counts without them
-            for later in (('finish',), ('finish', 'wing off')):
+            for later in LATER[1:]:
                 old = [k for k, x in r._all.items() if x['kind'] not in later]
                 if n < len(old) and abs(at - r._all[old[n]]['t']) <= 1.1:
                     n = old[n]
                     e = r._all[n]
                     break
         if at is not None and abs(at - e['t']) > 1.1:         # a script from before 14 Dec 2026: other numbers; its time counts
+            # kinds that did not exist before 14 Dec 2026 come last: an old script cannot have meant one of those
             fits = [k for k, x in r._all.items() if abs(at - x['t']) <= 1.1 and (film is None or film in (x['car'], x.get('other')))]
             asked = n                                          # remarks() tells the user
             if fits:
@@ -649,6 +736,7 @@ def check_one(r, c, numbers=False):
             raise Bad('event %d is at %s, not at %s' % (n, e['clock'], r.clock(at)))
         if n is not None and film is not None and film != e['car']:
             pick['film'] = film
+    # --- no event (or one that is gone): a moment is made, an event of this cut only
     if n is not None:
         pass
     elif at is not None:
@@ -661,6 +749,7 @@ def check_one(r, c, numbers=False):
         pick['moment'] = e
     else:
         raise Bad('a cut needs "event" or "at"')
+    # --- the rest: each only if the cut has it. What is left out follows the filming style (main.py _clip)
     if c.get('camera') is not None:
         pick['cam'] = _camera(c['camera'], e)
     if c.get('shots') is not None:
@@ -675,6 +764,7 @@ def check_one(r, c, numbers=False):
         if c['part'] not in ('in', 'out') or not e.get('stop'):
             raise Bad('"part" is only for pit stops: in or out')
         pick['part'] = c['part']
+    # 160 characters at most, the rest is cut off without a word; remarks() speaks from 110 on
     for k, n in (('comment', 'say'), ('comment2', 'say2')):
         if c.get(k):
             pick[n] = _fill(r, ' '.join(str(c[k]).split()), e['t'])[:160]
@@ -693,16 +783,96 @@ def check_one(r, c, numbers=False):
     return e, pick
 
 
+SHIFT, OFF, FAR = 40, .6, 1.1      # _shifted: event numbers a script may be off by; s between "at" (whole seconds, or tenths) and the event; the most (check_one)
+LATER = ((), ('finish',), ('finish', 'wing off'))      # kinds that came into the list later: an older script counts without them
+
+
+def _shifted(r, cuts):
+    """{place in cuts: the number its event has now, or None when it is gone}, of a script made when the list of events was longer or shorter.
+    One event less in the list, and every number behind it is one too high: the script then names the event after the one it means, and
+    that is often within a second too, so a cut alone cannot tell. All cuts together can: along the list the difference is the same for
+    long stretches. Sought is the way through all differences with the fewest cuts that do not fit and the fewest changes, and of two that
+    are as good the one nearer to the times and with the drivers that the cuts name. A script whose numbers all fit stays as it is, and so does a
+    cut that fits nothing (check_one looks for it by its time). Only cuts with a number and an "at"."""
+    rows = []
+    for i, c in enumerate(cuts):
+        try:
+            n = c['event']
+            n = int(n.strip('# ')) if isinstance(n, str) else n
+            at = _at(r, c['at'], False)
+            if isinstance(n, int) and not isinstance(n, bool) and math.isfinite(at):
+                rows.append((n, i, at, _filmed(r, c['film'], at) if isinstance(c.get('film'), str) else []))
+        except (Bad, KeyError, TypeError, ValueError, AttributeError):       # no number, no time, or a mistake that check_one names
+            pass
+    rows.sort(key=lambda x: x[:2])
+    if all(n in r._all and abs(at - r._all[n]['t']) <= OFF for n, _, at, _ in rows):
+        return {}
+    lists = [[k for k, x in r._all.items() if x['kind'] not in kinds] for kinds in LATER]
+
+    def number(way, n):
+        """The number now of event n, in the list without the kinds way[0] and way[1] places on; None: there is none."""
+        old = lists[way[0]]
+        return old[n + way[1]] if 0 <= n + way[1] < len(old) else None
+
+    def cost(k, at, film):
+        if k is None or abs(at - r._all[k]['t']) > FAR:
+            return 3
+        e, dt = r._all[k], abs(at - r._all[k]['t'])
+        return dt * .5 + (dt > OFF) * .5 + (.4 if film and not {e['car'], e.get('other')} & set(film) else 0)
+
+    ways = {(v, d): (1.5 * bool(v or d), ()) for v in range(len(LATER)) for d in range(-SHIFT, SHIFT + 1)}       # (cost, the ways so far)
+    best = lambda: min(ways, key=lambda w: (ways[w][0], w[0], abs(w[1])))
+    before = None                                          # the cut before this one: its number, its time
+    for n, _, at, film in rows:
+        w0 = best()
+        last = number(w0, before[0]) if before and before[0] != n else None
+        if last is not None and abs(before[1] - r._all[last]['t']) > FAR:       # that cut fits nothing on the best way so far: it has no event to share
+            last = None
+        new = {}
+        for w, (c, way) in ways.items():
+            k = number(w, n)
+            # another difference from here on. When two cuts get the same event by it, the event of one of them is gone: as dear as a cut that does not fit
+            change = ways[w0][0] + (1.5 if last is None or k is None or k > last else 4.5)
+            if change < c:
+                c, way = change, ways[w0][1]
+            new[w] = c + cost(k, at, film), way + (w,)
+        ways, before = new, (n, at)
+    out, taken, none = {}, {}, []
+    for (n, i, at, film), w in reversed(list(zip(rows, ways[best()][1]))):
+        k = number(w, n)
+        if k is None or abs(at - r._all[k]['t']) > FAR:
+            none.append((i, at))
+        else:
+            if taken.setdefault(k, n) != n:
+                out[i] = None
+            elif k != n:
+                out[i] = k
+    # one that fits nothing: check_one would take the event at that time, and refuse the whole script when another cut has it
+    for i, at in none if out else ():
+        if any(abs(at - r._all[k]['t']) <= FAR for k in taken):
+            out[i] = None
+    return out
+
+
 def check(r, cuts, numbers=False):
-    """[(event, pick)], or Bad with the mistakes named. numbers: as in check_one."""
+    """[(event, pick)], or Bad with the mistakes named (30 at most). numbers: as in check_one.
+    All or nothing: one wrong cut refuses the whole list, and the reel stays as it was. Every
+    event only once: the ticks are kept per event, so a second cut of it would replace the
+    first. To show it twice the user makes a copy in the Events tab."""
     if not isinstance(cuts, (list, tuple)):
         raise Bad('there should be a list of cuts')
     if len(cuts) > 2000:
         raise Bad('there are more than 2000 cuts')
-    out, bad, seen = [], [], {}
+    out, bad, seen, now = [], [], {}, {} if numbers else _shifted(r, cuts)
     for n, c in enumerate(cuts, 1):
         try:
-            e, p = check_one(r, c, numbers)
+            new = now.get(n - 1, -1)
+            if new is None:                                    # its event is gone: the car at that time
+                there = min(r._all.values(), key=lambda x: (x['car'] is None, abs(x['t'] - _at(r, c['at'], numbers))))
+                c = {k: v for k, v in dict(c, film=c.get('film') or there['car']).items() if k != 'event'}
+            e, p = check_one(r, c if new in (None, -1) else dict(c, event=new), numbers)
+            if n - 1 in now:
+                p['was'] = cuts[n - 1]['event']
             k = e['t'], e['kind'], e['car'], e.get('other'), e.get('copy')
             if k in seen:
                 raise Bad('the same event as cut %d' % seen[k])
@@ -717,6 +887,9 @@ def check(r, cuts, numbers=False):
     return out
 
 
+# For _facts(), which reads the comments of a script. English words only.
+# _HIT: speaks of a crash. _NUMBER: "event 61", a number that only Studio uses. _NOT: a word shortly before a
+# hit that turns it round ("avoids a crash", "before the contact"). _LEADS: says that somebody leads.
 _HIT = re.compile(r'(?i)\b(contact|collisions?|collid\w+|crash\w*)\b')
 _NUMBER = re.compile(r'(?i)\bevents?\s*(?:#|no\.?|number|nr\.?)?\s*\d+(?:\s*(?:,|-|\u2013|and|to)\s*\d+)*\b')
 _NOT = re.compile(r'(?i)\b(no|not|without|avoid\w*|nearly|almost|earlier|before the|after (?:the|that|their|his|an?|lap)|since)\b[^.!?;]{0,25}$')
@@ -724,7 +897,8 @@ _LEADS = re.compile(r'(?i)\b(?:leads|leading|in the lead|(?:defend|hold|keep|ext
 
 
 def _named(r, text, t):
-    """{car: where its driver is named in the text}."""
+    """{car: where its driver is named in the text}. By the whole name, or by the last word of it
+    when no other driver has the same. In a shared car only the one who drives at t."""
     out, sure = {}, collections.Counter(n.split()[-1].lower() for c in r.cars for n in set(r.drivers(c)) if n.split())
     for c in r.cars:
         for n in {drivers.at(r._race, c, t)} if r.shared(c) else set(r.drivers(c)):
@@ -736,7 +910,10 @@ def _named(r, text, t):
 
 
 def _facts(r, cuts, plan):
-    """Comments that do not fit what their clip shows: [line]. English words only."""
+    """Comments that do not fit what their clip shows: [line]. English words only.
+    plan: [(from, to, shots)] of the whole video. It only points things out: whether a sentence
+    is true cannot be checked in general. The clip of a cut is the first one in the plan that
+    has the event's time in it: with overlapping clips that can be another one."""
     out = []
     crashes = [e for e in r.events if e['kind'] in ('contact', 'wall') and e['t'] >= r.green]
     for e, p in cuts:
@@ -744,9 +921,12 @@ def _facts(r, cuts, plan):
         film = p.get('film', e['car'])
         for text in (p.get('say') or '', p.get('say2') or ''):
             who = _named(r, text, e['t'])
+            # 1. a number of the EVENTS list in a comment: an AI once wrote "event 61" for the viewers (13 Dec 2026)
             m = _NUMBER.search(text)
             if m:
                 out.append('The comment at %s says "%s": that is a number only Studio uses, and viewers would read it. Take it out.' % (e['clock'], m[0]))
+            # 2. a contact that the clip does not show: the nearest one within 60 s is named, with the length that
+            # would show it. 4 = seconds of the clip after (or before) that contact.
             m = _HIT.search(text)
             if m and not _NOT.search(text[:m.start()]):
                 cars = set(who) or {film}
@@ -759,10 +939,12 @@ def _facts(r, cuts, plan):
                         out.append('The comment at %s speaks of a "%s", but that is at %s and the clip shows %s to %s. %s.' % (e['clock'], m[0], x['clock'], r.clock(a), r.clock(b), way))
                     else:
                         out.append('The comment at %s speaks of a "%s", but the race data has none there.' % (e['clock'], m[0]))
+            # 3. "X leads": is X first, in the race or in its class, at any moment of the clip? Part by part of the
+            # sentence, so that a word like "was" or "behind" in one part does not silence the others.
             for part in re.split(r'(?<=[.!?;])\s+|,\s+|\s(?:while|as|but|with|and)\s', text):
                 m, named = _LEADS.search(part), _named(r, part, e['t'])
                 if not m or len(named) != 1 or re.search(r'(?i)\b(no longer|not|after|was|had|behind|chas\w+|from|will|could|to|if)\b', part[:m.start()]):
-                    # "Miller runs wide while defending the lead": the name is in the part before
+                    # "X runs wide while defending the lead": the name is in the part before
                     if not m or named or len(who) != 1 or re.search(r'(?i)\b(no longer|not|after|was|had|behind|chas\w+|from|will|could|if)\b', part[:m.start()]):
                         continue
                     named = who
@@ -773,6 +955,7 @@ def _facts(r, cuts, plan):
                     out.append('The comment at %s says that %s leads, but that car is P%s there; %s leads.' % (
                         e['clock'], r.name(c, e['t']), r.place(c, e['t'] + .01) or '?', r.name(r.order(e['t'] + .01)[0], e['t'])))
                     break
+    # 4. the last change of the lead, if it was a pass: in the video, with 3 s before and 2 s after it?
     for t, c, g, x in r.decided() if r.over() is not False else ():
         if x and not any(a <= t - 3 and b >= t + 2 for a, b, _ in plan):
             out.append('The last change of the lead of %s is %s: %s takes it at %s (event %d; %s).' % (
@@ -781,7 +964,8 @@ def _facts(r, cuts, plan):
 
 
 def remarks(r, cuts):
-    """What is allowed in a script, but probably not meant: [line]."""
+    """What is allowed in a script, but probably not meant: [line]. Never refuses anything.
+    cuts: from check(). Its lines go to the user and, copied, to the AI that wrote the script."""
     out, span = [], lambda e, p: r._clip(e, p)
     plan = r._plan(cuts)
     own = [p for e, p in cuts if e['kind'] == 'moment']                # cuts without an event (user 2026-12-20: a script of only those)
@@ -794,12 +978,16 @@ def remarks(r, cuts):
         if not p.get('say') and e['kind'] in ('moment', 'first lap'):
             out.append('The cut at %s has no comment, so no card.' % e['clock'])
         for k, n in (('say', 'comment'), ('say2', 'comment2')):
+            # a rule for reading, not a limit of the program: the overlay makes the letters smaller until it fits
             if len(p.get(k, '')) > 110:
                 out.append('The "%s" at %s has %d characters; 100 is the most that reads well.' % (n, e['clock'], len(p[k])))
         q = p.get('cards') or []
         for x, y in zip(q, q[1:] + [[e['t'] + span(e, p)['after']]]):
             if y[0] - x[0] < 3:
                 out.append('The card at %s is on screen for %.1f s only: too short to read.' % (r.clock(x[0]), y[0] - x[0]))
+    was = sum('was' in p for _, p in cuts)                             # _shifted
+    if was:
+        out.append('The event numbers of %d cuts are from an older list of events. Studio found the events they mean by the times in the script, or shows the car at that time if there is none any more.' % was)
     moved = [(e, p['moved']) for e, p in cuts if p.get('moved')]       # check_one took another event than the one named, or none
     for e, (old, new, at) in moved[:MOVED]:
         out.append('The cut at %s names event %d, but that event is at %s. %s' % (
@@ -811,12 +999,19 @@ def remarks(r, cuts):
 
 
 # ------------------------------------------------------------------- rule sets
+# Not an Exception: "except Exception" in a rule set must not catch it and go on.
 class _TooLong(BaseException):
     pass
 
 
 def run(source, name, r, idle=lambda: None):
-    """Run a rule set's direct(r). Returns (checked cuts, what it printed)."""
+    """Run a rule set's direct(r). Returns (checked cuts, what it printed). Raises Bad, with the
+    line in the program when it can be told.
+    source: the program's text, name: for the messages. idle: called every 0.03 s while it
+    works; the window gives processEvents, so it stays alive and the user can click meanwhile.
+    The program runs in a thread of its own but in this process, with all rights: there is no
+    sandbox, asking the user first (direction_tab.may_run) is the only protection.
+    r's plan and clip are functions of the main window, so they run in that thread too."""
     out, box = [], {}
     late = 'it was stopped: not ready after %d seconds' % LIMIT
 
@@ -846,6 +1041,8 @@ def run(source, name, r, idle=lambda: None):
         th.join(.03)
         idle()
         if time.monotonic() > end:
+            # Python has no way to end a thread. This raises _TooLong in it at its next step of Python code: a
+            # long call inside a C library goes on until it returns, in the background.
             ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(th.ident), ctypes.py_object(_TooLong))
             th.join(2)
             box = dict(bad=late)
@@ -856,12 +1053,17 @@ def run(source, name, r, idle=lambda: None):
 
 
 def mark(text):
+    """The fingerprint of a program: which texts the user agreed to, and which came with Studio, is
+    kept as this. The same for both kinds of line endings."""
     return hashlib.sha256(text.replace('\r\n', '\n').encode()).hexdigest()
 
 
 class Folder:
     """directors\\*.py (or prompts\\*.txt) next to the app. The ones that come with Studio are put
-    there; one that was changed there is never replaced."""
+    there; one that was changed there is never replaced.
+    installed: {name: mark() of the shipped text put there last}, kept in settings.json by the
+    caller. It tells a shipped file that is only old (replaced by the new one) from one the user
+    changed (left alone). Also used for the event rules (main.py)."""
 
     def __init__(self, path, installed, came=SHIPPED, ext='.py'):
         self.path, self.installed, self.came, self.ext = path, dict(installed), came, ext
@@ -873,6 +1075,7 @@ class Folder:
                     have = self.load(name) if os.path.isfile(self.file(name)) else None
                 except OSError:
                     continue
+                # missing, or still exactly what an older Studio put there
                 if have is None or (have != new and mark(have) == self.installed.get(name)):
                     self.save(name, new)
                     have = new
@@ -881,6 +1084,7 @@ class Folder:
 
     @staticmethod
     def _read(p):
+        """The text of a file from outside. OSError, with words for the user, when it is no text."""
         if os.path.getsize(p) > MAX:
             raise OSError('the file is too big')
         try:
@@ -897,17 +1101,20 @@ class Folder:
         return [x for x in n if x == 'Standard'] + [x for x in n if x != 'Standard']
 
     def shipped(self, name):
+        """Did it come with Studio? Then the tabs never save over it or delete it."""
         return os.path.isfile(os.path.join(self.came, name + self.ext))
 
     def load(self, name):
         return self._read(self.file(name))
 
     def save(self, name, text):
+        """Through a second file, so that a full disk never leaves half a file. Raises OSError."""
         with open(self.file(name) + '.tmp', 'w', encoding='utf-8') as f:
             f.write(text)
         os.replace(self.file(name) + '.tmp', self.file(name))
 
     def free(self, name):
+        """A name no file has yet: name, name 2, name 3 ..."""
         have, n, k = {x.lower() for x in self.names()}, name, 2
         while n.lower() in have:
             n, k = '%s %d' % (name, k), k + 1
@@ -918,6 +1125,7 @@ class Folder:
 LONG, SHORT = 60000, 36000       # characters: a longer race text is written in a short code (KEY) and cut down to about SHORT. An AI chat that gets too much forgets its orders.
 
 
+# A car number in the user's wish, in the languages of the users: "car 20", "#20", "voiture 20" ...
 NUMBER = r'(?:\b(?:car|cars|number|no\.|nr\.?|voiture|num[eé]ro|auto|wagen|coche|carro|n[uú]mero|vettura)\s*#?|[#№]|n[º°]\s*)\s*(\d{1,3})\b'
 
 
@@ -938,7 +1146,10 @@ def unclear(r, wish):
 
 
 def meant(r, wish):
-    """{car: the words in the wish}: cars the wish speaks of, by number ("car 20", "#20") or by the driver's name."""
+    """{car: the words in the wish}: cars the wish speaks of, by number ("car 20", "#20") or by the driver's name.
+    Their events go into a text with a limit first. One word of the name is enough if it has five
+    letters or more, so a driver called like an ordinary word is found by accident; the
+    Scripted highlights tab shows what was found."""
     out, low = {}, ' %s ' % wish.lower()
     for w, hit in _numbered(r, wish):
         if len(hit) == 1:
@@ -954,7 +1165,9 @@ def meant(r, wish):
 
 
 def _rank(r, e, follow):
-    """How much a long race would miss this event in the text: 0 = always in it."""
+    """How much a long race would miss this event in the text: 0 = always in it, 5 = the first
+    to be left out. Only used when the text has a limit. follow: the cars of the wish.
+    A kind made by the event rules file has its own 'rank' there."""
     k = e['kind']
     own = eventrules.kinds().get(k)
     if own and 'rank' in own and not (e['car'] in follow or e.get('other') in follow):
@@ -986,6 +1199,9 @@ def _rank(r, e, follow):
     return 3
 
 
+# The short code of a long race, as the AI gets it explained. Written by _coded(): change both together.
+# Why a code: the first part of a 24 hour race was 221,000 characters in full words, and an AI chat that got
+# it wrote an article in place of a script (13 Dec 2026).
 KEY = '''HOW TO READ THIS RACE (it is long, so it is written in a short code)
 A car is written as its CODE, the first column of DRIVERS: 20 = car 20. In your questions, answers and comments write the name of the driver, never the code.
 Each line of EVENTS is: event number, race time, L and the lap, then what happened:
@@ -1018,6 +1234,7 @@ def _handover(r, car, t):
 
 
 def _clock(r, t):
+    """Race time in whole seconds, for the short code."""
     return r.clock(round(t - r.green) + r.green).rsplit('.', 1)[0]
 
 
@@ -1035,7 +1252,12 @@ def _places(r, e):
 
 
 def _coded(r, e, ends):
-    """An event in the short code. ends: {the rest of a pit stop's text: its letter}, filled here."""
+    """An event in the short code (KEY). ends: {the rest of a pit stop's text: its letter}, filled here.
+    It takes the event's own text apart: when the wording of an event changes (raceread.py,
+    moments.py, the event rules), the patterns here no longer fit and the event is written in
+    words instead. Nothing is lost then, but the text gets longer.
+    Letters in use: P S C W O B D X Y (and drs, =, @). 'code' in the KINDS of the event rules is not read here; Standard
+    gives 'slow down' an S there, which is taken by side by side."""
     a, b, text, k = r.code(e['car']), e.get('other'), e['text'], e['kind']
     d = r.distance(e['car'], b, e['t']) if b is not None and e['car'] is not None else None
     far, sure, what = ' %.0fm' % d if d is not None else '', '?' if '?' in text or 'no record' in text else '', None
@@ -1081,7 +1303,8 @@ def _coded(r, e, ends):
 
 def _some(r, events, follow, room, line):
     """The events that fit in `room` characters: the important ones first, and of the last kind that
-    fits only in part, some from all through the race."""
+    fits only in part, some from all through the race. follow: cars whose events go in first.
+    line(e): the event as text, for its length."""
     by, out = collections.defaultdict(list), []
     for e in events:
         by[_rank(r, e, follow)].append(e)
@@ -1096,6 +1319,8 @@ def _some(r, events, follow, room, line):
 
 
 def _event(r, e):
+    """An event in full words: number | race time | lap | kind | text | places after it | distance
+    between the cars | who was in or just out of the pits | DRS | how the pass was done."""
     d = r.distance(e['car'], e['other'], e['t']) if e.get('other') is not None and e['car'] is not None else None
     text = e['text']
     for c in {e['car'], e.get('other')} - {None}:            # two cars with a driver of the same name
@@ -1115,11 +1340,16 @@ def _how(r, a, b, t, who):
     return ', '.join(['%.0f m apart' % d if d is not None else 'distance not known'] + ['%s %s' % (who(c, t), x) for c, x in ((c, r.pit_note(c, t)) for c in (a, b)) if x])
 
 
+# The lap table comes on top of the size the user chose, it takes no room from the events (report()): so "Small",
+# 22,000 characters, can become nearly twice that.
 TABLE = 20000            # characters the lap table may have in the short code; a longer one has fewer cars
 
 
 def _lap_table(r, who, room, follow):
-    """Every lap: who crossed the line in which order, the lap times and the gaps: [line]."""
+    """Every lap: who crossed the line in which order, the lap times and the gaps: [line].
+    room: as in report(). With a limit the table has fewer cars, not fewer laps: the first ones
+    of every class and the cars of the wish. The AI gets it because it does sums in its head
+    badly and does not check them: numbers are worked out here."""
     last = r.final_order()
     cars = [c for c in last + [c for c in r.cars if c not in last] if r.laps(c)]
     rank, seen = {}, collections.Counter()
@@ -1137,6 +1367,7 @@ def _lap_table(r, who, room, follow):
                 who(c, t), raceread.clock(at[c][n][1]) if at[c][n][1] else '-', ' +%.1f/+%.1f' % (t - o[i - 1][0], t - o[0][0]) if i else '', ' pit' if n + 1 in pit[c] else '') for i, (t, c) in enumerate(o)))
         return out
     pick, L = cars, rows(cars)
+    # one car per class less each time, until it fits. k is used again below, in the heading.
     if room and room < ALL:
         for k in range(max(seen.values(), default=0), 0, -1):
             pick = [c for c in cars if rank[c] < k or c in follow]
@@ -1160,7 +1391,8 @@ def _start(r, who):
 
 
 def _drs(r, who, room):
-    """Who opened its DRS, and when."""
+    """Who opened its DRS, and when: [line]. The times are left out of a text with a limit. The
+    part "close enough to use it" is only there when the recorder plugin was running."""
     if not r.drs:
         return []
     L = ['', 'DRS (a flap in the rear wing that a driver may open on certain straights when close behind another car: less drag, more speed)',
@@ -1208,18 +1440,23 @@ def _stints(r, stops, who):
 
 
 def _tactics(r, events, who, room, follow):
-    """The race as a whole, and what the pit stops did: [line]."""
+    """The race as a whole, and what the pit stops did: [line]. events: those of the text.
+    who(car, t): the car's name or code. room, follow: as in report(). Only numbers and who was
+    where, no conclusions: a sentence of Studio about what decided a race was wrong once, and the
+    AI built its story on it (13 Dec 2026)."""
     n, led = r.leaders()
     kinds = collections.Counter(e['kind'] for e in events)
     few = sorted(led.items(), key=lambda x: -x[1])
     L = ['', 'THE RACE AS A WHOLE',
          'The lead changed hands %d times. In the lead: %s.' % (n, ', '.join('%s %s' % (who(c, r.length), raceread.clock(s).rsplit('.', 1)[0]) for c, s in few[:10] if s >= 1)),
          'In the events: ' + ', '.join('%d x %s' % (v, k) for k, v in kinds.most_common() if k not in ('start', 'first lap')) + '.']
+    # --- who did not finish
     done = {x[0] for x in r.finishers()}
     out = [c for c in r.final_order() + [c for c in r.cars if c not in r.final_order()] if c not in done and r.laps(c)] if done else []
     if out:
         L += ['Did not finish (laps done, the last time over the line, the place it had there): ' + '; '.join(
             '%s %d laps, %s, P%s' % (who(c, r.laps(c)[-1][0]), len(r.laps(c)), _clock(r, r.laps(c)[-1][0]), r.place(c, r.laps(c)[-1][0] + .01) or '?') for c in out)]
+    # --- each stop, one line (only without a limit; the short code has it in the events)
     stops = [(e, r.stop_places(e['car'], e['stop'])) for e in events if e['kind'] == 'pit stop' and e.get('stop')]
     if not stops:
         return L + ['Nobody stopped in the pits.']
@@ -1237,6 +1474,8 @@ def _tactics(r, events, who, room, follow):
                 e['id'], r.clock(s['t_in'] or s['box']), e['lap'] or '', who(c, b), count[c], len(r._stops(c)), 'P%d' % p if p else '?', 'P%d' % q if q else 'did not come back' if s['go'] is None else '?',
                 ', '.join('%s (%s)' % (who(x, b), 'stops later, at ' + _clock(r, more(x)) if more(x) else 'does not stop again') for x in past) or '-', words))
     L += _stints(r, stops, who)
+    # --- the cars round each car as it came back from a stop: within 10 s. With a limit: within 3 s, and only
+    # stops of the followed cars or with a car on the same lap near
     back = moments.around(r._race)
     if back:
         rows = []
@@ -1248,6 +1487,7 @@ def _tactics(r, events, who, room, follow):
                     who(d, t), abs(v), 'behind' if v > 0 else 'in front', (' (%d lap%s %s)' % (abs(k), '' if abs(k) == 1 else 's', 'ahead' if k > 0 else 'down') if k else '' if r.group(d) == r.group(e['car']) else ' (another class)')) for v, d, k in near)))
         if rows:
             L += ['', 'WHO WAS AROUND A CAR AS IT CAME BACK FROM ITS PIT STOP (cars within %d s of it at that place; nothing in brackets = same class and on the same lap, so they fight for the place)' % (10 if not room else 3)] + rows[:60]
+    # --- pairs that changed places round their stops; with a limit the 25 most important
     swaps = r.stop_swaps()
     if room and len(swaps) > 25:
         best = sorted(swaps, key=lambda x: (not {x[0], x[1]} & follow, min(r.place(c, r.length) or 999 for c in x[:2])))[:25]
@@ -1268,12 +1508,17 @@ def _tactics(r, events, who, room, follow):
 
 
 def _behind(r, first, c, t):
+    """How far a finisher was behind the winner. first: the winner's row of finishers()."""
     k = len(r.laps(first[0])) - len(r.laps(c))
     return '%.1f s, same lap' % (t - first[2]) if k == 0 else '%d lap%s' % (k, '' if k == 1 else 's')
 
 
 def report(r, title='', follow=(), room=None):
-    """The race as text, for an AI (or a person) to read. room: the most characters, for a long race."""
+    """The race as text, for an AI (or a person) to read. room: the most characters, for a long race.
+    room 0 or None: everything, in full words. A number: in the short code, about that long, the
+    lap table not counted. ALL: everything, in the short code. follow: cars of the wish.
+    The headings in capitals are named in prompt_race: change both together. It has the
+    drivers' names; the user gives it to an AI service."""
     last, first, n, over = r.final_order(), r.order(r.green), r.name, r.over()
     many = any(r.shared(c) for c in r.cars)
     who, ends = (lambda c, t: r.code(c)) if room else n, {}             # a long race: cars by their code
@@ -1288,6 +1533,7 @@ def report(r, title='', follow=(), room=None):
         L += ['', 'SHARED CARS: in this race more than one driver drives the same car, one after the other. The car (its number) is the team, and it keeps its place in the race when the driver changes. '
               'DRIVERS says who drives from when. Name the driver who is in the car at that moment, and say "car 20" when you mean the team. In "film" write the car, like "car 20". In a comment you may write {20} for the driver of car 20: Studio then fills in the name of the one who drives at that moment. Use that whenever you are not sure. '
               'When you show or mention a driver change, say who gets out, how long they drove (the time and the number of stints, as the D line gives them) and who gets in.']
+    # --- the drivers and the result
     L += ['', 'DRIVERS (these are all of them: nobody else is in this race)',
           ('code | ' if room else '') + '%s | start | number | driver | class | car file | laps | passes made | times passed | pit stops | last time at the finish line' % ('place at the end of the recording' if over is False else 'finish')]
     P = [e for e in r.events if e['kind'] == 'pass' and not e.get('copy')]
@@ -1303,6 +1549,8 @@ def report(r, title='', follow=(), room=None):
         for i, (c, g, t) in enumerate(fin):
             L.append('%s | %s | %s | %s | %s | %s | %s' % (r.clock(t), done.index(c) + 1 if c in done else '-', ('%s %d' % (g, [x for x in done if r.group(x) == g].index(c) + 1)).strip() if c in done else g,
                                                  n(c, t), len(r.laps(c)), '%.1f' % (t - fin[i - 1][2]) if i else '-', _behind(r, fin[0], c, t) if i else '-'))
+    # --- the running order: every 2, 5 or 10 minutes, the shortest step that stays within 250 names. With a
+    # limit: the first ten and the followed cars, and a step that gives about 16 rows
     step, top = 600, 999
     if not room:                                     # a short race: closer together
         step = next(x for x in (120, 300, 600) if (r.length - r.green) / x * len(r.cars) <= 250 or x == 600)
@@ -1314,6 +1562,7 @@ def report(r, title='', follow=(), room=None):
         o = r.order(t)
         L.append('%s  %s' % (_clock(r, t) if room else r.clock(t), (' ' if room else ', ').join([who(c, t) for c in o[:top]] + [('p%d=%s' if room else 'P%d %s') % (o.index(c) + 1, who(c, t)) for c in follow if c in o[top:]])))
         t += step
+    # --- close fights, with a limit the 40 longest, those of the followed cars first
     fights = r.battles()
     if room and room < ALL and len(fights) > 40:
         keep = sorted(fights, key=lambda x: (not {x[0], x[1]} & set(follow), x[2] - x[3]))[:40]
@@ -1324,6 +1573,7 @@ def report(r, title='', follow=(), room=None):
     L += _start(r, who) + _drs(r, who, room)
     events = [e for e in r.events if not e.get('copy') and e['kind'] != 'lights' and e['t'] >= r.green]      # nothing of the warm-up lap
     L += _tactics(r, events, who, room, set(follow))
+    # --- every change of the lead as data. Which one mattered is left to the AI and the user.
     key = r.lead_changes()
     if key:
         shown = key[-60:] if room and room < ALL else key
@@ -1332,6 +1582,7 @@ def report(r, title='', follow=(), room=None):
               'race time | lead of | new leader | leader before | event | how they were at that moment']
         for t, g, c, d, e in shown:
             L.append('%s | %s | %s | %s | %s | %s' % (r.clock(t), g or 'the race', who(c, t), who(d, t), e['id'] if e else '-', _how(r, c, d, t, who)))
+    # --- fights of two cars, each with one cut that shows all of it
     go = r.exchanges()
     if room and room < ALL and len(go) > 30:
         best = sorted(go, key=lambda x: (min(_rank(r, e, set(follow)) for e in x), -len(x)))[:30]
@@ -1347,6 +1598,7 @@ def report(r, title='', follow=(), room=None):
             L.append('%s | %s | %s | %s, %s | %s | %s | "event": %d, "before": 6, "after": %d' % (
                 ', '.join(str(e['id']) for e in x), a['clock'], b['clock'] if end <= b['t'] else r.clock(end), who(a['car'], a['t']), who(a['other'], a['t']),
                 ', '.join('%d %s' % (v, k if v == 1 or k == 'side by side' else k + ('es' if k == 'pass' else 's')) for k, v in m.items()), who(cars[0], b['t']), a['id'], math.ceil(end - a['t']) + 5))
+    # --- busy spells, braking zones and corners (passinfo.py, event rules, corners.json)
     if getattr(r, 'busy', None):
         L += ['', 'BUSY SPELLS (several passes and contacts in a few seconds, each within %.0f s of the one before: a chain reaction, worth more than any single pass in it; show it in one cut, from the run-up of its first pass to its last event)' % passinfo.BUSY_GAP,
               'events | from | to | passes | contacts | cars | one cut that shows it all']
@@ -1366,6 +1618,7 @@ def report(r, title='', follow=(), room=None):
     crn = passinfo.corners(r._race.get('track'))
     if crn:
         L += ['', 'CORNERS (distance along the lap in metres of the apex, then the number and name, as the user set them)'] + ['%g %s' % c for c in crn]
+    # --- the events take what is left of the room; 600 characters are kept for the headings below
     some = _some(r, events, set(follow), room - sum(len(x) + 1 for x in L) - 600, line) if room else events
     L += _lap_table(r, who, room, set(follow))        # after the room for the events is known: it takes nothing from them
     L += ['', 'EVENTS']
@@ -1373,6 +1626,7 @@ def report(r, title='', follow=(), room=None):
         L.append('These are %d of the %d events of the race. %sThen the crashes, the passes for the lead of the race or of a class, and so on; small things are left out.' % (
             len(some), len(events), 'Everything that happened to %s is here. ' % ' and '.join(n(c) for c in follow) if follow else ''))
     if room:
+        # _some() has already filled ends with the stops of all events: again, only with those that are told
         ends.clear()
         lines = [line(e) for e in some]
         L += ['After a pit stop: ' + ', '.join('%s = %s' % (b, a) for a, b in ends.items() if len(b) == 1)] if ends else []
@@ -1382,12 +1636,14 @@ def report(r, title='', follow=(), room=None):
 
 
 # how much of the race the AI gets: key -> (name, characters of race text in the short code; 0 = full words, None = automatic)
+# no limit, but in the short code
 ALL = 10 ** 9
 SIZES = {'auto': ('Automatic', None), 'small': ('Small', 22000), 'medium': ('Medium', SHORT), 'large': ('Large', 60000), 'all': ('Everything, short code', ALL), 'words': ('Everything, full words', 0)}
 
 
 def race_text(r, title='', follow=(), size='auto'):
-    """The report in the size chosen. Automatic: full words, or Medium when that is too long for an AI chat."""
+    """The report in the size chosen. Automatic: full words, or Medium when that is too long for an AI chat
+    (over LONG). size: a key of SIZES; an unknown one counts as Automatic."""
     room = SIZES.get(size, SIZES['auto'])[1]
     if room:
         return report(r, title, follow, room)
@@ -1401,6 +1657,9 @@ def told(text):
     return len(text), len(re.findall(r'(?m)^\d+ (?:\| )?\d+:\d\d', text[i:])) if i >= 0 else 0
 
 
+# The fixed parts of the prompt. They are here, not in the prompt files, so that no change of a prompt can
+# break a script. _WHAT is also used for rule sets (prompt_rules) and has one %s: the shortest view. What it
+# says about Studio has to stay true: 80 m is SEEN_FROM_BEHIND in main.py, the 5 s are the filming style's.
 _WHAT = '''SKR Studio plays a recorded rFactor 2 race again and makes a highlights video from it. It drives the game's replay: for each cut it jumps to the moment, puts a camera on a car and plays, with a TV overlay on top (positions, timing, and a comment card that speaks about the event on screen). It plays the cuts in race order, and goes back in time only when two cuts overlap (see THE SCRIPT).
 
 CAMERAS: outside (TV cameras along the track), on board (from the car, looking forward), swing arm (chase camera on the car), car behind (from the car behind, looking forward), always behind (passes only: from the passing car until the pass, then from the car it passed). More than one camera in a cut: instead of "camera" write "shots", a list in the order they are shown, like "shots": [{"camera": "on board", "seconds": 6}, {"camera": "outside", "seconds": 8, "film": "car 20"}, {"camera": "swing arm"}]: each normally at least 5 seconds, the last one without "seconds" stays to the end of the cut, and "film" is only for a camera on another car than the cut's.
@@ -1416,6 +1675,8 @@ GOOD TO KNOW
 '''
 
 
+# The start is always asked about (user, 13 Dec 2026): leagues have their own rules, for example rolling at a fixed
+# speed until the first corner, and until then a change of place is not a pass.
 _START_ASK = '''THE START: ALWAYS ASK
 Leagues start their races in different ways, and the data does not tell which. Unless my wish already says it, ask me how the start of this race worked, also when HOW TO WORK says that you should not ask me anything (then it is your only question). Offer these answers: (A) a standing start at the lights; (B) a rolling start, racing from the green light or the line; (C) a rolling start at a fixed speed into the first corner, and the race only begins there; (D) something else: I explain it. Say what THE START, AS RECORDED below shows.
 Then let the cards explain the start to the viewers while they watch it: show enough of the time before the race begins, and use "cards" in that cut, for example what the cars are doing now, what the rule is, and then the moment the race really begins. Until the race really begins, a change of place is not a pass and nobody is racing: do not tell it as a fight.
@@ -1427,6 +1688,7 @@ This race had DRS, and it adds to the action. Use it in the story and the commen
 '''
 
 
+# The user found the jokes of an AI too tame and wants to choose how far they go (13 Dec 2026).
 _HUMOUR = '''HUMOUR
 When the video may be funny, be really funny: no polite, harmless lines that could stand under any race. Unless my wish already says it, ask how far it may go: (A) dry and light; (B) cheeky: teasing like friends in the paddock; (C) edgy: roast the drivers hard for what they did on the track, black humour, no mercy for mistakes. Give two sample lines for each about a real moment of this race. Then stay at that level to the end: do not soften it, do not apologise for it, and do not explain the joke.
 - Use the racing humour of the whole world, whatever the language of the comments: the sayings, running gags and paddock jokes that fans know from Formula 1, Le Mans, rallying, NASCAR, IndyCar, touring cars and sim racing, in Britain, Italy, Germany, France, Brazil, Argentina, the United States, Japan, Australia and elsewhere. A saying in its own language is fine when fans know it.
@@ -1437,6 +1699,7 @@ When the video may be funny, be really funny: no polite, harmless lines that cou
 '''
 
 
+# User, 18 Dec 2026: a pass at an unusual place, or round the outside, is worth more than one at a usual place.
 _PASSES = '''PASSES: WHERE AND HOW
 Learn this track before you choose the passes: from what you know of it (its corners, its long straights, where it is known that drivers pass and where it is nearly impossible) and from CORNERS and the "how" of each pass in the data. Then judge every pass:
 - A pass at a usual passing place (into a hairpin or a heavy braking zone at the end of a long straight) is a standard pass. Show the best of them, not all.
@@ -1452,13 +1715,17 @@ Only say where and how a pass happened when the data shows it.
 '''
 
 
+# code words for the end of the prompt: any word will do, as long as the AI cannot guess it
 _CHECK_WORDS = ('apex', 'chicane', 'slipstream', 'hairpin', 'kerb', 'gravel', 'paddock', 'pitwall', 'podium', 'marbles', 'tifosi', 'eau-rouge',
                 'parc-ferme', 'grid', 'pole', 'undercut', 'overcut', 'lockup', 'flatspot', 'splitter')
 
 
 def prompt_race(r, wish, title='', how='', name='', size='auto'):
     """The prompt, with a check that the AI got all of it (user 2026-12-20: Gemini got it cut off and
-    made a script without the events): a code word and the last event at the very end."""
+    made a script without the events): a code word and the last event at the very end.
+    r: the Race. wish: the user's words. title: the race's name, how: the text of the prompt file,
+    name: its name (both names go into the script), size: a key of SIZES.
+    The code word is random: two calls never give the same text."""
     import random
     text = _prompt_race(r, wish, title, how, name, size)
     ids = re.findall(r'(?m)^(\d+)(?: \||\s+\d)', text.split('\nEVENTS\n', 1)[-1])
@@ -1474,7 +1741,13 @@ def prompt_race(r, wish, title='', how='', name='', size='auto'):
 
 def _prompt_race(r, wish, title='', how='', name='', size='auto'):
     """how: the prompt in use (prompts\\*.txt), the part people change. What is round
-    it (cameras, how a script is written, the race) always comes from here."""
+    it (cameras, how a script is written, the race) always comes from here.
+    The settings of Auto highlights are not in it on purpose (user, 13 Dec 2026): the user's camera
+    weights once made an AI film the start from inside a car, and nobody had told him.
+    The orders are given before the race and again after it: with only the first, an AI wrote a
+    race article in place of a script (13 Dec 2026).
+    The long text from THE SCRIPT on is a % string with two %s: another % in it must be %%."""
+    # who: the cars the wish means, told to the AI so that it does not have to guess what "car 20" is
     least = filming.KNOWN['highlights', 'shortest view'][0].show(r.style['highlights', 'shortest view'])
     who = meant(r, wish)
     return '''You are the director of a race highlights video. Read the whole race below, find its stories, and choose the cuts.
@@ -1544,7 +1817,8 @@ Now start with the first step of HOW TO WORK. If it tells you to ask me somethin
 
 
 def _help():
-    """One line for each thing r can do."""
+    """One line for each thing r can do: name, arguments with their defaults, docstring. For the AI
+    that writes a rule set, so the docstrings of Race's public methods are part of a prompt."""
     out = []
     for k, v in vars(Race).items():
         f = v.__func__ if isinstance(v, staticmethod) else v
@@ -1558,6 +1832,8 @@ def _help():
 
 
 def prompt_better(text, wish):
+    """The text that asks an AI to improve a prompt file. text: the prompt, wish: what should be better.
+    It says that Studio adds the length. That is old: since 13 Dec 2026 the AI asks for the length."""
     return '''Below is a prompt. A program (SKR Studio) gives it to an AI together with the data of a car race, and the AI then writes the script of a highlights video. Make the prompt better in the way I ask, and keep what works.
 
 WHAT SHOULD BE BETTER
@@ -1575,6 +1851,9 @@ THE PROMPT
 
 
 def prompt_rules(source, wish):
+    """The text that asks an AI to write or change a rule set. source: the one to start from. It is at the
+    same time the full description of what a rule set gets and gives. The list of kinds of
+    events in it is written by hand: add a new kind here too."""
     return '''You are writing a rule set for SKR Studio: a small Python program that directs the highlights of any race.
 
 WHAT STUDIO DOES WITH IT
@@ -1597,7 +1876,7 @@ Everything except event or at may be left out: the filming style then decides.
 
 WHAT r GIVES
 r.minutes  how long the reel may be, from the filming style
-r.events   list of dictionaries: id, kind ('lights', 'start', 'first lap', 'pass', 'contact', 'wall', 'wheel off', 'wheel back', 'wing off', 'pit stop', 'driver change', 'off track', 'spin', 'slide' (caught), 'close rejoin' (out of the pits within 3 s of another car), 'pit swap' (a place won through the stops), 'side by side' (two cars alongside that come out in the same order: car = the one still in front, other = the one alongside), 'retired' (a car stops for good and drops out: every car behind it gains a place, no passes; 'place' = the place it lost), 'rejoined' (it was towed to the pits after that, repaired, and is back in the race; 'away' = seconds since it stopped), 'slow down' (a car much slower than its class usually is there)), t (seconds in the replay), clock, lap, car, other (slot number or None), text; some have more: 'off' (metres off the track), 'copy' (a copy the user made), 'stop' (a pit stop: t_in, box, go, out = times in the replay or None), 'alongside' (side by side, and a pass that came out of it: seconds the two cars were alongside), 'end' (side by side: when they stopped being alongside, seconds in the replay), 'dur' (side by side: seconds from t to 3 s after the end; slow down: how many seconds the car was slow)
+r.events   list of dictionaries: id, kind ('lights', 'start', 'first lap', 'pass', 'contact', 'wall', 'kerb' (a car hits a kerb, or touches the ground: small, it mostly drives on), 'wheel off', 'wheel back', 'wing off', 'pit stop', 'driver change', 'off track', 'spin', 'slide' (caught), 'close rejoin' (out of the pits within 3 s of another car), 'pit swap' (a place won through the stops), 'side by side' (two cars alongside that come out in the same order: car = the one still in front, other = the one alongside), 'retired' (a car stops for good and drops out: every car behind it gains a place, no passes; 'place' = the place it lost), 'rejoined' (it was towed to the pits after that, repaired, and is back in the race; 'away' = seconds since it stopped), 'slow down' (a car much slower than its class usually is there)), t (seconds in the replay), clock, lap, car, other (slot number or None), text; some have more: 'off' (metres off the track), 'copy' (a copy the user made), 'stop' (a pit stop: t_in, box, go, out = times in the replay or None), 'alongside' (side by side, and a pass that came out of it: seconds the two cars were alongside), 'end' (side by side: when they stopped being alongside, seconds in the replay), 'dur' (side by side: seconds from t to 3 s after the end; slow down: how many seconds the car was slow)
 r.first_lap  the first lap event, or None
 r.cars     slot numbers of all cars that raced
 r.green, r.length  the green light and the end of the replay, seconds
@@ -1626,7 +1905,9 @@ WHAT I WANT
 
 
 def from_answer(text):
-    """('race', dict) or ('rules', program) from an AI's answer or a file."""
+    """('race', dict) or ('rules', program) from an AI's answer or a file. Bad when there is neither.
+    Looks into the ``` code blocks, the longest first, then at the whole text. A script may be a
+    bare list of cuts. A program is known by a line "def direct(". Nothing is run or checked here."""
     text = text.replace('\r\n', '\n').lstrip('﻿')
     for b in sorted(re.findall(r'```[^\n]*\n(.*?)```', text, re.S), key=len, reverse=True) + [text]:
         try:

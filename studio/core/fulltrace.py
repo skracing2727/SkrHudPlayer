@@ -38,7 +38,11 @@ THE FILE (made by rust/skrread, mode "full", or by the Python reader below: the 
   "SKRFULL1", f64 last time, u64 cars, u64 size of the whole file, then for each car u64 id, u64 records, u64 where
   its columns begin, f64 first time, f64 last time, u64 records not placed, u64 records not later than the one before.
   Then for each car its columns, each beginning at a multiple of 8: see COLS. Pedals, steering and engine speed are
-  kept as in the replay (steering: bits 0-10) and made into % here."""
+  kept as in the replay (steering: bits 0-10) and made into % here.
+  The file is not packed: numpy opens it as it lies on the disk (memmap) and only what is used is read. So every array of a Car
+  is a piece of the file, not to be written to.
+
+Used by teltrace.py (load, on its reading thread) and lapaxis.py."""
 import ctypes
 import hashlib
 import os
@@ -60,7 +64,7 @@ LIMIT = 4 << 30           # bytes kept in all, the longest unused go first
 HERE = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIR = os.path.join(HERE, 'work', 'fulltrace')
 MAGIC = b'SKRFULL1'
-HEAD, CAR = struct.Struct('<8sdQQ'), struct.Struct('<3Q2d2Q')
+HEAD, CAR = struct.Struct('<8sdQQ'), struct.Struct('<3Q2d2Q')      # the head, and one car in it: see THE FILE
 COLS = (('t', '<f8'), ('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('speed', '<f4'), ('yaw', '<f4'),
         ('steer', '<u2'), ('rpm', '<u2'), ('gear', 'i1'), ('throttle', 'u1'), ('brake', 'u1'))
 ROW = np.dtype(list(COLS))                 # one record in the file on the way (35 bytes)
@@ -90,11 +94,13 @@ class Car:
     rpm = property(lambda s: s._once('rpm', lambda v: v * RPM if v.any() else None))
 
     def _once(self, name, make):
+        """The column in its unit, worked out the first time it is asked for."""
         if name not in self._made:
             self._made[name] = make(self.raw[name])
         return self._made[name]
 
     def part(self, t0, t1):
+        """A Car with only the records from t0 to t1, both included."""
         i, j = int(np.searchsorted(self.t, t0, 'left')), int(np.searchsorted(self.t, t1, 'right'))
         c = Car(self.id, {k: v[i:j] for k, v in self.raw.items()})
         c._made = {k: v if v is None else v[i:j] for k, v in list(self._made.items())}
@@ -116,7 +122,7 @@ class Full:
         magic, self.length, n, end = HEAD.unpack_from(m, 0)
         if magic != MAGIC or end != size or n > 256 or HEAD.size + n * CAR.size > size:
             raise ValueError('not whole')
-        self._at = {}
+        self._at = {}                      # car -> (its columns, records not placed, records not later than the one before)
         for i in range(n):
             cid, k, o, first, last, unplaced, back = CAR.unpack_from(m, HEAD.size + i * CAR.size)
             if not k or _columns(o, k)[1] > size:
@@ -164,12 +170,15 @@ def _start(path):
 
 
 def _fast(path, start, out, progress):
-    """Written by bin/skrread.exe? False when there is no such program, an older one, or a replay that ends too early."""
+    """Written by bin/skrread.exe? False when there is no such program, an older one, or a replay that ends too early: then
+    _python does it. SKRREAD=0 in the environment switches it off (for tests). The program writes 'P 0.42' lines for the
+    progress and OK at the end. progress may raise an error to stop it."""
     exe = raceread._exe()
     if not exe or os.environ.get('SKRREAD') == '0':
         return False
     try:
         pr = subprocess.Popen([exe, 'full', path, str(start), out], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                              # 0x08000000: no console window
                               creationflags=0x08000000 if os.name == 'nt' else 0, text=True)
     except OSError:
         return False
@@ -189,11 +198,13 @@ def _fast(path, start, out, progress):
 
 
 def _signed(v, bits):
+    """The lowest `bits` bits of v as a number that can be below 0."""
     return v - (v >> bits - 1 << bits)
 
 
 def _rows(b, at, t, b2, b4):
-    """The records whose 65 bytes begin at `at` in b, as ROW."""
+    """The records whose 65 bytes begin at `at` in b, as ROW. t: the time of their tick; b2, b4: bytes 3 and 5 of the event's
+    head (the gear + 8, times 2; the time within the tick)."""
     p = np.frombuffer(b, np.uint8)[at[:, None] + np.arange(65)]
     r = np.empty(len(at), ROW)
     r['t'] = t.astype(float) + b4 // 10 * 0.0025 + b4 % 10 * 0.0002             # vcrdecode.read_stream
@@ -211,7 +222,9 @@ def _rows(b, at, t, b2, b4):
 
 def _python(path, start, out, progress):
     """The same file, written without skrread.exe. A replay that ends too early is read as far as it goes."""
-    size, parts, info, total = max(1, os.path.getsize(path)), {}, {}, 0.0
+    # The records of all cars come mixed: each lot goes to a second file (out.rows), car by car, and from there into columns.
+    # So a long replay does not have to fit in the memory.
+    size, parts, info, total = max(1, os.path.getsize(path)), {}, {}, 0.0      # parts: car -> [(place in out.rows, records)]
     F32 = np.dtype('<f4')
     try:
         with open(path, 'rb') as file, vcrdecode.unpacked(file) as f, open(out + '.rows', 'w+b') as spool:
@@ -239,6 +252,8 @@ def _python(path, start, out, progress):
                 while len(buf) - o >= 6:                   # whole ticks only
                     t, n = vcrdecode.TICK.unpack_from(buf, o)
                     q, mine = o + 6, []
+                    # an event: car, length, more length and gear, kind, time within the tick, then its bytes. A car's record
+                    # has 65; 255 is no car. q = None: the tick goes on in the next lot
                     for _ in range(n):
                         if len(buf) - q < 5:
                             q = None
@@ -254,6 +269,7 @@ def _python(path, start, out, progress):
                         break
                     found += mine
                     o, total = q, t
+                # x about 1e18: the car has no place yet
                 if found:
                     at, t, cid, b2, b4 = (np.array(v) for v in zip(*found))
                     rows = _rows(buf, at, t.astype(F32), b2, b4)
@@ -314,6 +330,7 @@ def _names(path):
 
 
 def _open(p, path):
+    """The kept file as a Full, or None if there is none or it is not whole."""
     try:
         f = Full(p, path)
         os.utime(p)                        # used now
@@ -327,6 +344,7 @@ def _runs(name):
     m = re.search(r'\.(\d+)\.part', name)
     if not m or int(m[1]) == os.getpid() or os.name != 'nt':
         return True
+    # 0x1000: may ask about it; error 5: access denied; 259: still running
     k = ctypes.windll.kernel32
     h = k.OpenProcess(0x1000, False, int(m[1]))
     if not h:

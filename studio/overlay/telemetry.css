@@ -1,10 +1,15 @@
+/* the look of the telemetry page: the stage, an element and its pictures, the words, the editor. The graphs are drawn by
+   telemetry.js; the sizes here are in units of the 1920 x 1080 stage */
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 #stage,#guides{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
 #guides{pointer-events:none}
+/* --fg the colour and --fs the size of the letters: set for each element by look() */
 .el{position:absolute;box-sizing:border-box;color:var(--fg);font-size:var(--fs);line-height:1.15;font-stretch:80%}
 /* the panel is painted in the lowest picture, not a layer of its own as in overlay.css: without a graphics card's help one
    see-through layer less is the difference between 25 and 60 pictures a second */
-/* the pictures of one element, one on the other: what stands still, the areas, the lines, what moves */
+/* the pictures of one element, one on the other, from the bottom: what stands still, the lines and the areas, what moves.
+   In a graph of a whole lap the areas lie above the lines, in a rolling graph below them. Nothing here sets that order: it is
+   the order in which telemetry.js makes them (see THE PICTURES OF A GRAPH there) */
 .el canvas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 .el canvas.area{opacity:.3}
 .el .win{position:absolute;top:0;height:100%;overflow:hidden}      /* the strip of a rolling graph slides behind this */

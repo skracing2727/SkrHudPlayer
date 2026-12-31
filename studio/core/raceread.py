@@ -1,16 +1,30 @@
 """One pass over an rF2 .Vcr replay, keeping only records that have been
-checked. Every event the rebuild shows comes from here.
+checked. All events are made from these records, by the event rules
+(eventrules.py, eventrules/Standard.py). events() in this file is only the old
+reference for them.
 
-Each record type is listed with WHAT proved it (see
-rF2SkrStudio/raw/STATUS_replay_decoding.md). Anything not on this list is
-not read. Event header: cid=d[o], len=d[o+1]|((d[o+2]&1)<<8),
+In:  the path of a replay. Out: read() gives the dictionary "race" that the
+whole program works with.
+Who: racecache.load() calls read(), in the loading thread (Loader in
+app/main.py). The other functions are small questions about a race (green(),
+lap_at(), clock() ...); they are asked from the window and other threads too.
+
+Short names: t = time in s on the replay's own clock (0 = where the recording
+begins, not the green light); cid = the car's slot number, 0 to 254 (255 = the
+session itself); b2, b3 = the bytes that say what kind of record it is; ln =
+bytes of its payload. x and z are metres on the ground, y is the height.
+
+You need the rest of this text only to change how a record is read (_small(),
+drive(), rust/skrread).
+
+Each record type is listed with WHAT proved it. Anything not on this list is not read. Event header: cid=d[o], len=d[o+1]|((d[o+2]&1)<<8),
 b2=d[o+2]&0x7F, b3=(d[o+3]&0xF8)|5, payload at o+5.
 
 RECORDS USED
   car state     b3 0x05 len 65   x,y,z f32 at +41 (position);
                                  part-off bits (d[4]|d[5]<<8|d[6]<<16)&0x3FFFF:
-                                 bit 0 FL, bit 1 FR watched (Spa 24h);
-                                 bit 2 RL, bit 3 RR same record, not
+                                 bit 0 FL, bit 1 FR watched (Spa, three
+                                 cars); bit 2 RL, bit 3 RR same record, not
                                  watched yet. Garage reset / pit repair clear it.
                                  bit 4 front wing: Pannonia 13 Dec 2026, set 0.1 s after a
                                  wall impact, cleared in the pit box; the user saw the wing
@@ -18,7 +32,8 @@ RECORDS USED
   contact       b3 0x25 b2 0x0c len 10   bytes 6-9 f32 time; same time on two
                                  cars = they hit each other. byte0 across the car
                                  (31-35 right, 52-64 centre, 75-87 left), byte2
-                                 along (3-4 front, 50-60 side, 120-124 rear).
+                                 along (3-4 front, 50-60 side, 120-124 rear),
+                                 bytes 3-5 the push on the car, see push().
                                  Mount Panorama R1 1: 31/34 of the user's answers
                                  (other 3 after the flag).
   impact        b3 0x45 b2 0x22 len 33   last byte = other car slot or object
@@ -29,18 +44,23 @@ RECORDS USED
   start lights  id 255 b3 0x2d b2 0x14 len 3  byte0 frame 1-5 reds, 6 green.
                                  MP R1 1 vs recorder mStartLight: same seconds.
   running order id 255 b3 0x7d (b2>>1)==0x30 len>=21  rF2's own order: u8 n at
-                                 +0, n slot ids at +21. Every ~4 s.
+                                 +0, n slot ids at +21. Every 4.04 s, and at
+                                 once when the order changes, then down to
+                                 about 0.25 s apart (30 Dec 2026, 4 races).
   planned end   the same record: i32 lap limit at +13, f32 end time at +17
                                  (replay clock). Compared with the last laps of
-                                 finished and cut-off races, see STATUS.
+                                 finished and cut-off races.
   passes        from 'running order': two cars swap between records, after
                                  the green, neither in the pit lane. User watched
                                  a pass and the pass back (11:41.7, 11:47.8) in a test race:
-                                 both real (12 Dec 2026).
+                                 both real (12 Dec 2026). This is only the first
+                                 step: moments.py takes out the changes of the
+                                 order that did not happen on the track.
   crossing      b3 0x7d b2 0x0c len 16/19   f32 lap time, f32 ET, u8 lap,
                                  line = top 2 bits of next byte (0 = S/F).
 
-  speed, gear, pedals  the car state record, see drive().
+  speed, gear, pedals  the car state record, see drive(). DRS open: its byte
+                                 38, bit 4, see _small().
   tyre type     b3 0x45 b2 0x20 len 4   front, front, rear, rear: index in the
                                  car's tyre list. Spa 24h: 1588 of 1588 records
                                  equal the recorder's tyre names, 33 cars.
@@ -50,7 +70,14 @@ RECORDS USED
   suspension    b3 0x45 b2 0x34   the spec's name "suspension damage"; not
                                  watched, kept in raw['susp'], not shown.
 
-NOT USED (unproven): debris bits (6-17), finish, retirements.
+  in the lane   the car state record, bit 17 of its first 4 bytes: in the pit lane
+                                 or garage. Eight races against the pit states. Only used where a piece of a split
+                                 replay begins, see _before().
+
+NOT USED (unproven): debris bits (6-17).
+NOT READ FROM A RECORD, but worked out: the finish (from the crossings, flag()
+and finish() here and directing.Race) and cars that stopped for good (from their speed,
+moments.retired).
 """
 import sys
 import math
@@ -67,34 +94,86 @@ import numpy as np
 
 import drivers
 import pitstops
+import trackaiw
 import vcrdecode
 
 F32 = struct.Struct('<f')
 XYZ = struct.Struct('<3f')
-TRACK_STEP = 0.1    # s: each car's position kept this often (for lap distance)
+TRACK_STEP = 0.1    # s: each car's position kept this often at most (for lap distance). The first record after this time
+                    # is kept, so the real step is mostly 0.11 s, and 0.34 s in one long race with fewer records
+                    # (30 Dec 2026). The same number is STEP in rust/skrread: change both
 JOIN = 3.0          # s: records of one hit, as the old player's CONTACT_JOIN/WALL_JOIN
 NEAR = 5.5          # m: a contact record with no partner, another car this close = hit it
+KERB = 2.0          # m: the middle of a car this close to the edge of the road, on either side, can have a wheel or its floor on the
+                    # kerb: half a car is 0.8 to 1 m, a kerb about 1 m
 
+# Byte 0 (across the car) and byte 2 (along it) of a contact record as words. Only the values at which the user's
+# answers were clear: a value between two bands gets no word.
 SIDE = ((31, 35, 'right'), (52, 64, 'centre'), (75, 87, 'left'))
 ALONG = ((3, 4, 'front'), (50, 60, 'side'), (120, 124, 'rear'))
+# part-off bit -> wheel
 WHEELS = {0: 'front left', 1: 'front right', 2: 'rear left', 3: 'rear right'}
 WHEEL_SEEN = {0: True, 1: True, 2: False, 3: False}      # watched by the user?
-OBJECTS = {106: 'post', 107: 'sign', 112: 'wall'}
+OBJECTS = {106: 'post', 107: 'sign', 112: 'wall'}        # last byte of an impact record, when it is no car
 
 
 def where(b0, b2):
+    """Where a car was touched, e.g. 'left front', from bytes 0 and 2 of its contact record. '' = not known."""
     a = next((n for lo, hi, n in SIDE if lo <= b0 <= hi), None)
     b = next((n for lo, hi, n in ALONG if lo <= b2 <= hi), None)
     return ' '.join(x for x in (a, b) if x) or ''
 
 
-PEDAL = np.array([i / .63 for i in range(64)])       # 6 bits -> %
+def push(b):
+    """Which way the push of a contact record went: 'up' = from below, the car touched a kerb or the ground; 'side' = sideways,
+    lengthwise or down, what a wall or another car does; None = too weak to tell. b: the 10 bytes; 3 to 5 are the push as signed
+    numbers: to the car's left, up, to its rear.
+    Half as much up as sideways is still from below: a car that slides over a kerb or grass is also held back by it. Of the strong
+    records of a Formula Ford 94 % of those called 'up' are at the height of its floor (byte 1 = 62 to 64), and 15 % of the others.
+    A record of 1 has no direction left: a push that goes up by a quarter is written as 0 0 1. (31 Dec 2026, 187 replays)"""
+    x, up, z = (v - 256 if v > 127 else v for v in b[3:6])
+    a = max(abs(x), abs(z))
+    return 'up' if up > 0 and 2 * up >= a else 'side' if max(a, abs(up)) > 1 else None
+
+
+def past_edge(race, p):
+    """How many m the point p = (x, z) is past the nearest edge of the road, below 0 = on the road. None without a map."""
+    road = ((race.get('tmap') or {}).get('road') or {}).get('loop')
+    if not p or not road:
+        return None
+    import offtrack                         # here: it imports this file
+    return float(offtrack._side(np.array(p[:1], float), np.array(p[1:], float), np.array(road, float))[0][0])
+
+
+def put_there(race, cid, t):
+    """Did rF2 put the car where it is at t (in its garage, on the grid), and it has not driven since? Such a car gets contact records
+    from the ground it is set down on, or from what stands beside it. From the positions: they jump further than it can have driven and it stands there
+    (pitstops._put_back), or it stands there since its first position. The record can be 0.05 s older than the last place before the
+    jump, so 0.2 s are allowed."""
+    tr, dr = race['raw']['track'].get(cid), race['raw']['drive'].get(cid)
+    if not tr:
+        return False
+    times, x, z = (np.asarray(tr.col(k), float) for k in range(3))
+    a = max((b for f, b in pitstops._put_back(tr, dr) if f - .2 <= t), default=None)
+    if a is None:
+        a = times[0]
+        if dr[0][0] >= 3:                   # km/h: it drove already as the recording began
+            return False
+    i, j = np.searchsorted(times, (a, max(a, t)))
+    return bool((np.hypot(x[i:j + 1] - x[i], z[i:j + 1] - z[i]) < 3).all())       # m
+
+
+PEDAL = np.array([i / .63 for i in range(64)])       # 6 bits -> % (63 = 100 %)
 
 
 def drive(b, p, b2):
     """(km/h, gear, throttle %, brake %, yaw) from one car record. Speed: the
     three 14/12/14-bit velocities at byte 8 (1/32, 1/20, 1/32 m/s). Checked
-    12 Dec 2026 on the user's own telemetry: median error 0.03 km/h."""
+    12 Dec 2026 on the user's own telemetry: median error 0.03 km/h.
+    b, p: the bytes and where the payload begins; b2: byte 2 of the record's
+    head, the gear + 8 is in it (-1 = reverse). yaw: radians, the way the REAR
+    points in the (x, z) plane: the nose goes to (sin, cos) of yaw + pi.
+    skrread does the same sum for the fast reader: change both."""
     v = int.from_bytes(b[p + 8:p + 13], 'little')
     x, y, z = v & 0x3fff, v >> 14 & 0xfff, v >> 26 & 0x3fff
     x, y, z = x - (x >> 13 << 14), y - (y >> 11 << 12), z - (z >> 13 << 14)
@@ -127,21 +206,28 @@ class Rows:
 
 
 class _State:
-    """What is gathered while the records go by."""
+    """What is gathered while the records go by. The other four are the last value of each
+    car, by slot: its place (x, z), part-off bits, pit state, DRS open. Only changes of them go into raw."""
     def __init__(self):
         self.raw = dict(lights=[], order=[], cross=defaultdict(list), parts=[], wing=[], drs=[],
                         contact=[], impact=[], pit=[], track={}, drive={},
                         plan=[], tyre=defaultdict(list), flags=[], susp=[])
         self.pos, self.bits, self.pit, self.drs = {}, {}, {}, {}
+        self.light = None       # the last frame of the start lights
 
 
 def _small(s, t, cid, b2, b3, ln, buf, p):
     """One record, its payload at buf[p]. The only place that says what a
-    record means; rust/skrread picks the same records out of the file."""
+    record means; rust/skrread picks the same records out of the file.
+    s: the _State it goes into. t: the time of its moment (tick), not of the
+    record itself: up to 8 ms off (byte 4 of the head, the part of the tick,
+    is not used). A new kind of record must be added in
+    skrread too, or the fast reader never passes it on."""
     if b3 == 0x05 and ln == 65 and cid != 255:
         bits = (buf[p + 4] | (buf[p + 5] << 8) | (buf[p + 6] << 16)) & 0x3FFFF
         was = s.bits.get(cid, 0)
         if bits != was:
+            # bits 0 to 3 the wheels, 4 and 5 the wings; 1 = off. One entry per bit that changed
             for w in range(4):
                 if (bits ^ was) >> w & 1:
                     s.raw['parts'].append((t, cid, w, bits >> w & 1, bits))
@@ -154,15 +240,18 @@ def _small(s, t, cid, b2, b3, ln, buf, p):
             s.raw['drs'].append((t, cid, v))
             s.drs[cid] = v
     elif b3 == 0x25 and b2 == 0x0c and ln == 10 and cid != 255:
+        # where every car is at this moment goes with it: a contact with no partner is judged by it later
         s.raw['contact'].append((t, cid, bytes(buf[p:p + 10]), dict(s.pos)))
     elif b3 == 0x45 and b2 == 0x22 and ln == 33 and cid != 255:
         s.raw['impact'].append((t, cid, buf[p + 32]))
     elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 1 and cid != 255:
+        # v: the state; the 4th value is the whole byte
         v = buf[p] & 15
         if v != s.pit.get(cid):
             s.raw['pit'].append((t, cid, v, buf[p]))
             s.pit[cid] = v
     elif b3 == 0xa5 and (b2 >> 1) == 2 and ln == 6 and cid != 255:
+        # state 4 again: only a new state when it did not come first
         if s.pit.get(cid) != 4:
             s.raw['pit'].append((t, cid, buf[p] & 15, buf[p]))
             s.pit[cid] = buf[p] & 15
@@ -177,39 +266,70 @@ def _small(s, t, cid, b2, b3, ln, buf, p):
         if not s.raw['flags'] or s.raw['flags'][-1][1] != v:
             s.raw['flags'].append((t, v))
     elif cid == 255 and b3 == 0x2d and b2 == 0x14 and ln == 3:
-        if not s.raw['lights'] or s.raw['lights'][-1][1] != buf[p]:
+        if s.light != buf[p]:
             s.raw['lights'].append((t, buf[p]))
+            s.light = buf[p]
     elif cid == 255 and b3 == 0x7d and (b2 >> 1) == 0x30 and ln >= 21:
+        # the running order, and in the same record rF2's plan of the race (the plan is kept only when it changes)
         k = buf[p]
         s.raw['order'].append((t, list(buf[p + 21:p + 21 + k])))
         v = struct.unpack_from('<if', buf, p + 13)
         if not s.raw['plan'] or s.raw['plan'][-1][1:] != v:
             s.raw['plan'].append((t,) + v)
     elif b3 == 0x7d and b2 == 0x0c and ln in (16, 19) and cid != 255:
+        # el: time into the lap, -1 = rF2 gave no time (cuts, pits). et: the record's own time, to the ms: not t
         el, et = struct.unpack_from('<2f', buf, p)
         s.raw['cross'][cid].append((et, buf[p + 8], buf[p + 9] >> 6, el))
 
 
+def _before(s, pic):
+    """Called once the picture at the start of a piece (vcrdecode.picture) has gone through _small like any other tick.
+    The picture tells how things stood at the cut, but each record in it is older than its tick. So what HAPPENED before the
+    cut is taken out again, and what WAS SO at the cut stays:
+      out    contacts, impacts, "suspension damage", start lights
+      stays  places, parts that are off, DRS, tyre types, flags, running order, plan, pit states; line crossings too:
+             they have their own time, and tell how many laps a car has done
+    A pit state from 2 to 4 can be long over, because rF2 does not always write the 0 (pitstops.py): it stays only for a car
+    whose own record in the picture has the bit "in the pit lane or garage".
+    raw['before'] = what began before the cut, for moments.not_new: t, parts (rows of raw['parts'] and raw['wing']) and
+    pit {car: state}. Only a piece has this key."""
+    raw, (t, evs, _) = s.raw, pic
+    for k in ('contact', 'impact', 'susp', 'lights'):
+        raw[k].clear()
+    lane = {c for c, _, b3, p in evs if b3 == 0x05 and len(p) == 65 and p[2] >> 1 & 1}
+    for c in [c for c, v in s.pit.items() if v in (2, 3, 4) and c not in lane]:
+        del s.pit[c]                                   # so its next record counts, also a late 0
+        raw['pit'] = [x for x in raw['pit'] if x[1] != c]
+    raw['before'] = dict(t=t, parts=raw['parts'] + raw['wing'], pit={c: v for _, c, v, _ in raw['pit'] if v in (2, 3, 4)})
+
+
+# What skrread writes (its layout is described in rust/skrread/src/main.rs). ROW: one kept position of a car: time, x, z,
+# km/h, gear, throttle and brake (0 to 63), yaw. EV: the head of one record: time, slot, b2, b3, length of the payload.
 ROW = np.dtype([('t', '<f4'), ('x', '<f4'), ('z', '<f4'), ('v', '<f8'), ('g', 'i1'), ('th', 'u1'), ('br', 'u1'), ('yaw', '<f4')])
 EV = struct.Struct('<f3BH')
 
 
 def _exe():
+    """The path of skrread.exe: unpacked with the built program, else in Studio's own bin folder. None if it is not there."""
     for d in (getattr(sys, '_MEIPASS', None), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
         p = d and os.path.join(d, 'bin', 'skrread.exe')
         if p and os.path.isfile(p):
             return p
 
 
-def _read_fast(path, start, progress):
+def _read_fast(path, start, progress, pic=None):
     """(_State, last time) by bin/skrread.exe (source: rust/skrread), or None
-    when there is no such program or it fails: then Python reads the file."""
+    when there is no such program or it fails: then Python reads the file. It
+    also fails on a file that is cut short; Python then reads as far as it goes.
+    SKRREAD=0 in the environment switches it off, to compare the two readers.
+    Same result, about 6 times as fast (49 MB: 0.4 s against 2.4 s, 30 Dec 2026)."""
     exe = _exe()
     if not exe or os.environ.get('SKRREAD') == '0':
         return None
     fd, out = tempfile.mkstemp(prefix='skrread_')
     os.close(fd)
     try:
+        # 0x08000000 = CREATE_NO_WINDOW: no black window flashes up
         pr = subprocess.Popen([exe, path, str(start), out], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                               creationflags=0x08000000 if os.name == 'nt' else 0, text=True)
         ok = False
@@ -225,14 +345,24 @@ def _read_fast(path, start, progress):
             return None
         total, n = struct.unpack_from('<dQ', b, 5)
         s, o, end = _State(), 21, 21 + n
+        # the small records, in the order of the file: through the same _small() as the Python reader
+        # pic: skrread does not say where a tick ends. But it leaves records out and never changes their order, so the first
+        # record that is not found further on in the picture is the first one after it. (The time does not tell: it is the same)
+        rest = iter(pic[1]) if pic else None
         while o < end:
             t, cid, b2, b3, ln = EV.unpack_from(b, o)
             o += 9
             if b3 == 0xff:                         # where every car is, before a contact
                 s.pos = {b[q]: struct.unpack_from('<2f', b, q + 1) for q in range(o, o + ln, 9)}
             else:
+                if rest and (cid, b2, b3, b[o:o + ln]) not in rest:        # "in" goes on from the record found last
+                    rest = None
+                    _before(s, pic)
                 _small(s, t, cid, b2, b3, ln, b, o)
             o += ln
+        if rest:
+            _before(s, pic)
+        # then the rows of each car. Copied, so that the big buffer can go
         cars, o = b[o], o + 1
         for _ in range(cars):
             cid, k = struct.unpack_from('<BI', b, o)
@@ -252,9 +382,10 @@ def _read_fast(path, start, progress):
             pass
 
 
-def _read_python(path, start, progress):
+def _read_python(path, start, progress, pic=None):
     """(_State, last time, was the file cut short). A file that ends too early (disk full, a copy
-    that was stopped) is read as far as it goes."""
+    that was stopped) is read as far as it goes. The stream: moments (ticks) of f32 time and u16 number of
+    records, then the records: 5 bytes head, payload."""
     s, cut = _State(), False
     pos, track, drv = s.pos, defaultdict(list), defaultdict(list)
     total, size = 0, max(1, os.path.getsize(path))
@@ -274,7 +405,9 @@ def _read_python(path, start, progress):
             return b''.join(out)
         more(start)
         buf, o, eof = b'', 0, False
+        # buf: a piece of the unpacked file, o: how far it is read
         while True:
+            # under 1 MB left: the next 16 MB, so that no moment is cut in two
             if len(buf) - o < 1 << 20 and not eof:
                 b = more(16 << 20) if not cut else b''
                 eof = not b or cut
@@ -299,7 +432,7 @@ def _read_python(path, start, progress):
                 o = p + ln
                 if b3 == 0x05 and ln == 65 and cid != 255:
                     x, y, z = XYZ.unpack_from(buf, p + 41)
-                    if abs(x) < 1e5 and abs(z) < 1e5:
+                    if abs(x) < 1e5 and abs(z) < 1e5:         # 1e18 = the car is not placed yet
                         pos[cid] = (x, z)
                         tr = track[cid]
                         if not tr or t - tr[-1][0] >= TRACK_STEP:
@@ -310,6 +443,9 @@ def _read_python(path, start, progress):
                 cut = cut or f is file             # a plain file that stops in the middle of a moment
                 break
             total = t
+            if pic:
+                _before(s, pic)
+                pic = None
     for c in track:
         s.raw['track'][c] = Rows(*(np.array(v) for v in zip(*track[c])))
         s.raw['drive'][c] = Rows(*(np.array(v) for v in zip(*drv[c])))
@@ -317,7 +453,9 @@ def _read_python(path, start, progress):
 
 
 def read(path, progress=None):
-    """progress: called with the share of the file read, 0 to 1."""
+    """The dictionary "race" of a replay, as far as the file itself gives it. racecache.load() adds the rest. progress: called with the share of the file read, 0 to 1.
+    Raises when the header cannot be read or the event stream is not found."""
+    # the first 4 MB hold the header in nearly every file; if it cannot be read from them, the first 64 MB
     try:
         head = vcrdecode.load_head(path)
         info, start = vcrdecode.parse_header(head)
@@ -327,7 +465,10 @@ def read(path, progress=None):
     for c, rows in drivers.stints(head).items():
         if c in info['roster']:
             info['roster'][c]['stints'] = rows
-    s, total, cut = _both(path, start, progress)
+    for c, rows in drivers.cars_in(head).items():
+        if c in info['roster']:
+            info['roster'][c]['cars'] = rows
+    s, total, cut = _both(path, start, progress, vcrdecode.picture(head, start))
     raw = s.raw
     raw['cross'] = dict(raw['cross'])
     for rows in raw['cross'].values():      # the lap is one byte: after 255 comes 0 again
@@ -336,39 +477,47 @@ def read(path, progress=None):
             if i and l + add < rows[i - 1][1] - 128:
                 add += 256
             rows[i] = (et, l + add, line, el)
+    _wrapped(raw)
+    names = _header_names(head)
+    if names:                               # else as vcrdecode has it: the first line "Layout"
+        info['track'], why = trackaiw.raced(path, names[2], names[4], names[5], names[6])
     out = {'path': path, 'track': info['track'], 'mod': info['mod'],
            'roster': {k: v for k, v in info['roster'].items()}, 'length': total, 'raw': raw,
-           'track_dir': _track_dir(head)}
+           # (folder, version): the one of several installed tracks with the same layout name that was raced
+           'track_dir': (names[5], names[6]) if names and names[5] and names[6] else None}
+    if names and why:
+        out['track_why'] = why
     if cut:
         out['cut'] = True                   # the file ends too early: read as far as it goes
     return out
 
 
-def _both(path, start, progress):
-    """(_State, last time, cut short) by the fast reader, else by Python."""
-    got = _read_fast(path, start, progress)
-    return got + (False,) if got else _read_python(path, start, progress)
+def _both(path, start, progress, pic=None):
+    """(_State, last time, cut short) by the fast reader, else by Python. pic: the picture a piece begins with, or None."""
+    got = _read_fast(path, start, progress, pic)
+    return got + (False,) if got else _read_python(path, start, progress, pic)
 
 
-def _track_dir(d):
-    """(folder, version) of the track as the replay's header names them, e.g. ('LeMans_2018', '2.83'):
-    the one of several installed tracks with the same layout name that was raced. None if not readable."""
+def _header_names(d):
+    """The seven texts at the start of the replay's header: mod, ?, rules, scene, AI file, and the track's folder and
+    version, e.g. 'LeMans_2018', '2.83'. None if not readable."""
     try:
         o = d.index(b'\n') + 1 + 4 + 4                      # banner, 'IRSR', version (as drivers.stints)
         out = []
-        for n in (4, 4, 4, 4, 4, 2, 2):                     # mod, ?, rules, scene, AI line, track folder, version
+        for n in (4, 4, 4, 4, 4, 2, 2):                     # as above
             ln = int.from_bytes(d[o:o + n], 'little')
             v = d[o + n:o + n + ln]
             if len(v) != ln:
                 return None
             out.append(drivers.header_text(v))
             o += n + ln
-        return (out[5], out[6]) if out[5] and out[6] else None
+        return out
     except (ValueError, IndexError):
         return None
 
 
 def _near(p, cid, positions):
+    """The car nearest to p = (x, z), not cid itself, if it is within NEAR m; else None. positions: {car: (x, z)}."""
     if not p:
         return None
     best = None
@@ -468,7 +617,17 @@ def reds(raw):
 
 def events(race):
     """Events, each: dict(t, kind, car, other, text, raw, proven).
-    raw = the record bytes / values the event was made from."""
+    raw = the record bytes / values the event was made from.
+
+    NOT CALLED by the program, a test or a tool: the active event rules make
+    the events (eventrules.events). This is the old form of Standard.events(),
+    kept to compare with: the two gave the same events on 12 races (18 Dec
+    2026). That comparison is done, so nothing in Studio needs this function any
+    more. Only a rules file of a user could call it, as studio.raceread.events.
+    The kerbs (31 Dec 2026) are in both, with the same lines: compared over 185 replays.
+    Standard has since got more: cars that drop out and rejoin (user, 27 and 28
+    Dec 2026), and no error for a race in which no lap clock began (here an
+    IndexError at the start event: Oran Park R1 2, 30 Dec 2026)."""
     r, ros = race['raw'], race['roster']
     name = lambda c, t: drivers.at(race, c, t)
     out = []
@@ -517,7 +676,7 @@ def events(race):
         elif not ros.get(ids[0], {}).get('safetyCar'):        # the safety car alone: none of its own
             a = ids[0]
             ra, p = cars[a]
-            out.append(dict(t=t, kind='contact1', car=a, other=None, _snap=p,
+            out.append(dict(t=t, kind='contact1', car=a, other=None, _snap=p, _push=[(t, push(x[2])) for x in recs],
                             text='%s (%s)' % (name(a, t), where(ra[0], ra[2]) or '?'),
                             raw='%s %s' % (a, ra.hex()), proven=True))
 
@@ -607,13 +766,13 @@ def events(race):
     out = moments.add(race, out, name, lambda c: ((race.get('results') or {}).get(c) or {}).get('group') or ros[c].get('carClass', ''))      # the class it raced in; carClass is the model
     out.sort(key=lambda e: e['t'])
     # Single-car contact records: another car within NEAR m at that moment
-    # (positions snapshotted with the record) = hit it, else the wall.
+    # (positions snapshotted with the record) = hit it, else the wall (or a kerb, see below).
     paired = [e for e in out if e['kind'] == 'contact']
     for e in out:
         if e['kind'] == 'contact1':
             # Part of a paired contact of the same car within JOIN s: the
             # same hit, not a new one -- join it there (seen MP R1 2 105.06
-            # a pair + one car alone at 105.08, with a third nearest).
+            # two cars paired + one of them alone at 105.08, a third car nearest).
             p = next((q for q in paired if e['car'] in (q['car'], q['other'])
                       and abs(q['t'] - e['t']) <= JOIN), None)
             if p is not None:
@@ -628,10 +787,11 @@ def events(race):
                 e['text'] += ' and %s (no record for them)' % name(near, e['t'])
             else:
                 e['text'] += ' hits the wall'
+                e['_at'] = snap.get(e['car'])
     # One hit gives a burst of records: the same car (and partner) within
     # JOIN s is one event, keeping the first record's time and adding the
     # rest's raw bytes.
-    joined, last = [], {}
+    joined, last, hard = [], {}, [(0, 'side')]      # hard: an impact record has no direction, but rF2 itself says that it was an object
     for e in out:
         if e['kind'] in ('contact', 'wall'):
             k = (e['kind'], frozenset((e['car'], e['other'])))
@@ -640,10 +800,24 @@ def events(race):
                 j['_end'] = e['t']
                 j['n'] = j.get('n', 1) + 1
                 j['raw'] += ' || ' + e['raw']
+                j['_push'] = j.get('_push', hard) + e.get('_push', hard)
                 continue
             e['_end'] = e['t']
             last[k] = e
         joined.append(e)
+    # No wall: at least one record of it pushes the car up, and none sideways or lengthwise. It touched a kerb, or the ground where there is none.
+    # And a car that rF2 put in its garage and that rests there has hit nothing.
+    for e in joined:
+        ps, at = e.pop('_push', hard), e.pop('_at', None)
+        way = {p for _, p in ps}
+        if e['kind'] != 'wall' or 'side' in way:
+            continue
+        if put_there(race, e['car'], ps[0][0]) and put_there(race, e['car'], ps[-1][0]):
+            e['kind'] = 'drop'
+        elif 'up' in way:
+            m = past_edge(race, at)
+            e['kind'] = 'kerb'
+            e['text'] = e['text'].replace(' hits the wall', ' hits the kerb' if m is not None and abs(m) <= KERB else ' touches the ground')
     out = [e for e in joined if e['kind'] != 'drop']
     for e in out:
         e.pop('_end', None)
@@ -678,7 +852,94 @@ def line_rows(race, cid):
     return kept[cid]
 
 
+def is_race(race):
+    """Is this session a race? One whose kind is not known counts as one."""
+    return race.get('session') in (None, 'Race')
+
+
+def flag(race):
+    """(was the race over in this recording: True, False or None = not said, the winner's time at the line; the end of the
+    recording when it was not over). By rF2's own plan of the race. A plan (raw['plan']) is (from when it holds, laps, end
+    in s); 2 ** 31 - 1 laps and 3.4e38 s are rF2's "no limit". With both limits the race is over at the one that comes first.
+    Laps go by the number in the record, not by counting: a piece of a split race does not begin with lap 1.
+    Practice, warm-up and qualifying: over when the planned time is up, and that is the time given. Nobody wins them by laps
+    (a limit of laps in the plan is for each car there), and nobody has to cross the line."""
+    raw = race['raw']
+    if not is_race(race):
+        rows = raw.get('plan') or []
+        # each plan holds until the next one: that one can be of the session after this
+        until = [p[0] for p in rows[1:]] + [race['length']]
+        limits = [(end, u) for (_, _, end), u in zip(rows, until) if 0 < end < 1e30]
+        over = next((end for end, u in limits if end <= u), None)
+        return (None if not limits else over is not None), race['length'] if over is None else over
+    start = green(raw)
+    laps = {c: line_rows(race, c)[1] for c, x in (race.get('roster') or {}).items() if not x.get('safetyCar')}
+    # the line crossed from the grid is no lap: it has 0 laps done and no sector before it
+    for c, rows in laps.items():
+        if rows and not rows[0][1] and not any(l and start < t < rows[0][0] for t, _, l, _ in raw['cross'].get(c, ())):
+            laps[c] = rows[1:]
+    laps = {c: rows for c, rows in laps.items() if rows}
+    if not laps:                                       # nobody did a lap: nobody can have finished
+        return False, race['length']
+    last, plan = max(rows[-1][0] for rows in laps.values()), raw.get('plan') or []
+    # the plan in force at the last crossing: rF2 has others before the race and after it
+    _, n, end = ([p for p in plan if p[0] <= last] or plan[:1] or [(0, 0, 0)])[-1]
+    over, line = None, []
+    if 0 < end < 1e30:                                 # a race on time: the first car on the lead lap over the line once it is up
+        over = last >= end
+        done = {c: next((l for t, l, _ in rows if t >= end), rows[-1][1] + 1) for c, rows in laps.items()}
+        most = [c for c in laps if done[c] == max(done.values())]
+        line = [t for c in most for t, _, _ in laps[c] if t >= end]
+        # the time is up and only lapped cars crossed the line: the leader is still on its way when the recording ends. Not
+        # when it stands or its records stop: then it never finishes, and the race is over without it
+        if over and not line and any(_drives_on(race, c) for c in most):
+            over = False
+    if 0 < n < 2 ** 31 - 1:                            # a race on laps: the first car to complete them
+        full = [t for rows in laps.values() for t, l, _ in rows if l + 1 >= n]
+        over, line = bool(over or full), line + full
+    return over, race['length'] if over is False else min(line, default=_most_laps(raw, race['length']))
+
+
+def _drives_on(race, cid):
+    """Is the car still driving when the recording ends? 5 s and 1 km/h: as moments.retired."""
+    tr, dr = race['raw']['track'].get(cid), race['raw']['drive'].get(cid)
+    return bool(tr and dr) and tr[-1][0] > race['length'] - 5 and dr[-1][0] >= 1
+
+
+def _wrapped(raw):
+    """In a piece of a split replay the lap number of a car can have started again after 255 in the piece before, and that of
+    another car not yet. rF2's order at the cut tells: a car in front cannot have done over 128 laps fewer than one behind it."""
+    most = 0
+    for c in reversed(raw['order'][0][1] if raw.get('before') and raw['order'] else []):
+        rows = raw['cross'].get(c)
+        if rows:
+            if rows[0][1] < most - 128:
+                rows[:] = [(et, l + 256, line, el) for et, l, line, el in rows]
+            most = max(most, rows[0][1])
+
+
+def _most_laps(raw, default):
+    """The first crossing of the finish line with the most laps done: the winner's finish, when the race was over."""
+    done = [(-x[1], x[0]) for rows in raw['cross'].values() for x in rows if x[2] == 0]
+    return min(done)[1] if done else default
+
+
+def finish(race):
+    """(the leader's finish, {car: its own finish}). The leader's finish = the first crossing with the most laps done; each
+    car's own = its first crossing from then on. Whoever has none, and everybody when the race was not over in this
+    recording (flag()): the end of the recording. The leader's last crossing is no finish then.
+    In a session that is no race the planned end takes the place of the leader's finish: who has done most laps says nothing."""
+    cr = race['raw']['cross']
+    over, at = flag(race)
+    if over is False:
+        return race['length'], {c: race['length'] for c in cr}
+    if is_race(race):
+        at = _most_laps(race['raw'], race['length'])
+    return at, {c: next((x[0] for x in rows if x[2] == 0 and x[0] >= at), race['length']) for c, rows in cr.items()}
+
+
 def clock(s):
+    """Seconds as '1:02:03.4' or '2:03.4'; below 0 counts as 0."""
     s = round(max(0.0, s), 1)
     h, m = int(s // 3600), int(s % 3600 // 60)
     return ('%d:%02d:%04.1f' % (h, m, s % 60)) if h else ('%d:%04.1f' % (m, s % 60))
@@ -686,7 +947,8 @@ def clock(s):
 
 def behind(race, car, t):
     """The car right behind `car` in rF2's own running order at time t
-    (the last order record at or before t), or None."""
+    (the last order record at or before t), or None. After racecache.load that
+    order is the corrected one (moments.order)."""
     last = None
     for tt, order in race['raw']['order']:
         if tt > t:
@@ -712,8 +974,12 @@ def sector_at(race, cid, t):
 
 def track_map(race, progress=None):
     """The track's AI path (rF2's own waypoints with their lap distance,
-    wp_score), via the old project's trackaiw. None if not found."""
-    import os, trackaiw, findrf2
+    wp_score), from trackaiw.py. None if not found; race['map_note'] says why.
+    Without a map there are no off track events, no spins, and passes are not checked."""
+    import os, findrf2
+    if not race['track']:
+        race['map_note'] = race.get('track_why') or 'the replay has no name for its track: no map'
+        return None
     root = findrf2.find(race['path'], deep=False)      # the loader has already done the slow search
     if not root:
         race['map_note'] = 'rF2 was not found on this PC: no track map, corners or lap distances'
@@ -745,4 +1011,4 @@ def lap_dist(race, m, cid, t):
     return dist[int(((p[:, 0] - x) ** 2 + (p[:, 1] + z) ** 2).argmin())]
 
 
-_PTS = {}
+_PTS = {}            # the points of the last map lap_dist() was asked with: of = the list itself, n = how many, xy = as an array

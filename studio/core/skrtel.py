@@ -4,6 +4,10 @@ The file names its own channels, so this reader knows no list of them. Only the 
 the columns are read at first; a column is unpacked when it is asked for (an hour is 45 MB on disk and
 1 GB as numbers).
 
+Used by telfiles.py only. Reading and unpacking happen on the thread that asks. ValueError with a text that can be shown =
+not such a file, or damaged; OSError = it cannot be opened. The writer is the plugin rF2SkrTelemetry (TelFormat.h and
+Telemetry.cpp there); a new channel needs no change here, a new record type is skipped.
+
 Layout: a header of 248 bytes, then records (u32 type, u32 length, body):
     1 CHANNELS  u32 group, u32 count, then 32 bytes name + 12 bytes unit each
     2 SAMPLE    version 1: u32 group, f64 session time, one f32 per channel
@@ -21,14 +25,14 @@ import struct
 import numpy as np
 
 MAGIC = b'SKRTEL\x00\x00'
-HDR = struct.Struct('<8sII64s64s32siiq16s40x')      # magic, version, header size, track, car, driver, session, ?, start (unix), plugin version
+HDR = struct.Struct('<8sII64s64s32siiq16s40x')      # magic, version, header size, track, car, driver, session number, reserved, start (unix), plugin version
 CHANNELS, SAMPLE, END, COLUMN = 1, 2, 3, 4
-CAR, SCORING = 1, 2                                 # the groups used here: the car's own (100-400 a second), rF2's scoring (5 a second)
-TIMES = 0xFFFFFFFF
-COL = struct.Struct('<IIIIII')
-HOLDS = 1
-XPRESS_HUFF = 4
-_cab = None
+CAR, SCORING = 1, 2                                 # the groups used here: the car's own (about 100 a second: rF2 calls a plugin no more often), rF2's scoring (5 a second). 3 and 4 are frame times, not used
+TIMES = 0xFFFFFFFF                                  # this channel number = the group's own times
+COL = struct.Struct('<IIIIII')                      # group, channel, count, bytes unpacked, bytes packed, flags
+HOLDS = 1                                           # flag: the value holds until the next one
+XPRESS_HUFF = 4                                     # Windows' number for COMPRESS_ALGORITHM_XPRESS_HUFF
+_cab = None                                         # cabinet.dll, loaded with the first file that needs it
 
 
 def _text(raw):
@@ -47,13 +51,14 @@ def _api():
 
 
 def _unpack(packed, size):
+    """`size` bytes from the packed ones. ValueError when Windows does not get exactly that many out of them."""
     api, h, got = _api(), ctypes.c_void_p(), ctypes.c_size_t()
     if not api.CreateDecompressor(XPRESS_HUFF, None, ctypes.byref(h)):
         raise ValueError('Windows cannot unpack this file')
     try:
         try:
             out = np.empty(size, np.uint8)
-        except MemoryError:
+        except MemoryError:                         # a damaged size asks for more than there is
             raise ValueError('the file is damaged') from None
         if not api.Decompress(h, packed, len(packed), out.ctypes.data, size, ctypes.byref(got)) or got.value != size:
             raise ValueError('the file is damaged')
@@ -73,6 +78,9 @@ def header(path):
 
 
 class SkrTel:
+    """One opened file: its names and where each column is. A column is read each time it is asked for; only the times
+    are kept (and of a version 1 file the whole table)."""
+
     def __init__(self, path):
         self.path = path
         self.track, self.vehicle, self.driver, self.plugin, self.session = header(path)
@@ -80,6 +88,7 @@ class SkrTel:
         self.cols, self.rows = {}, {}               # version 2: (group, channel) -> (at, count, size, packed, flags); version 1: group -> [at]
         self.complete = False                       # False: cut short, read as far as it goes
         size = os.path.getsize(path)
+        # From record to record: only the first bytes of each are read, the values are skipped.
         with open(path, 'rb') as f:
             pos = HDR.unpack(f.read(HDR.size))[2]
             while pos + 8 <= size:
@@ -104,13 +113,15 @@ class SkrTel:
                 elif kind == END:
                     self.complete = True
                 pos += n
-        self._tables, self._times = {}, {}
+        self._tables, self._times = {}, {}          # group -> all rows (version 1); group -> times
 
     def _raw(self, g, c, width):
+        """The unpacked bytes of a column as (elements, width). width: 8 for the times, 4 for a channel. The plugin stores byte 0
+        of every element, then byte 1 of every element and so on (it packs better so): the transpose puts them back."""
         at, count, size, packed, flags = self.cols[g, c]
         if not size:
             return np.zeros(0, np.uint8)
-        if size != count * 8:                       # both kinds: 8 bytes a value
+        if size != count * 8:                       # both kinds: 8 bytes a value (a f64 time; or a u32 step and a f32)
             raise ValueError('the file is damaged')
         with open(self.path, 'rb') as f:
             f.seek(at)
@@ -150,6 +161,7 @@ class SkrTel:
         """(row numbers, values, holds): the channel as it was written, row i at times(g)[i].
         holds: written when it changed, so the value stays until the next one."""
         c = [n for n, _ in self.names[g]].index(name)
+        # version 2: first all the steps in the row number, then all the values
         if (g, c) in self.cols:
             count, flags = self.cols[g, c][1], self.cols[g, c][4]
             if count > len(self.times(g)):

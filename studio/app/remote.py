@@ -6,8 +6,18 @@ port and a key for this run only are in work\\remote.json. settings.json
 "remote": false switches it off.
 
 Rule sets work as profiles: pick one, or import one from a file. Not possible
-from here: agreeing to run an unknown one (a program; event rules too), or changing its text. What deletes or replaces something needs `sure`. rF2 is only
-touched while it plays the replay that is open in Studio."""
+from here: agreeing to run an unknown one (a program; event rules too), or changing its text. What deletes or replaces something needs `sure`, also
+what the user set on an event: comment, start and end, list of cameras (do_event). rF2 is only
+touched while it plays the replay that is open in Studio.
+
+How a command goes: studioctl.py sends POST / with JSON dict(args=[words], flags={}) and the key in a header.
+A server thread takes it (handler), gives the work to the window's thread (carry_out, the signal ask) and waits
+there for the answer: dict(ok, result) or dict(ok, error), and dialog when Studio asks something.
+Each method do_NAME(a, f) is the command NAME: a = its words, f = the --flags. A new one needs a line in the
+help text of studioctl.py too (the owner's command line that sends the commands; it is not in this repository). All of them run in the window's thread and may touch any widget.
+
+A trap: no method here may have the name of a method of QObject. One called event() took the place of Qt's own
+and no message reached the window any more."""
 import hmac
 import json
 import os
@@ -24,34 +34,43 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
 
 import directing
 import filming
+import hotlaps
 import replayfiles
 import rf2
+import recording
+import savefile
 
 KINDS = (QAbstractButton, QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QSlider, QListWidget)
+# The guards go by the words on the screen (see may): a new button or question that deletes something must have one
+# of these words in it, and the question about a program must hold PROGRAM (main.py and direction_tab.py write it).
 DANGER = re.compile(r'(?i)delet|undone|replace|untick all|drop them|recycle')
 PROGRAM = 'It is a program'
-RF2_BUTTONS = ('Try',)            # and the one play button (Main.go_btn), whatever is written on it
+RF2_BUTTONS = ('Try',)            # these send something to rF2; and the one play button (Main.go_btn), whatever is written on it
 # The play buttons of before, by name: what the one play button is set to for them (None = stop).
 OLD_PLAY = {'play video': ('video', 'start'), 'play all': ('list', 'start'), 'play all from selected': ('list', 'here'),
             'play from here': ('video', 'here'), 'play': ('rf2', 'start'), 'pause': None, 'stop': None}
-OLD_TABS = {'rules': 'clip picking'}     # tabs by their old name
+OLD_NAMES = {'pick the reel': 'pick the clips', 'new from the reel': 'new from the ticked clips', 'clear reel': 'untick all\u2026', 'untick all': 'untick all\u2026',
+             'record the video': 'play and record', 'record the laps': 'play and record'}      # controls by their old words
+OLD_TABS = {'rules': 'clip picking', 'best laps': 'hot laps'}     # tabs by their old name
 
 
 def w_in(w, x):
+    """Is x the widget w, or inside it?"""
     return w is x or w.isAncestorOf(x)
 
 
 class No(Exception):
-    """Why a command was not done."""
+    """Why a command was not done. The text goes to the one who sent it."""
 
 
 def plain(s):
+    """Text without HTML tags, on one line."""
     return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', s or '')).strip()
 
 
 def word(s):
     """The text of a button without the sign in front of it."""
-    return re.sub(r'^\W+', '', plain(s).replace('&', '')).strip()
+    return re.sub(r'^\W+|\s*\u25be$', '', plain(s).replace('&', '')).strip()
 
 
 def value(s, old):
@@ -78,6 +97,7 @@ def value(s, old):
 
 
 def pairs(args):
+    """['a=1', 'b=x'] -> [['a', '1'], ['b', 'x']]."""
     out = []
     for a in args:
         if '=' not in a:
@@ -88,11 +108,13 @@ def pairs(args):
 
 def later(b):
     """Press it when this command is done. Nothing in Python holds on to the
-    button: it goes with its question, and the next one may get its place."""
+    button: it goes with its question, and the next one may get its place.
+    For a button of a question: pressed at once, it would end the question while this command still uses it."""
     QMetaObject.invokeMethod(b, 'click', Qt.QueuedConnection)
 
 
 def seconds(s):
+    """'12:31' or '1:02:03' or '75' -> seconds."""
     t = 0.0
     try:
         for p in s.split(':'):
@@ -103,15 +125,17 @@ def seconds(s):
 
 
 class Remote(QObject):
+    """w: the window (Main). key: Main's _key(event), the name of an event in the saved files. folder: Studio's
+    work folder. version: Main's VERSION."""
     ask = Signal(object)                # from the server's thread to the window's
 
     def __init__(self, w, key, folder, version):
         super().__init__(w)
         self.w, self.key, self.version = w, key, version
         self.folder, self.file = folder, os.path.join(folder, 'remote.json')
-        self.token, self.one = secrets.token_urlsafe(24), threading.Lock()
+        self.token, self.one = secrets.token_urlsafe(24), threading.Lock()      # the key for this run; one command at a time
         self.ask.connect(self.run, Qt.QueuedConnection)
-        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())
+        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), self.handler())      # 0: any free port
         self.httpd.daemon_threads = True
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         os.makedirs(folder, exist_ok=True)
@@ -123,6 +147,7 @@ class Remote(QObject):
         job()
 
     def close(self):
+        """Studio closes: remote.json goes, unless another Studio has written its own over it."""
         try:
             with open(self.file, encoding='utf-8') as f:
                 mine = json.load(f).get('token') == self.token
@@ -134,11 +159,14 @@ class Remote(QObject):
 
     # -------------------------------------------------------------- the server
     def handler(me):
+        """The class that answers requests, in a thread of its own for each. me = this Remote; self = the request."""
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
             def do_POST(self):
+                # A web page in a browser on this PC must not get in: it cannot know the key, a browser adds Origin,
+                # and a wrong Host means that somebody's own address was pointed at 127.0.0.1.
                 n = int(self.headers.get('Content-Length') or 0)
                 if self.headers.get('Host') != '127.0.0.1:%d' % me.httpd.server_address[1] or self.headers.get('Origin') or n > 2 ** 20 \
                         or not hmac.compare_digest(self.headers.get('X-Studio-Key', '').encode(), me.token.encode()):
@@ -164,7 +192,12 @@ class Remote(QObject):
 
     def carry_out(self, args, flags):
         """Server thread: have the window do it. If that opens a question
-        there, the answer says which one and does not wait for it."""
+        there, the answer says which one and does not wait for it.
+
+        A question (QMessageBox.exec) holds the job until it is answered, but the window still takes other work:
+        so every .4 s a second small job looks for an open question.
+        After 60 s the sender is told that Studio is busy. The job itself is not taken back: it is still done when
+        the window is free again. studioctl.py waits 70 s, so that this answer comes first: keep it longer than 60."""
         done = queue.Queue()
 
         def job():
@@ -192,6 +225,7 @@ class Remote(QObject):
 
     # ------------------------------------------------------- what is on screen
     def dialog(self):
+        """The question that is open: dict(title, text, buttons), or None."""
         d = QApplication.activeModalWidget()
         if d is None:
             return None
@@ -200,6 +234,7 @@ class Remote(QObject):
                     buttons=[b.text().replace('&', '') for b in d.findChildren(QAbstractButton) if b.isVisible() and b.isEnabled() and b.text()])
 
     def tab_page(self, x):
+        """The tab (its widget) that x is on, or None."""
         t = self.w.tabs
         return next((t.widget(i) for i in range(t.count()) if t.widget(i) is x or t.widget(i).isAncestorOf(x)), None)
 
@@ -209,7 +244,7 @@ class Remote(QObject):
 
     @staticmethod
     def label(x):
-        """What is written on a control, or in front of it."""
+        """What is written on a control, or in front of it: the QLabel before it in the same layout or row."""
         if isinstance(x, QAbstractButton) and x.text():
             return x.text().replace('&', '')
 
@@ -217,7 +252,7 @@ class Remote(QObject):
             return it.widget().text() if it and isinstance(it.widget(), QLabel) else ''
 
         def seek(lay):
-            """None: not in this layout."""
+            """None: x is not in this layout. '': it is, but no text stands in front of it."""
             for i in range(lay.count()):
                 it = lay.itemAt(i)
                 if it.widget() is x or it.layout():
@@ -241,6 +276,7 @@ class Remote(QObject):
 
     @staticmethod
     def shows(x):
+        """What a control is set to now, or None for a plain button."""
         if isinstance(x, QAbstractButton):
             return x.isChecked() if x.isCheckable() else None
         if isinstance(x, QComboBox):
@@ -257,11 +293,14 @@ class Remote(QObject):
         return None
 
     def controls(self):
-        """[(id, widget)]: an id is the name in the program, or tab/kind/number."""
+        """[(id, widget)]: an id is the name in the program, or tab/kind/number.
+        While a question is open: only the controls of that question.
+        A number counts the controls that are there at this moment. It changes when another overlay element is
+        selected, so a number of before can be another button: use the name or the label."""
         w = self.w
         root, named, n, out = QApplication.activeModalWidget() or w, {}, {}, []
         if root is w:
-            for where, o in (('', w), ('replays.', w.replays), ('overlay.', w.overlay), ('telemetry.', w.tele), ('script.', w.script_tab), ('rules.', w.dir_tab), ('style.', w.film_tab)):
+            for where, o in (('', w), ('replays.', w.replays), ('overlay.', w.overlay), ('telemetry.', w.tele), ('hotlaps.', w.hot_tab), ('helper.', w.helper), ('script.', w.script_tab), ('rules.', w.dir_tab), ('style.', w.film_tab), ('shown.', w.shown)):
                 for k, v in vars(o).items():
                     if isinstance(v, QWidget):
                         named.setdefault(id(v), where + k)
@@ -283,13 +322,20 @@ class Remote(QObject):
         return out
 
     def find(self, name):
+        """The control with this id, else the one with this text on or before it. No: none, or more than one."""
         all_ = self.controls()
         hit = [x for k, x in all_ if k == name]
+        name = OLD_NAMES.get(word(name).lower(), name)
         if not hit:
             hit = [x for k, x in all_ if word(self.label(x)).lower() == word(name).lower()]
             hit = [x for x in hit if x.isVisible()] or hit
             old = [x for x in hit if not w_in(self.w.tele, x)]
             hit = old if len(old) == 1 else hit        # the Telemetry tab has buttons of the same name: a name alone means the one there was before
+        # the helper's line repeats the words of a button elsewhere, and "Play and record" stands on the Hot laps page too: the one in the bar is meant
+        out = [x for x in hit if not w_in(self.w.helper, x)]
+        hit = out if len(out) == 1 else [self.w.rec_btn] if any(x is self.w.rec_btn for x in hit) else hit
+        if not hit and word(name).lower() in ('show in the game', 'overlay.game_box'):
+            raise No('"Show in the game" is "Show in" now: click shown.where_btns.obs or shown.where_btns.off')
         if not hit:
             raise No('no control "%s": see `controls`' % name)
         if len(hit) > 1:
@@ -303,7 +349,7 @@ class Remote(QObject):
         return self.w.race
 
     def rf2_ok(self):
-        """Never a command to rF2 while somebody drives."""
+        """Never a command to rF2 while somebody drives: it must play the replay that is open here."""
         if not self.w.overlay.rf2_now():
             raise No('rF2 does not play the replay that is open in Studio: nothing was sent to it')
 
@@ -313,7 +359,8 @@ class Remote(QObject):
             self.w.tabs.setCurrentWidget(page)
 
     def may(self, x, flags):
-        """Stops what a command must not do, or not without `sure`."""
+        """Stops what a command must not do, or not without `sure`. x: the button to press.
+        A button that ends in … only opens a question, and that question is looked at when it is answered."""
         t, d = word(self.label(x)), self.dialog()
         said = ' '.join([d['title'], *d['text'], t]) if d else t
         if t.lower() in ('no', 'cancel', 'close'):
@@ -322,11 +369,14 @@ class Remote(QObject):
             raise No('only the user can agree to run an unknown program: it needs a click in Studio')
         if DANGER.search(said) and not flags.get('sure') and (d or not t.endswith('…')):
             raise No('this deletes or replaces something: ask the user, then add --sure. ' + said[:500])
-        if not d and (t in RF2_BUTTONS or x in (self.w.go_btn, self.w.rec_btn)):
+        if (t == 'Fix and record' if d else self.w.helper.changes(x)) and not flags.get('sure'):
+            raise No('this changes what OBS shows: ask the user, then add --sure')
+        if not d and (t in RF2_BUTTONS or x in (self.w.go_btn, self.w.rec_btn) or self.w.helper.plays(x)):
             self.rf2_ok()
 
     # ---------------------------------------------------------------- commands
     def do(self, args, flags):
+        """One command, in the window's thread. Every one that changes something is written in the Log tab."""
         if not args:
             raise No('no command')
         f = getattr(self, 'do_' + args[0], None)
@@ -338,7 +388,7 @@ class Remote(QObject):
             out = f(args[1:], flags)
         except IndexError:
             raise No('"%s" needs more words' % args[0])
-        if args[0] not in ('state', 'dialog', 'shot', 'controls', 'log', 'events', 'replays'):
+        if args[0] not in ('state', 'dialog', 'shot', 'controls', 'log', 'events', 'replays') and args[:2] != ['hotlaps', 'others']:
             self.w.say('command: ' + ' '.join(args)[:200])
         return out
 
@@ -349,9 +399,9 @@ class Remote(QObject):
                     loading=w.load_bar.text() if not w.load_bar.isHidden() else None,
                     race=dict(name=os.path.splitext(os.path.basename(r['path']))[0], track=r['track'], cars=len(r['roster']), events=len(w.events), in_reel=len(w.picks())) if r else None,
                     style=w.style_name, layout=w.overlay.name, obs_pages=w.overlay.srv.obs_pages if w.overlay.srv else None,
-                    playing=w.playing() or None, play=self.play_button(),
+                    playing=w.playing() or None, play=self.play_button(), helper=w.helper.says(),
                     rf2=dict(replay=bool(st.get('live')), same_race=bool(r and w.overlay.rf2_now()), pos=st.get('pos'), rate=st.get('rate'), driver=st.get('driver')),
-                    dialog=self.dialog())
+                    hotlap=w.hot_tab.hot_lbl.text() if r else None, laps_ticked=len(w.hot_tab.ticks), dialog=self.dialog())
 
     def do_tab(self, a, f):
         t, name = self.w.tabs, ' '.join(a).lower()
@@ -381,6 +431,7 @@ class Remote(QObject):
         return self.w.log.toPlainText().split('\n')[-int(a[0] if a else 20):]
 
     def brief(self, i):
+        """One event for a list: i is its place in Main.events, the number the commands use."""
         w, e = self.w, self.w.events[i]
         k = self.key(e)
         return dict(i=i, time=e['clock'], kind=e['kind'], text=w.event_text(e), reel=k in w.picks(), **({'hidden': True} if k in w.hidden() else {}))
@@ -393,6 +444,7 @@ class Remote(QObject):
         return dict(found=len(hit), events=hit[:int(f.get('max') or 60)])
 
     def one_event(self, s):
+        """The word s as an event: (number, event)."""
         self.race()
         if not s.isdigit() or int(s) >= len(self.w.events):
             raise No('no event %s: see `events`' % s)
@@ -400,6 +452,8 @@ class Remote(QObject):
 
     def do_event(self, a, f):
         w = self.w
+        # 1. what is asked for: everything is checked before anything is changed
+        # todo: the name=value words. k: the event's name in the saved files. t: what goes to Main.save_clip
         i, e = self.one_event(a[0])
         todo, k, c = dict(pairs(a[1:])), self.key(e), w.clip(e)
         bad = set(todo) - {'reel', 'hidden', 'before', 'after', 'camera', 'shots', 'auto', 'comment', 'comment2'}
@@ -422,6 +476,19 @@ class Remote(QObject):
             except ValueError as x:
                 raise No(how + str(x))
         back = 'auto' in todo and value(todo['auto'], True)
+        # what the user set himself on this event and would be gone. The same value again takes nothing away. A single
+        # camera that takes the place of another one is not asked about: it is one click to put back
+        had, said, gone = w.loops().get(k) or {}, w.words().get(k) or {}, []
+        gone += ['%s %g s' % (n, had[n]) for n in ('before', 'after') if n in had and (back or n in t and t[n] != had[n])]
+        mine = w.own_shots(e)
+        if mine and (back or 'camera' in t or 'shots' in t and w.clean_shots(e, t['shots']) != mine):
+            gone.append('the list of %d cameras' % len(mine))
+        if back and not mine and w.own_camera(e):
+            gone.append('the camera %s' % w.own_camera(e))
+        gone += ['%s "%s"' % (m, said[n]) for n, m in (('text', 'comment'), ('alt', 'comment2'))
+                 if said.get(n) and (todo.get(m, said[n]) != said[n] or n == 'alt' and todo.get('comment') == '')]
+        if gone and not f.get('sure'):
+            raise No('this replaces or deletes what the user set on this event: %s. Nothing was changed. Ask the user, then add --sure' % ', '.join(gone))
         on = {n: value(todo[n], True) for n in ('reel', 'hidden') if n in todo}
         # everything is checked: now do it, as the options line of the event does
         if back:
@@ -436,8 +503,7 @@ class Remote(QObject):
                 d[k] = dict(dict(alt=''), **new)
             else:
                 d.pop(k, None)
-            with open(w.wfile(), 'w', encoding='utf-8') as h:
-                json.dump(d, h, ensure_ascii=False, indent=1)
+            savefile.write_json(w.wfile(), d, ensure_ascii=False, indent=1)
             w.overlay.marked()
         if 'reel' in on and on['reel'] != (k in w.picks()):
             w.pick_event(e, on['reel'])
@@ -445,6 +511,7 @@ class Remote(QObject):
             w.toggle_hidden(e)
         if todo:
             w.render_auto()
+        # 2. show it in the window
         if not f.get('stay') and not w.loop:
             self.go(w.events_page, f)
             w.open_key = k                      # its options line open, so that the change is seen
@@ -456,6 +523,7 @@ class Remote(QObject):
                 w.table.scrollToItem(w.table.item(row, 3))
         elif todo:
             w.fill()
+        # 3. the answer: how it plays now, in s before and after the event
         x, y, shots = w.solo(e)
         mine = w.words().get(k) or {}
         c = w.clip(e)
@@ -463,6 +531,7 @@ class Remote(QObject):
                     views=[[round(s[0] - e['t'], 1), s[2]] for s in shots], comment=mine.get('text'), comment2=mine.get('alt'))
 
     def do_style(self, a, f):
+        """The filming style (core/filming.py): show it, pick another, or change settings of the one in use."""
         w = self.w
         if a and a[0] == 'use':
             name = ' '.join(a[1:])
@@ -518,7 +587,7 @@ class Remote(QObject):
                 text = t.folder._read(path)
             except (OSError, ValueError) as e:
                 raise No('the file cannot be read: %s' % e)
-            try:
+            try:                                # it may be a rule set, or a filming style in the same kind of file
                 try:
                     kind, prog = directing.from_answer(text[:directing.MAX])
                 except directing.Bad:
@@ -547,6 +616,7 @@ class Remote(QObject):
         return dict(name=t.name, rules=t.folder.names(), asks_before_first_run=not t.trusted(t.saved))
 
     def do_layout(self, a, f):
+        """The overlay's layouts. use: OBS shows the other one at once."""
         o = self.w.overlay
         if a and a[0] == 'use':
             name = ' '.join(a[1:])
@@ -558,6 +628,8 @@ class Remote(QObject):
                     elements={k: dict(name=e['name'], on=e['on'], x=e['x'], y=e['y'], w=e['w'], h=e['h']) for k, e in o.layout_d['elements'].items()})
 
     def do_el(self, a, f):
+        """One element of the overlay. A name may be a path: cols.gap.on = in the list cols, the one with id gap, its
+        on. The type of the value there now says what is allowed (see value)."""
         o = self.w.overlay
         els = o.layout_d['elements']
         hit = [k for k in els if k == a[0]] or [k for k, e in els.items() if e['name'].lower() == a[0].lower()]
@@ -576,6 +648,7 @@ class Remote(QObject):
                 if abs(box[n]) > 4000:
                     raise No('%s is outside the picture' % n)
                 continue
+            # d: the dict that holds the value. A name of the element itself comes before one of its options.
             d = e if path[0] in e and path[0] != 'opts' else e['opts']
             for p in path[:-1]:
                 d = d.get(p) if isinstance(d, dict) else next((c for c in d if c.get('id') == p), None) if isinstance(d, list) else None
@@ -608,7 +681,7 @@ class Remote(QObject):
     def do_preview(self, a, f):
         o = self.w.overlay
         self.race()
-        o.scrub.setValue(int((seconds(a[0]) + (o.data.green if o.data else 0)) * 4))
+        o.scrub.setValue(int((seconds(a[0]) + (o.data.green if o.data else 0)) * 4))      # the slider has 4 steps a second, from the start of the replay
         self.go(o, f)
         return o.t_lbl.text()
 
@@ -629,7 +702,7 @@ class Remote(QObject):
     def play_button(self):
         """The one play button: what is on it, what it is set to play, and why it cannot."""
         w, t = self.w, self.w.transport()
-        return dict(button=word(t['text']), what=w.what_box.currentText(), start=w.from_box.currentText() if w.from_box.isVisibleTo(w) else None,
+        return dict(button=word(t['text']), what=w.what_box.currentText(), start=w.from_box.currentText() if w.what_box.currentData() in recording.WHAT else None,
                     cannot=t['why'], says=w.now_lbl.text() or None)
 
     def old_play(self, name):
@@ -667,7 +740,7 @@ class Remote(QObject):
             raise No('"%s" cannot be pressed now' % self.label(x))
         self.may(x, f)
         if self.dialog():
-            later(x)
+            later(x)                            # a button of a question
         else:
             self.go(self.tab_page(x), f)
             said = self.label(x)
@@ -676,6 +749,8 @@ class Remote(QObject):
         return 'pressed "%s"' % self.label(x)
 
     def do_set(self, a, f):
+        """Give a control a value. Qt sends activated, textEdited and editingFinished only when a person does it, and
+        Studio listens to those: so they are sent here by hand."""
         x, s = self.find(a[0]), ' '.join(a[1:])
         if not x.isEnabled():
             raise No('"%s" cannot be changed now' % a[0])
@@ -734,6 +809,7 @@ class Remote(QObject):
         return 'pressed "%s"' % b[0].text().replace('&', '')
 
     def do_play(self, a, f):
+        """play = the video, play I = loop event I, play on = let rF2 run."""
         self.race()
         e = self.one_event(a[0])[1] if a and a[0] != 'on' else None
         self.rf2_ok()
@@ -752,10 +828,108 @@ class Remote(QObject):
                 if not w.busy():
                     raise No('not started: ' + (w.now_lbl.text() or 'see `log`'))
             return 'loops %s %s' % (e['clock'], e['kind'])
+        was = self.w.reel
         self.w.play_picked()
-        if not self.w.reel:
-            raise No('not started: ' + (self.w.now_lbl.text() or 'see `log`'))
+        if not self.w.reel or self.w.reel is was:       # as in do_hotlaps
+            raise No('not started: ' + (self.w.note[0] or self.w.now_lbl.text() or 'see `log`'))
         return self.w.playing()
+
+    def lap(self, i):
+        """One lap for a list: i is its place in HotLapsTab.laps, the number the commands use. It does not move with the sorting or the filter."""
+        t = self.w.hot_tab
+        x = t.laps[i]
+        return dict(i=i, driver=x.driver, car=x.car, lap=x.lap, time=x.time, s1=x.s1, s2=x.s2, s3=x.s3, note=hotlaps.note(x), ticked=t.key(x) in t.ticks, **({'hot': True} if t.is_hot(x) else {}))
+
+    def one_lap(self, s):
+        if not s.isdigit() or int(s) >= len(self.w.hot_tab.laps):
+            raise No('no lap %s: see `hotlaps`' % s)
+        return self.w.hot_tab.laps[int(s)]
+
+    def do_hotlaps(self, a, f):
+        """The Hot laps tab: list, tick, play, the lap to compare with, laps of other sessions, and a replay of the ticked laps."""
+        self.race()
+        w, t = self.w, self.w.hot_tab
+        what = a[0] if a and a[0] in ('tick', 'untick', 'order', 'undo', 'play', 'hot', 'others', 'look', 'add', 'set', 'make') else 'list'
+        rest = a if what == 'list' else a[1:]
+        if what == 'list':
+            q, most = ' '.join(rest).lower(), int(f.get('max') or 60)
+            best = {t.key(x) for x in hotlaps.best(t.laps)}
+            hit = [x for i, x in ((i, self.lap(i)) for i in range(len(t.laps))) if (not q or q in x['driver'].lower() or q in x['note'].lower()) and (not f.get('ticked') or x['ticked'])
+                   and (not f.get('best') or t.key(t.laps[i]) in best)]
+            return dict(found=len(hit), laps=hit[:most], compare=t.hot_lbl.text())
+        self.go(t, f)
+        if what in ('tick', 'untick'):
+            if not rest:
+                raise No('hotlaps %s I... | best | all' % what)
+            some = hotlaps.best(t.laps) if rest == ['best'] else t.laps if rest == ['all'] else [self.one_lap(s) for s in rest]
+            keys = {t.key(x) for x in some}
+            t.set_ticks(t.ticks | keys if what == 'tick' else t.ticks - keys)
+        elif what == 'undo':
+            t.undo()
+        elif what == 'order':
+            if rest in (['slow'], ['fast'], ['own']):
+                t.set_order(rest[0])
+            else:
+                keys = [t.key(self.one_lap(s)) for s in rest]
+                if set(keys) != t.ticks or len(keys) != len(t.ticks):
+                    raise No('hotlaps order slow | fast | own | the numbers of all ticked laps, in the order they shall play')
+                t.set_order('own', keys)
+        elif what == 'play':
+            x = [self.one_lap(rest[0])] if rest else None
+            self.rf2_ok()
+            was = w.reel
+            w.play_laps(x)
+            if not w.reel or w.reel is was:     # refused: what played before plays on, and the text beside the button is about that
+                raise No('not started: ' + (w.note[0] or w.now_lbl.text() or 'see `log`'))
+            return w.playing()
+        elif what == 'hot':
+            if rest == ['none']:
+                t.choose(None)
+            elif rest and rest[0].isdigit() and len(rest[0]) < 12:         # the id of a lap of another session has 12 characters
+                t.choose(self.one_lap(rest[0]))
+            else:
+                g = next((g for x in t.found for g in x.laps or () if rest and g.id == rest[0]), None)
+                if not g:
+                    raise No('no such lap: hotlaps hot I | ID | none. The ids are in `hotlaps others`')
+                t.choose(g)
+            return t.hot_lbl.text()
+        elif what == 'others':
+            q, most = ' '.join(rest).lower(), int(f.get('max') or 60)
+            rows = [dict(file=x.path, kind=x.kind, date=x.date, track=x.track, **(
+                dict(cannot_be_used=x.why) if x.why is not None else dict(not_read_yet=True) if x.laps is None else
+                dict(laps=[dict(id=g.id, driver=g.driver, lap=g.lap, time=g.time, note=g.note) for g in x.laps]))) for x in t.found]
+            rows = [r for r in rows if not q or q in str(r).lower()]
+            return dict(looking=t.looking, says=t.look_lbl.text(), found=len(rows), files=rows[:most])
+        elif what == 'look':
+            if not t.looking:
+                t.look()
+            return 'looking: `hotlaps others` tells what was found'
+        elif what == 'add':
+            path = ' '.join(rest)
+            if not os.path.isfile(path):
+                raise No('there is no file %s' % path)
+            t.add_files([path])
+            return 'reading: `hotlaps others` tells what is in it'
+        elif what == 'set':
+            for n, v in pairs(rest):
+                if n in ('before', 'after'):
+                    v = value(v, 0.0)
+                    if not 0 <= v <= 60:
+                        raise No('%s goes from 0 to 60 seconds' % n)
+                    getattr(t, n).setValue(v)
+                elif n == 'camera' and t.camera.findData(v) >= 0:
+                    t.camera.setCurrentIndex(t.camera.findData(v))
+                else:
+                    raise No('before=S, after=S or camera=%s' % ' | '.join(t.camera.itemData(i) for i in range(t.camera.count())))
+            return dict(before=t.before.value(), after=t.after.value(), camera=t.camera.currentData())
+        elif what == 'make':
+            why = t.cannot_make()
+            if why:
+                raise No(why)
+            t.make()
+            return t.done.text()
+        at = {t.key(x): i for i, x in enumerate(t.laps)}
+        return dict(ticked=[at[t.key(x)] for x in t.ticked_laps()], order=t.order, plays=t.long_lbl.text())
 
     def do_stop(self, a, f):
         self.rf2_ok()
@@ -766,12 +940,13 @@ class Remote(QObject):
         self.race()
         s = seconds(a[0])
         self.rf2_ok()
-        if rf2.wait():
+        if rf2.wait():                          # a jump right after a load can crash rF2 (core/rf2.py, LOADED)
             raise No(rf2.wait() or 'rF2 has just loaded this replay: try again')
         rf2.seek(s + next((e['t'] for e in self.w.events if e['kind'] == 'start'), 0.0))
         return 'rF2 to %s' % a[0]
 
     def do_shot(self, a, f):
+        """A picture of Studio's window only (or of its question), not of the screen."""
         p = os.path.join(self.folder, 'remote_shot.png')
         (QApplication.activeModalWidget() or self.w).grab().save(p)
         return p

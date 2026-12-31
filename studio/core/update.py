@@ -3,13 +3,16 @@ it, nothing is downloaded, and without internet Studio starts as always. GitHub 
 releases; nothing about this PC, its races or its user is sent.
 
 The list has the old player's releases too, and Studio's are test versions, which GitHub's "latest" leaves
-out: so the list is read, and the highest version called "SKR Studio ..." with a file to download counts."""
+out: so the list is read, and the highest version called "SKR Studio ..." with a file to download counts.
+A release with another title is not found by any Studio: keep that form.
+
+Used by Main.ask_update (app/main.py), in the built exe of the public version only."""
 import json
 import os
 import re
 import urllib.request
 
-REPO = 'skracing2727/SkrHudPlayer'
+REPO = 'skracing2727/SkrHudPlayer'       # built into every exe that is out there
 NUMBER = re.compile(r'v?(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,3})')
 
 
@@ -20,7 +23,8 @@ def number(s):
 
 
 def pick(releases, current):
-    """(version, page) of the highest Studio release above current, or None."""
+    """(version, page) of the highest Studio release above current, or None.
+    releases: GitHub's list, one dict each: tag_name, name (the title), draft, assets (the files). current: Main's VERSION."""
     best = None
     for r in releases:
         n = number(r.get('tag_name'))
@@ -32,7 +36,9 @@ def pick(releases, current):
 
 
 def newer(current, timeout=8):
-    """As pick, from GitHub now. Raises OSError or ValueError when it cannot be asked."""
+    """As pick, from GitHub now. Raises OSError or ValueError when it cannot be asked.
+    GitHub keeps this list for a minute: right after a release the answer is still "nothing" (seen 29 Dec 2026).
+    30 releases are asked for, and at most 4 MB are read."""
     q = urllib.request.Request('https://api.github.com/repos/%s/releases?per_page=30' % REPO,
                                headers={'User-Agent': 'SkrStudio', 'Accept': 'application/vnd.github+json'})
     with urllib.request.urlopen(q, timeout=timeout) as f:

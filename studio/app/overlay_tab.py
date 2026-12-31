@@ -2,14 +2,30 @@
 
 Studio holds the layout (one JSON file per layout in overlays\\) and pushes it
 to the page in ../overlay, which is shown here with handles and is the same
-page OBS loads. Every change is saved at once; Undo takes it back."""
+page OBS loads. Every change is saved at once; Undo takes it back.
+
+  Canvas      the page itself (Chromium in the window), also takes pictures dropped on it
+  OverlayTab  the tab: list of elements, canvas, settings of one element, the preview below
+  CarsDialog, TyresDialog, JokesDialog   the three windows for numbers, tyre names and jokes
+
+How a change goes: a control or the canvas -> change() (undo, the change itself) -> push() -> the page, and
+0.4 s later write() -> the file. Whoever adds a control calls change(), never layout_d directly.
+
+What the main window (app/main.py) does with it: set_race() when a replay is opened, marked() when a verdict or a
+comment changes; and it puts its own functions in place of turned, clip, cut_scene, clip_running and cars_changed.
+app/remote.py (studioctl.py) uses the same methods as the buttons.
+
+Threads: everything here is the window's thread, except tick(), which the server's threads call.
+Files: overlays\\<name>.json, overlay_cars.json, jokes.json, and the settings that begin with "overlay_".
+
+Names: id_ = an element's key in the layout, e = the element, o = e['opts'], its own settings, els = all
+elements; k = chosen width / 1920; "book" = overlay_cars.json; t = seconds in the replay."""
 import base64
 import copy
 import hashlib
 import json
 import os
 import re
-import shutil
 import time
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, Qt, QTimer, QUrl, Signal
@@ -29,8 +45,11 @@ import overlaydata
 import overlayserver
 import raceread
 import rf2
+import savefile
+import shapes
 
 # id, column name, width, alignment, on at first
+# a new column also needs a line in COLS of overlay/overlay.js
 COLS = [('pos', 'Position', 44, 'c', True), ('bar', 'Colour bar', 14, 'c', True), ('num', 'Car number', 66, 'c', False),
         ('drv', 'Driver', 150, 'l', True), ('cls', 'Class', 120, 'l', False), ('gap', 'Gap to leader', 100, 'r', True),
         ('int', 'Gap to car ahead', 100, 'r', False), ('last', 'Last lap', 100, 'r', False),
@@ -41,7 +60,7 @@ COLS = [('pos', 'Position', 44, 'c', True), ('bar', 'Colour bar', 14, 'c', True)
         ('tyre', 'Tyre type', 60, 'c', False), ('stint', 'Laps since stop', 60, 'c', False),
         ('dmg', 'Damage (from a recording)', 50, 'c', False),
         ('dmgp', 'Car intact % (as TinyPedal)', 70, 'r', False)]
-EVENTS = [('contact', 'Contact', True), ('wall', 'Wall', True), ('off track', 'Off track', True), ('spin', 'Spin', True), ('slide', 'Big slide', False), ('close rejoin', 'Close rejoin after a pit stop', True), ('pit swap', 'Place won in the pits', True), ('wheel off', 'Wheel lost', True), ('wing off', 'Wing lost', True), ('retired', 'Car drops out', True), ('rejoined', 'Car is back after a tow', True), ('finish', 'Finish', True),
+EVENTS = [('contact', 'Contact', True), ('wall', 'Wall', True), ('kerb', 'Kerb or ground hit', False), ('off track', 'Off track', True), ('spin', 'Spin', True), ('slide', 'Big slide', False), ('close rejoin', 'Close rejoin after a pit stop', True), ('pit swap', 'Place won in the pits', True), ('wheel off', 'Wheel lost', True), ('wing off', 'Wing lost', True), ('retired', 'Car drops out', True), ('rejoined', 'Car is back after a tow', True), ('finish', 'Finish', True),
           ('pit stop', 'Pit stop', True), ('driver change', 'Driver change', False), ('fastest lap', 'Fastest lap', True), ('pass', 'Passes', False),
           ('side by side', 'Side by side, no pass', False)]
 # Sizes the OBS source can have. The layout itself is always kept in 1920 x 1080
@@ -49,15 +68,21 @@ EVENTS = [('contact', 'Contact', True), ('wall', 'Wall', True), ('off track', 'O
 SIZES = [(1280, 720, '720p'), (1920, 1080, '1080p'), (2560, 1440, '1440p'), (3840, 2160, '4K')]
 OWN = ('text', 'logo')          # elements you add and can remove
 COLNAME = {c[0]: c[1] for c in COLS}
-FONTS = ['Bahnschrift', 'Segoe UI', 'Arial', 'Arial Narrow', 'Impact', 'Consolas', 'Trebuchet MS', 'Verdana']
+FONTS = ['Bahnschrift', 'Segoe UI', 'Arial', 'Arial Narrow', 'Impact', 'Consolas', 'Trebuchet MS', 'Verdana']      # must be on the PC: the page loads none, and shows Segoe UI instead of one that is missing
 
 
 def _el(type_, name, x, y, w, h, fs, z, **opts):
+    """One element with the settings that all have. x, y, w, h, fs (text size), rad (round corners): in 1920 x 1080;
+    z: layer, higher = in front; op, bga: visibility and background in %; when: the scenes it is in ("Show").
+    CAREFUL: on is True, and _merge puts a new element into every saved layout. So it would be on air at once for
+    everybody: set ['on'] = False after it in default_layout, as for the pits."""
     return dict(type=type_, name=name, on=True, x=x, y=y, w=w, h=h, fs=fs, z=z, op=100, bg='#14171d', bga=88,
                 fg='#f1f3f6', acc='#6fd3e8', rad=8, when='always', lock=False, opts=opts)
 
 
 def default_layout():
+    """A new layout with every element there is. A saved one gets what is missing from here (_merge), so an element or
+    setting that is new in this version appears in old layouts with the values below: pick them with that in mind."""
     cols = [dict(id=i, w=w, al=a, on=on) for i, _, w, a, on in COLS]
     tw = sum(c['w'] for c in cols if c['on'])
     e = dict(title=_el('title', 'Title', 50, 50, 330, 58, 32, 6, text='REPLAY'),
@@ -97,6 +122,7 @@ def own_per_scene(els):
     becomes a copy for each, at the same place, ticked as it was. Each is then moved, ticked
     and removed on its own. How many were split."""
     n = 0
+    # "always" was in all three scenes, "race" in the race and the finish
     for id_, e in list(els.items()):
         if e.get('type') not in OWN or e.get('when', 'always') not in ('always', 'race'):
             continue
@@ -104,6 +130,7 @@ def own_per_scene(els):
         scenes = ('before', 'run', 'finish') if e.get('when', 'always') == 'always' else ('run', 'finish')
         e['when'] = scenes[0]
         for w in scenes[1:]:
+            # text1, logo2 ...: the first name that is free
             k = next('%s%d' % (e['type'], i) for i in range(1, 99999) if '%s%d' % (e['type'], i) not in els)
             els[k] = dict(json.loads(json.dumps(e)), when=w)
     return n
@@ -122,6 +149,14 @@ def _merge(base, got):
         elif k not in got:
             got[k] = copy.deepcopy(v)
     return got
+
+
+def _check(els):
+    """ValueError when an element is no element: the window and the page need these of each."""
+    for id_, e in els.items():
+        if not isinstance(e, dict) or not isinstance(e.get('opts'), dict) or not isinstance(e.get('type'), str) \
+                or not all(isinstance(e.get(k), (int, float)) for k in 'xywhz'):
+            raise ValueError('its element "%s" is not whole' % id_)
 
 
 def unique_z(els):
@@ -153,6 +188,7 @@ class CarsDialog(QDialog):
         self.t = QTableWidget(len(each), 5)
         self.t.setHorizontalHeaderLabels(['Driver', 'Car file', 'Number', '3 letters', 'Colour'])
         self.t.verticalHeader().hide()
+        # one line per driver of each car: the number and colour are the car's, the letters the driver's
         self.rows = []
         for i, (c, drv) in enumerate(each):
             r = race['roster'][c]
@@ -194,6 +230,7 @@ class CarsDialog(QDialog):
             row.addWidget(btn)
             v.addLayout(row)
             self.cls.append((cls, name, btn))
+        # as it was when the window opened: into() only saves what is different
         self.was = [self.row_now(i) for i in range(len(self.rows))]
         self.was_cls = [(name.text(), btn.property('col')) for _, name, btn in self.cls]
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -338,6 +375,7 @@ def lossless(path):
     if ext == '.tga' or not r.canRead():        # TGA has no mark of its own: go by the name
         r = QImageReader(path)
     r.setAutoTransform(True)                    # a photo's "this side up" mark, as the browser does
+    # acTL = the mark of a moving PNG, of which Qt reads only the first picture
     moving = r.imageCount() > 1 and ext != '.ico' or b'acTL' in data[:4096]
     size = r.size()
     kind = bytes(r.format()).decode().lower().replace('jpeg', 'jpg')
@@ -351,6 +389,7 @@ def lossless(path):
     if img is not None and not img.isNull() and not moving:
         space = img.colorSpace()
         profile = space.isValid() and space != QColorSpace(QColorSpace.SRgb)
+        # converting would lose something (colour profile, 16 bits): only when a browser could not show it otherwise
         if not own or not (profile or img.depth() > 32 or img.format() == QImage.Format_Grayscale16):
             if profile:
                 img.convertToColorSpace(QColorSpace(QColorSpace.SRgb))
@@ -360,6 +399,7 @@ def lossless(path):
             out.open(QIODevice.WriteOnly)
             wr = QImageWriter(out, b'webp')
             wr.setQuality(100)                  # 100 = lossless in Qt's WebP writer
+            # read back and compared: "lossless" is checked, not believed
             back = QImage.fromData(b, 'webp') if wr.write(img) else QImage()
             p = QImage.Format_ARGB32_Premultiplied
             same = not back.isNull() and back.convertToFormat(p) == img.convertToFormat(p)
@@ -377,9 +417,12 @@ class JokesDialog(QDialog):
         self.setWindowTitle('Your jokes')
         self.resize(1150, 560)
         self.path, self.raw = path, {}
-        if os.path.exists(path):
-            with open(path, encoding='utf-8-sig') as f:        # not readable: the caller says so, nothing is overwritten
-                self.raw = json.load(f)
+        try:
+            self.raw = savefile.load(path)             # not readable or damaged: the caller says so, nothing is overwritten
+        except FileNotFoundError:
+            pass
+        if not isinstance(self.raw, dict) or not all(isinstance(self.raw.get(k) or [], list) for k, _ in comments.MOMENTS):
+            raise ValueError('it is not a list of jokes')
         v = QVBoxLayout(self)
         x = QLabel('These are used together with the built-in jokes. Write {driver}, {other} or {place} and the name or position is filled in. '
                    'English is needed, the other languages are optional.<br>For contacts {driver} is the car that hit {other}. Only some contact '
@@ -394,7 +437,8 @@ class JokesDialog(QDialog):
         self.t.setWordWrap(True)
         for k, _ in comments.MOMENTS:
             for j in self.raw.get(k) or []:
-                self.add(k, dict(en=j) if isinstance(j, str) else j)
+                if isinstance(j, (str, dict)):
+                    self.add(k, dict(en=j) if isinstance(j, str) else j)
         self.t.resizeRowsToContents()
         v.addWidget(self.t, 1)
         row = QHBoxLayout()
@@ -428,9 +472,7 @@ class JokesDialog(QDialog):
             j = {c: self.t.item(i, n + 1).text().strip() for n, (c, _) in enumerate(self.COLS)}
             if j['en']:
                 d.setdefault(self.t.cellWidget(i, 0).currentData(), []).append({c: x for c, x in j.items() if x})
-        with open(self.path + '.tmp', 'w', encoding='utf-8') as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(self.path + '.tmp', self.path)
+        return savefile.write_json(self.path, d, ensure_ascii=False, indent=1)
 
 
 def dropped(ev):
@@ -463,6 +505,9 @@ class Canvas(QWebEngineView):
 
 
 class OverlayTab(QWidget):
+    """The Overlay tab. data_dir: Studio's folder with the user's files; load_settings(), save_settings(key=value);
+    say(text): a line in the log. srv is None when port 8765 was taken: then the tab only says so, and every
+    method the main window calls must do nothing (hence the many "if not self.srv")."""
     edited = Signal(object)                # from the page, on a server thread
 
     def __init__(self, data_dir, load_settings, save_settings, say):
@@ -470,25 +515,29 @@ class OverlayTab(QWidget):
         self.dir = os.path.join(data_dir, 'overlays')
         self.book_file = os.path.join(data_dir, 'overlay_cars.json')
         self.jokes_file = os.path.join(data_dir, 'jokes.json')
+        # --- what is open and what the preview shows
         self.load_settings, self.save_settings, self.say = load_settings, save_settings, say
         self.race = self.data = self.name = None
-        self.t, self.focus, self.playing = 0.0, None, None
+        self.t, self.focus, self.playing = 0.0, None, None      # preview: time, car, (clock then, t then) while it runs
         self.following, self.obs_preview = True, False     # plain copies: the server threads read these
-        self.undo_stack, self.undo_key, self.undo_t = [], None, 0
-        self.sel, self.filling = 'tower', False
+        self.undo_stack, self.undo_key, self.undo_t = [], None, 0      # whole layouts as text; what the last change was, and when
+        self.sel, self.filling = 'tower', False      # filling: the program changes the list, not the user
         self.ev_list = []
         self.st = None                      # the settings as last read, for push
-        self.book_d = self.cars_d = self.book_bad = None
+        self.book_d = self.cars_d = None    # the cars file; from it, what the page gets
+        self.made_up = None                 # (name, contents) of a layout that Studio made in place of one it could not read
         self.jokes_d, self.jokes_at = {}, None
+        # done: when the last car took the flag, the finish scene begins; note: (text beside the scenes, until when)
         self.done, self.clip_on, self.note = 0.0, False, ('', 0)
         self.clip_running = lambda: False     # does a clip or a video play now (the window says)
-        self._cards, self.mark_due = (), False
+        self._cards, self.mark_due = (), False      # the comment cards; is a rebuild waiting (marked)
         self.mark_timer = QTimer(self)      # several marks in a row: one rebuild
         self.mark_timer.setSingleShot(True)
         self.mark_timer.setInterval(200)
         self.mark_timer.timeout.connect(self.marked_now)
         self.out_w = load_settings().get('overlay_size') or 1920
         self.pics = {}                      # logo file name -> its bytes as text, as kept in the layout file
+        # 0.4 s after the last change: a spin box that runs or a held arrow key is one write of the file, not dozens
         self.saver = QTimer(self)
         self.saver.setSingleShot(True)
         self.saver.setInterval(400)
@@ -502,6 +551,7 @@ class OverlayTab(QWidget):
                                'Close it and start this one again.' % (overlayserver.PORT, e)))
             return
         self.logo_dir = self.srv.logo_dir = os.path.join(self.dir, 'logos')
+        # on_edit comes on a server thread: as a signal it is handled on the window's thread
         self.srv.tick, self.srv.on_edit = self.tick, self.edited.emit
         self.edited.connect(self.page_edit)
         self.build()
@@ -512,11 +562,12 @@ class OverlayTab(QWidget):
         self.open_layout(want)
         QApplication.instance().aboutToQuit.connect(self.write)
         self.view.load(QUrl(self.srv.url + '?edit=' + self.srv.token))
+        # the picture inside the game: there when "Show in" says so (app/shown.py), and OBS would show something too
         self.game = ingame.InGame(self.srv.url, lambda: self.race and (self.rf2_now() or self.obs_preview),
                                   lambda: (self.out_w, self.out_w * 9 // 16), self)
         QApplication.instance().aboutToQuit.connect(self.game.stop)
-        if self.game_box.isChecked():
-            self.set_ingame(True)
+        kept = load_settings()                
+        self.set_shown(where=kept.get('overlay_where') or 'obs', keep=False)
 
     # ------------------------------------------------------------ window
     def build(self):
@@ -552,10 +603,6 @@ class OverlayTab(QWidget):
         b.setToolTip('OBS: add a Browser source with this address, and the width and height of the size chosen here')
         b.clicked.connect(self.copy_url)
         top.addWidget(b)
-        g = self.game_box = QCheckBox('Show in the game')
-        g.hide()                    # needs a plugin that is not part of this version
-        self.game_lbl = QLabel('')
-        top.addWidget(self.game_lbl)
         v.addLayout(top)
 
         row = QHBoxLayout()
@@ -703,7 +750,7 @@ class OverlayTab(QWidget):
         v.addWidget(grp)
         self.clockwork = QTimer(self)
         self.clockwork.timeout.connect(self.refresh)
-        self.clockwork.start(250)
+        self.clockwork.start(250)                   # refresh(): the slider, the scene and the coloured lines
 
     def follow(self, on):
         """The editor shows rF2 (on) or the preview (off): the two round buttons."""
@@ -726,52 +773,83 @@ class OverlayTab(QWidget):
         return os.path.join(self.dir, name + '.json')
 
     def open_layout(self, name):
+        """Read a layout, bring it up to this version and show it. OBS shows it at once.
+        One that cannot be used, for whatever reason, is named and left as it is on the disk. The one that was open stays;
+        at the start a new one with the usual values takes its place, so that Studio always opens."""
         self.write()
-        d = default_layout()
+        was, self.name = (self.name, getattr(self, 'layout_d', None), self.sel, self.undo_stack), None      # no name: nothing is written meanwhile
         try:
-            with open(self.path(name), encoding='utf-8') as f:
-                got = json.load(f)
-            self.unpack(got.pop('pictures', None) or {})
-            d = _merge(d, got)
-            cols = d['elements']['tower']['opts']['cols']          # columns a newer version added
-            cols += [dict(id=i, w=w, al=a, on=False) for i, _, w, a, _ in COLS if i not in [c['id'] for c in cols]]
-            cols[:] = [c for c in cols if c['id'] in COLNAME]
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError) as e:
-            # never write over a file that could not be read
-            QMessageBox.warning(self, 'Overlay', 'The layout "%s" could not be read (%s). It is left as it is on disk.' % (name, e))
-            if self.name:
-                return self.fill_pick()
-            name = next('My overlay %d' % i for i in range(2, 99) if not os.path.exists(self.path('My overlay %d' % i)))
-        if own_per_scene(d['elements']):
-            self.say('overlay: logos and texts shown in several scenes are now one per scene, each on its own')
-        unique_z(d['elements'])
-        self.name, self.layout_d = name, d
-        self.undo_stack, self.undo_key = [], None
-        if self.sel not in d['elements']:
+            self.show_layout(self.read_layout(name))
+        except Exception as e:                       # any error: a file can be changed by hand in every possible way
+            text = 'The overlay layout "%s" could not be used (%s). It is left as it is on disk: %s' % (name, e, self.path(name))
+            if was[0]:
+                self.name, self.layout_d, self.sel, self.undo_stack = was
+                self.fill_pick()
+                self.fill_list()
+                self.form()
+                self.push()
+                return QMessageBox.warning(self, 'Overlay', text)
             self.sel = 'tower'
+            self.show_layout(default_layout())
+            self.name = next(n for n in ('My overlay %d' % i for i in range(2, 9999)) if not os.path.exists(self.path(n)))
+            self.start_trouble('%s. A new one, "%s", is used.' % (text, self.name))
+            if isinstance(e, OSError):               # perhaps only for this moment: it stays the choice for the next start
+                self.made_up = self.name, copy.deepcopy(self.layout_d)
+                return self.fill_pick()              # and the new one gets a file with its first change (write)
+            name = self.name
+        self.name = name
         self.save_settings(overlay_layout=name)
         self.write()
         self.fill_pick()
+
+    def start_trouble(self, text):
+        """A layout could not be used while Studio starts. The window (say belongs to it) shows it when it is there."""
+        getattr(getattr(self.say, '__self__', None), 'say_start', self.say)(text)
+
+    def read_layout(self, name):
+        """The layout of this name, brought up to this version; the usual one when there is no such file. Fails on a file
+        that cannot be read or is no layout."""
+        try:
+            got = savefile.load(self.path(name))
+        except FileNotFoundError:
+            return default_layout()
+        if not isinstance(got, dict) or not isinstance(got.get('elements', {}), dict):
+            raise ValueError('it is not an overlay layout')
+        self.unpack(got.pop('pictures', None) or {})
+        d = _merge(default_layout(), got)
+        cols = d['elements']['tower']['opts']['cols']          # columns a newer version added
+        cols += [dict(id=i, w=w, al=a, on=False) for i, _, w, a, _ in COLS if i not in [c['id'] for c in cols]]
+        cols[:] = [c for c in cols if c['id'] in COLNAME]
+        _check(d['elements'])
+        if own_per_scene(d['elements']):
+            self.say('overlay: logos and texts shown in several scenes are now one per scene, each on its own')
+        unique_z(d['elements'])
+        return d
+
+    def show_layout(self, d):
+        """This layout in the window and on the page. Fails when it cannot be drawn."""
+        self.layout_d = d
+        self.undo_stack, self.undo_key = [], None
+        if self.sel not in d['elements']:
+            self.sel = 'tower'
         self.fill_list()
         self.form()
         self.push()
 
     def fill_pick(self):
+        names = self.layouts()
         self.pick.clear()
-        self.pick.addItems(self.layouts())
+        self.pick.addItems(names + [self.name] * (self.name not in names))      # a new one has no file yet
         self.pick.setCurrentText(self.name)
 
     def write(self):
+        """The layout to its file, now. False: not saved yet, savefile keeps it and the window says so."""
         self.saver.stop()
-        if not self.name:
-            return
-        tmp = self.path(self.name) + '.tmp'
+        if not self.name or (self.name, self.layout_d) == self.made_up:       # nobody changed it: else each start with that file held leaves one more
+            return True
+        self.made_up = None
         pics = self.pack()
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(dict(self.layout_d, pictures=pics) if pics else self.layout_d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, self.path(self.name))
+        return savefile.write_json(self.path(self.name), dict(self.layout_d, pictures=pics) if pics else self.layout_d, ensure_ascii=False, indent=1)
 
     # The layout file holds the logos themselves, so it can be copied to another
     # PC or folder on its own. overlays\\logos is only where the page reads them.
@@ -794,6 +872,7 @@ class OverlayTab(QWidget):
     def unpack(self, pics):
         """Put the pictures of a layout file where the page reads them."""
         for n, b in pics.items():
+            # a layout can come from somebody else: only plain names of pictures, nothing outside the folder
             if n != os.path.basename(n) or re.search(r'[<>:"/\\|?*]', n) or os.path.splitext(n)[1].lower() not in overlayserver.LOGOS:
                 continue
             try:
@@ -808,6 +887,7 @@ class OverlayTab(QWidget):
                 self.say('overlay: the logo %s could not be read from the layout (%s)' % (n, x))
 
     def save_as(self):
+        """A copy under a new name, which is then the one in use. The old one stays as it is."""
         name, ok = QInputDialog.getText(self, 'Save layout as', 'Name')
         name = re.sub(r'[<>:"/\\|?*]', '', name).strip(' .')
         if not ok or not name:
@@ -815,8 +895,12 @@ class OverlayTab(QWidget):
         if name in self.layouts() and QMessageBox.question(self, 'Overlay', 'Replace the layout "%s"?' % name) != QMessageBox.Yes:
             return
         self.write()
-        self.name = name
-        self.write()
+        self.made_up = None
+        was, self.name = self.name, name
+        if not self.write():
+            savefile.forget(self.path(name))
+            self.name = was
+            return QMessageBox.warning(self, 'Overlay', 'The layout could not be saved as "%s". The file could not be written. Is the disk full, the folder protected, or the file open in another program?' % name)
         self.save_settings(overlay_layout=name)
         self.fill_pick()
         self.say('overlay: layout saved as %s' % name)
@@ -825,16 +909,24 @@ class OverlayTab(QWidget):
         if QMessageBox.question(self, 'Overlay', 'Delete the layout "%s"? This cannot be undone.' % self.name) != QMessageBox.Yes:
             return
         self.saver.stop()
-        os.remove(self.path(self.name))
+        try:
+            os.remove(self.path(self.name))
+        except FileNotFoundError:
+            pass                                   # it never had a file, or it is gone already
+        except OSError as e:
+            return QMessageBox.warning(self, 'Overlay', 'The layout "%s" could not be deleted (%s).' % (self.name, e.strerror or e))
+        savefile.forget(self.path(self.name))
         self.name = None
         self.open_layout((self.layouts() or ['My overlay'])[0])
 
     # ----------------------------------------------------------- changes
     def change(self, key, fn, form=False):
-        """Every edit goes through here: undo, the change, push, save."""
+        """Every edit goes through here: undo, the change, push, save.
+        key: what is changed. The same key again within a second is the same undo step; a key with the time in it is
+        always a step of its own. fn: makes the change. form=True: the right-hand side must be made anew."""
         now = time.monotonic()
         if key != self.undo_key or now - self.undo_t > 1.0:      # one run of a spin box = one undo
-            self.undo_stack = self.undo_stack[-99:] + [json.dumps(self.layout_d)]
+            self.undo_stack = self.undo_stack[-99:] + [json.dumps(self.layout_d)]      # the last 100 steps
         self.undo_key, self.undo_t = key, now
         fn()
         self.push(False)
@@ -854,6 +946,7 @@ class OverlayTab(QWidget):
         self.push()
         self.saver.start()
 
+    # The next three are empty here: main.py puts its own functions in their place.
     def clip(self):
         """The clip being played, see _on_show in main.py, which puts its own in place."""
 
@@ -884,15 +977,17 @@ class OverlayTab(QWidget):
         st, cars = self.st, self.car_table()
         pic = st.get('overlay_picture')
         back = {'Grey': '#80868f', 'Green': '#2f6b3a',
+                # the number changes with the picture, so the page loads a new one
                 'Picture…': "url('/backdrop?edit=%s&%d') center/cover" % (self.srv.token, hash(pic) & 0xffff)}
         self.srv.backdrop = pic
+        # with what is not in the file: the selected element, the cars, size, scene, how the map is turned, the backdrop
         self.srv.set_layout(copy.deepcopy(dict(
             self.layout_d, sel=self.sel, cars=cars, k=self.k, scene=self.scene,
             map_view=(st.get('map_view') or {}).get(self.race['track'] if self.race else '', {}),
             back_css=back.get(st.get('overlay_back'), '#22262d'))))
 
     def page_edit(self, m):
-        """From the canvas: a new box, a selection, or Ctrl+Z."""
+        """From the canvas: new boxes, a selection, the red cross (hide), or Ctrl+Z."""
         if m.get('undo'):
             return self.undo()
         if 'select' in m:
@@ -904,6 +999,7 @@ class OverlayTab(QWidget):
             self.change('hide' + m['hide'], lambda: els[m['hide']].update(on=False))
             return self.fill_list()
         for id_, box in (m.get('boxes') or {}).items():
+            # only the box can be changed from the page, nothing else
             if id_ in els and isinstance(box, dict) and all(isinstance(box.get(k), (int, float)) for k in 'xywh'):
                 todo.append((els[id_], {k: box[k] for k in 'xywh'}))
         if todo:                                  # several moved together are one undo
@@ -911,6 +1007,7 @@ class OverlayTab(QWidget):
 
     @property
     def k(self):
+        """Pixels of the chosen size in one unit of the layout. A 4K layout is the same layout with k = 2."""
         return self.out_w / 1920
 
     def whole(self, v):
@@ -927,6 +1024,8 @@ class OverlayTab(QWidget):
         self.push()
 
     def set_box(self, e, **kw):
+        """x, y, w, h of an element, in the layout's units, to whole pixels and inside the limits. A tower whose width
+        is changed by hand no longer fits itself: its columns share the new width in proportion."""
         was = e['w']
         e.update({k: self.whole(v) for k, v in kw.items()})
         e['w'], e['h'] = max(20, min(1920, e['w'])), max(14, min(1080, e['h']))
@@ -938,6 +1037,8 @@ class OverlayTab(QWidget):
                 c['w'] = round(c['w'] * k, 1)
 
     # ------------------------------------------------------ element list
+    # "Show" (e['when']): 'before' the green light, 'run' = until the last car is in, 'finish' after that,
+    # 'race' = run and finish, 'always'. The page has the same table (SCENE in overlay.js): change both
     SCENES = dict(start=('always', 'before'), race=('always', 'race', 'run'), finish=('always', 'race', 'finish'))
     SCENE_WHEN = dict(start='before', race='run', finish='finish')       # what a new text or logo gets
 
@@ -975,6 +1076,7 @@ class OverlayTab(QWidget):
         """A scene button: its elements, and the preview goes to that part of the race.
         user False: a race was opened, 'rF2, live' stays as it is."""
         if self.data and self.race:
+            # the grid, 5 s before the green; the result, just after the last car. The slider counts in quarter seconds
             t = dict(start=max(0.0, self.data.green - 5), finish=min(self.race['length'], self.done + 0.5))
             if key in t:
                 self.run.setChecked(False)
@@ -1043,6 +1145,7 @@ class OverlayTab(QWidget):
                 continue
             it = QListWidgetItem(self.label(e))
             it.setData(Qt.UserRole, id_)
+            # it can be dropped between two lines, not on one
             it.setFlags((it.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsDropEnabled)
             it.setCheckState(Qt.Checked if e['on'] else Qt.Unchecked)
             self.list.addItem(it)
@@ -1084,6 +1187,7 @@ class OverlayTab(QWidget):
         Up and down move it past the next element of the same scene."""
         els = self.layout_d['elements']
         old = front_first(els)
+        # only elements of the scene being laid out are passed: one of another scene is not on the canvas
         order = [k for k in old if k != id_]
         here = [k for k in order if self.in_scene(els[k])]
         if how == 'front':
@@ -1135,6 +1239,7 @@ class OverlayTab(QWidget):
             if not got:
                 return None
             data, ext, w, h = got
+            # part of the picture's own sum in the name: another picture with the same name does not take its place
             stem = re.sub(r'[^\w -]', '', os.path.splitext(os.path.basename(path))[0])[:60].strip() or 'logo'
             name = '%s-%s%s' % (stem, hashlib.sha1(data).hexdigest()[:8], ext)
             os.makedirs(self.logo_dir, exist_ok=True)
@@ -1195,6 +1300,7 @@ class OverlayTab(QWidget):
                 bad.append(os.path.basename(p))
                 continue
             name, pw, ph = got
+            # at first 240 x 140 at most, one beside the other, then the next row
             k = min(240 / pw, 140 / ph)
             w, h = max(20, round(pw * k)), max(14, round(ph * k))
             if at and not new:
@@ -1269,6 +1375,8 @@ class OverlayTab(QWidget):
         g.setColumnStretch(1, 1)
         self.r = 0
 
+        # --- the kinds of controls. Each one shows a value of d[k] and changes it through change().
+        # The first argument of change is id_ + k: turning one spin box is one undo step
         def line(label, *ws):
             g.addWidget(QLabel(label), self.r, 0)
             for x in ws:
@@ -1286,12 +1394,13 @@ class OverlayTab(QWidget):
             self.r += 1
 
         def num(d, k, lo, hi, suffix='', fn=None):
+            # lo, hi, d[k] in the layout's units; what the user sees and types are pixels of the chosen size
             s = QSpinBox()
             m = self.k if suffix in (' px', ' x', ' y', ' w', ' h') else 1      # lengths: in pixels of the chosen size
             s.setRange(round(lo * m), round(hi * m))
             s.setValue(round(d[k] * m))
             s.setSuffix(suffix)
-            s.setKeyboardTracking(False)
+            s.setKeyboardTracking(False)               # typing 120 is one change, not 1, 12 and 120
             back = (lambda v: v) if m == 1 else (lambda v: round(v / m, 3))
             s.valueChanged.connect(lambda v: self.change(id_ + k, (lambda: fn(back(v))) if fn else (lambda: d.update({k: back(v)}))))
             return s
@@ -1307,6 +1416,7 @@ class OverlayTab(QWidget):
             for key, label in items:
                 c.addItem(label, key)
             c.setCurrentIndex(max(0, c.findData(d[k])))
+            # "Show" can take the element out of this scene: then the editor goes after it (moved_scene)
             c.activated.connect(lambda i: (self.change(id_ + k, lambda: d.update({k: c.itemData(i)})),
                                            k == 'when' and QTimer.singleShot(0, lambda: self.moved_scene(id_))))
             return c
@@ -1339,6 +1449,7 @@ class OverlayTab(QWidget):
             x.setStyleSheet('color:#9aa3b2')
             return x
 
+        # --- what every element has
         box = lambda k: (lambda v: self.set_box(e, **{k: v}))
         head(self.label(e))
         if ty in OWN:
@@ -1353,6 +1464,7 @@ class OverlayTab(QWidget):
                   ('finish', 'Finish: once every car has taken the flag'))
         line('Show', combo(e, 'when', scenes if ty in OWN else (('always', 'Always (every scene)'),) + scenes + (('race', 'Race and finish: from the green light on'),)))
         line('', tick(e, 'lock', 'Locked (cannot be dragged)'))
+        # which of the four buttons would do something
         lay, order = [], front_first(self.layout_d['elements'])
         mates = [k for k in order if k == id_ or self.in_scene(self.layout_d['elements'][k])]
         can = dict(front=order[0] != id_, up=mates.index(id_) > 0, down=mates.index(id_) < len(mates) - 1, back=order[-1] != id_)
@@ -1364,6 +1476,7 @@ class OverlayTab(QWidget):
             b.setEnabled(can[how])
             lay.append(b)
         line('On top', *lay)
+        # --- what only this type has
         head('Content')
         if ty in ('title', 'text'):
             line('Text', text(o, 'text'))
@@ -1475,6 +1588,7 @@ class OverlayTab(QWidget):
             line('', tick(o, 'sect', 'Sector marks'))
             line('Pit lane', combo(o, 'pit', (('file', 'From the track file'), ('cars', 'From the cars\' positions'), ('off', 'Not shown'))))
             line('', tick(o, 'yellow', 'Yellow flag: colour that sector'))
+            # how the map is turned belongs to the track, not to the layout: Studio's settings keep it (turned)
             if self.race:
                 mv = (self.load_settings().get('map_view') or {}).get(self.race['track'], {})
                 deg, sl, mir = QSpinBox(), QSlider(Qt.Horizontal), QCheckBox('Mirror')
@@ -1525,6 +1639,7 @@ class OverlayTab(QWidget):
             line('', note('They are only as wide as needed, and do not get narrower during a race. A column whose width you change keeps yours; tick this again to undo that.'))
             for i, c in enumerate(o['cols']):
                 self.column_row(g, e, i, c)
+        # --- colours, visibility
         head('Look')
         line('Background', colour('bg'), num(e, 'bga', 0, 100, ' %'))
         if ty not in ('logo', 'lights'):
@@ -1534,6 +1649,7 @@ class OverlayTab(QWidget):
         line('Visibility', num(e, 'op', 5, 100, ' %'))
         line('Round corners', num(e, 'rad', 0, 100, ' px'))
         g.setRowStretch(self.r, 1)
+        # --- the pop-up texts, and the width this form needs
         for k, name, _ in EVENTS:
             for x in w.findChildren(QCheckBox):
                 if x.text() == name:
@@ -1541,7 +1657,7 @@ class OverlayTab(QWidget):
         tips.sweep(w)
         self.props.setWidget(w)
         self.props.setMinimumWidth(max(400, min(620, w.minimumSizeHint().width() + 24)))     # nothing cut off on the right
-        QTimer.singleShot(0, lambda: self.props.verticalScrollBar().setValue(bar))
+        QTimer.singleShot(0, lambda: self.props.verticalScrollBar().setValue(bar))      # where it was scrolled to before
 
     def column_row(self, g, e, i, c):
         """One tower column: shown, width, alignment, move."""
@@ -1552,6 +1668,7 @@ class OverlayTab(QWidget):
         t.setChecked(c['on'])
 
         def fit():
+            # the tower is as wide as its columns together
             e['w'] = max(20, self.whole(cols_width(cols)))
 
         def toggled(v):
@@ -1566,6 +1683,7 @@ class OverlayTab(QWidget):
         w.setSuffix(' px')
         w.setKeyboardTracking(False)
         w.setEnabled(c['on'])
+        # hand: this width stays when the others fit themselves (fitCols in overlay.js)
         w.valueChanged.connect(lambda v: self.change('cw' + cid, lambda: (c.update(w=round(v / self.k, 3), hand=True), fit())))
         h = QHBoxLayout()
         h.setSpacing(3)
@@ -1608,60 +1726,60 @@ class OverlayTab(QWidget):
     # -------------------------------------------------------------- race
     def book(self):
         """Car numbers, three letters, class names and colours, kept for every
-        race. Read from the file once per race and for Cars and Tyres, else from memory."""
+        race. Read from the file once per race and for Cars and Tyres, else from memory.
+        {'veh': {'mod|car file': {num, col}}, 'drv': {driver: {tla}}, 'cls': {car model: {group, ty: {index: {name, col}}}},
+        'grp': {class: colour}}: only what the user typed or picked."""
         if self.book_d is None:
-            d, self.book_bad = {}, None
-            try:
-                with open(self.book_file, encoding='utf-8') as f:
-                    d = json.load(f)
-                if not isinstance(d, dict) or not all(isinstance(d.get(k, {}), dict) for k in ('veh', 'drv', 'cls', 'grp')):
-                    raise ValueError('it is not a list of cars')
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError) as e:
-                d, self.book_bad = {}, str(e)
-                self.say('overlay: the file with car numbers, names and colours could not be read (%s). It is left as it is: %s' % (e, self.book_file))
-            self.book_d = dict(dict(veh={}, drv={}, cls={}), **d)
+            self.book_d = savefile.read_json(self.book_file, {}, keep=True)      # this very object goes on, see save_book
+            if shapes.cars(self.book_d):
+                savefile.keep_spoiled(self.book_file)
         return self.book_d
 
     def save_book(self, book):
-        """Write the cars file, never over one that could not be read: that one is kept as a .bad copy first."""
-        try:
-            if self.book_bad and os.path.exists(self.book_file):
-                bad = next(p for p in (self.book_file + '.bad%s' % (n or '') for n in range(999)) if not os.path.exists(p))
-                shutil.copy2(self.book_file, bad)
-                self.say('overlay: the unreadable cars file was kept as %s' % bad)
-            with open(self.book_file + '.tmp', 'w', encoding='utf-8') as f:
-                json.dump(book, f, ensure_ascii=False, indent=1)
-            os.replace(self.book_file + '.tmp', self.book_file)
-        except OSError as e:
-            QMessageBox.warning(self, 'Overlay', 'The car numbers, names and colours could not be saved (%s).\nThe file is left as it was:\n%s' % (e, self.book_file))
-            return False
-        self.book_bad = None
-        return True
+        """The cars file with these contents. When it cannot be read now, nothing is written over it: it gets them later,
+        beside what is in it (savefile). They count from now on in any case."""
+        d = self.book()
+        if d is not book:
+            d.clear()
+            d.update(book)
+        self.cars_d = None
+        return savefile.write_json(self.book_file, d, ensure_ascii=False, indent=1)
+
+    def book_back(self):
+        """The cars file could not be read, and now it can: what is in it is shown."""
+        self.book_d = None                          # read and checked once more
+        self.show_book()
+
+    def show_book(self):
+        """The cars file changed: the overlay, the tabs and the page show it."""
+        self.cars_d = None
+        if not self.race or not self.data:
+            return
+        # OverlayData works out classes and colours again when these differ from what it had
+        self.data.cls, self.data.grp = self.book()['cls'], self.book()['grp']
+        self.marked_now()
+        self.push()
+        self.cars_changed()
 
     def tyres(self):
         self.cars(TyresDialog)
 
     def cars(self, window=CarsDialog):
+        """The Cars or the Tyres window, and what follows from it."""
         if not self.race:
             return QMessageBox.information(self, 'Overlay', 'Open a replay first.')
         self.book_d = None                          # as it is on disk now
         book = copy.deepcopy(self.book())
-        if self.book_bad:
-            QMessageBox.warning(self, 'Overlay', 'The file with your car numbers, three-letter names, class names and colours could not be read (%s), '
-                                'so this window starts empty.\n\nNothing is lost: if you press Save, the old file is first kept as a copy '
-                                'ending in ".bad", next to it:\n%s\n\nPress Cancel in the next window to leave everything as it is.' % (self.book_bad, self.book_file))
+        if self.book_file in savefile.UNREAD:
+            QMessageBox.warning(self, 'Overlay', 'The file with your car numbers, three-letter names, class names and colours cannot be read just now (%s), '
+                                'so they are not in the next window.\n\nNothing is lost: what you save there is put into the file beside what is in it, as soon as '
+                                'it can be read again:\n%s' % (savefile.UNREAD[self.book_file][0], self.book_file))
         d = window(self, self.race, book, self.data)
         if d.exec() == QDialog.Accepted:
+            book = copy.deepcopy(self.book())       # as it is now: the file can have come back while the window was open
             d.into(book)
-            if not self.save_book(book):
-                return
-            self.book_d, self.cars_d = book, None
-            self.data.cls, self.data.grp = book['cls'], book.get('grp', {})
-            self.marked_now()
-            self.push()
-            self.cars_changed()
+            self.save_book(book)
+            self.show_book()
 
     def cars_changed(self):
         """Numbers, letters or colours were changed in Cars. main.py puts its own in place: the Telemetry tab shows them too."""
@@ -1688,6 +1806,7 @@ class OverlayTab(QWidget):
             self.mark_timer.start()
 
     def marked_now(self):
+        """The race's data to the page again: events, comments, jokes. The page keeps its elements then (static)."""
         self.mark_timer.stop()
         self.mark_due = False
         if self.srv and self.data:
@@ -1698,6 +1817,7 @@ class OverlayTab(QWidget):
 
     @property
     def cards(self):
+        """The comment cards for the Events tab (comments.build), up to date also while a rebuild waits."""
         if self.mark_due:
             self.marked_now()
         return self._cards
@@ -1724,6 +1844,9 @@ class OverlayTab(QWidget):
             self.marked_now()
 
     def set_race(self, race, events, tmap, verdict=lambda e: None, words=dict, corner=lambda e: '', key=None):
+        """A replay was opened. events: raceread's and the scripts'; tmap: the map or None; verdict(event);
+        words(): the comments by event key; corner(event): its corner's name; key(event): what the user's marks are
+        kept under. Goes to the first pass and the scene chosen last, or to where rF2 is when it plays this replay."""
         if not self.srv:
             return
         self.race = race
@@ -1751,6 +1874,7 @@ class OverlayTab(QWidget):
             self.set_scene(self.load_settings().get('overlay_scene') or 'race', user=False)
 
     def to_event(self, i):
+        """The preview to the i-th event of the list."""
         if not 0 <= i < len(self.ev_list):
             return
         e = self.ev_list[i]
@@ -1778,7 +1902,8 @@ class OverlayTab(QWidget):
         self.scene_note()
 
     def refresh(self):
-        self.game_lbl.setText(self.ingame_text())
+        """Four times a second: the preview's clock, the slider along with rF2, the scene, and the coloured lines that
+        say what the editor and OBS show."""
         if self.playing:
             t = self.preview_t()
             if self.race and t >= self.race['length']:
@@ -1808,50 +1933,83 @@ class OverlayTab(QWidget):
             ('#f6c343', 'rF2 is playing this replay, but the editor shows the preview. Choose "rF2, live" to see rF2 here.') if live else
             ('#6b7280', 'rF2 is not playing this replay, so the editor shows the preview') if self.following else
             ('#6b7280', 'The editor shows the preview')))
+        # an OBS source of another size: everything would be there, but blurred or cut off
         bad = next((s for s in list(self.srv.obs_sizes.values()) if s != (self.out_w, self.out_w * 9 // 16)), None)
         if bad:
             self.obs_lbl.setText('<span style="color:#f6c343">●</span> The OBS source is %d x %d, not %s' % (*bad, self.size_text()))
             return
         self.obs_lbl.setText('<span style="color:%s">●</span> %s' % (
+            ('#6b7280', 'Not shown now: "Overlay" below is on Telemetry') if self.srv.page_on != 'overlay' else
+            ('#6b7280', 'Shown in the game, not in OBS') if self.srv.where == 'game' else ('#6b7280', 'Not shown: "Show in" below is on Off') if self.srv.where == 'off' else
             ('#6b7280', 'OBS page not open') if not self.srv.obs_pages else
             ('#2ed573', 'OBS follows rF2') if live else
             ('#f6c343', 'OBS shows the preview, not rF2') if self.obs_preview else
             ('#f6c343', 'OBS shows nothing: rF2 is not playing this replay')))
 
     def rf2_now(self):
-        """(time, car) while rF2 plays the replay that is open here, else None."""
+        """(time, car) while rF2 plays the replay that is open here, else None. How the replay is known: rf2.fits."""
         s = rf2.status()
-        if not (self.race and s.get('live') and s.get('length') and s.get('pos') is not None
-                and abs(s['length'] - self.race['length']) < 1.0):
+        if not (self.race and s.get('pos') is not None and rf2.fits(s, self.race['length'])):
             return None
         return s['pos'], drivers.find(self.race, s.get('driver'), s['pos'])
 
-    def set_ingame(self, on):
-        self.save_settings(overlay_ingame=on)
-        if not on:
-            self.game.stop()
-        elif not self.game.start():
-            self.say('the overlay in the game could not be started')
+    def set_shown(self, page=None, where=None, keep=True):
+        """Which overlay is shown, and where: see app/shown.py. The server lets only that one show something."""
+        if not self.srv:
+            return
+        if page in ('overlay', 'telemetry'):
+            self.srv.page_on = page
+            if page == 'telemetry' and (self.srv.tel.seen or self.srv.where == 'game'):
+                self.srv.on_tel_page()              # its readings are only made when somebody will see them
+        if where in ('obs', 'game', 'off'):
+            self.srv.where = where
+            if keep:
+                self.save_settings(overlay_where=where)
+            if where != 'game':
+                self.game.stop()
+            elif not self.game.start():
+                self.say('the overlay in the game could not be started')
 
-    def ingame_text(self):
-        if not self.game_box.isChecked():
-            return ''
-        s = self.game.seen()
-        colour, text = (('#f6c343', 'waiting for rF2') if not s else ('#2ed573', 'drawn in the game, %d x %d' % s[:2]) if s[2] else
-                        ('#f6c343', 'rF2 is not playing this replay'))
-        return '<span style="color:%s">●</span> %s' % (colour, text)
+    tel_empty = staticmethod(lambda: '')       # set by the Telemetry tab: why its overlay is empty now, '' = it is not
+
+    def shown_text(self):
+        """(colour, words, more words) for the dot beside the switch: is it seen now, and if not, why."""
+        s, good, warn, grey = self.srv, '#2ed573', '#f6c343', '#6b7280'
+        feed, name = (s.tel, 'Telemetry') if s.page_on == 'telemetry' else (s, 'Overlay')
+        if s.where == 'off':
+            return grey, 'not shown', 'No overlay in OBS and none in the game'
+        live = bool(self.rf2_now())
+        why = (warn, 'the preview, not rF2', 'rF2 is not playing this replay. The preview is shown because "Also send the preview to OBS" is ticked in the Overlay tab') if self.obs_preview else (
+            grey, 'waits for rF2', 'It is shown while rF2 plays the replay that is open here')
+        if s.where == 'game':
+            seen = self.game.seen()
+            if not seen:
+                return warn, 'waits for rF2', 'The plugin rF2SkrInGame has not asked for the picture yet. Is rF2 running?'
+            return (good, 'in the game', 'rF2 draws it, %d x %d' % seen[:2]) if seen[2] else why
+        if not feed.obs_pages:
+            return grey, 'no source in OBS', 'OBS is closed, or its scene has no Browser source with the address %s ("Copy OBS address" in the Overlay tab)' % s.url
+        bad = next((x for x in list(feed.obs_sizes.values()) if x != (self.out_w, self.out_w * 9 // 16)), None)
+        if bad:
+            return warn, 'OBS: %d x %d' % bad, 'The source in OBS is %d x %d, but %s is chosen in the Overlay tab' % (*bad, self.size_text())
+        empty = self.tel_empty() if s.page_on == 'telemetry' else ''
+        if live and empty:
+            return warn, 'shows nothing', empty
+        return (good, 'in OBS', '%s in the Browser source of OBS' % name) if live else why
 
     def copy_url(self):
         QApplication.clipboard().setText(self.srv.url)
         self.say('overlay address copied: %s  (OBS: Browser source, %s)' % (self.srv.url, self.size_text()))
         QMessageBox.information(self, 'OBS', 'Copied: %s\n\nIn OBS add a Browser source, paste the address, and set width %d and '
-                                'height %d. The background is see-through.\n\nIt shows while rF2 has this replay open. To place it '
+                                'height %d. The background is see-through. One source is enough: it shows the overlay or the telemetry, as chosen at the bottom of the window.\n\nIt shows while rF2 has this replay open. To place it '
                                 'without rF2, tick "Also send the preview to OBS when rF2 is not playing".' % (self.srv.url, self.out_w, self.out_w * 9 // 16))
 
     def tick(self, edit):
         """What a page shows now (server thread: reads only). None = nothing,
         so a replay other than the one open here never gets wrong values.
-        OBS: rF2 whenever it plays this replay, else the preview if asked for."""
+        OBS: rF2 whenever it plays this replay, else the preview if asked for.
+        With rF2 there are three more fields than in the preview: clip, scene and cam. The page takes a missing cam
+        as "the editor's preview" and cam None as "rF2 did not say" (onBoard in overlay.js).
+        One gap: set_race changes self.race a moment before self.data."""
         d = self.data
         if not d:
             return None

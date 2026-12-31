@@ -1,5 +1,14 @@
 """The Clip picking tab: the program that picks the clips in Auto highlights, to read,
-change or let an AI change. For any race. See core/directing.py."""
+change or let an AI change. For any race. See core/directing.py.
+
+A rule set is a file directors/<name>.py with a function direct(r). In the window it is called
+"clip picking", in the code also "rules", "director" and "direction". It is a program with all rights
+of Studio: before one runs that did not come with Studio and was not made or agreed to here, the
+user is asked (may_run). What it returns is checked and becomes the ticks in the Video column (Main.set_reel).
+Used by app/main.py (the list and buttons in Auto highlights work on this tab), script_tab.py
+(CloseGuard) and remote.py (rules use, import, pick).
+settings.json: director = the one in use, directors_installed = what Studio put in the folder,
+directors_trusted = the last 200 agreed texts, both as directing.mark()."""
 import os
 import sys
 
@@ -11,18 +20,22 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout
 import directing
 from script_tab import Colors
 import filming
+import savefile
 
 
 class DirectionTab(QWidget):
     def __init__(self, main):
         super().__init__()
+        # the module main.py as it runs; it is started as __main__, so "import main" would load it a second time
         M = sys.modules[type(main).__module__]     # its settings functions
         self.main, self.load_settings, self.save_settings = main, M.load_settings, M.save_settings
         st = self.load_settings()
-        self.folder = directing.Folder(os.path.join(M.DATA, 'directors'), st.get('directors_installed') or {})
+        self.folder = savefile.folder(directing.Folder, main.say_start, os.path.join(M.DATA, 'directors'), st.get('directors_installed') or {})
         if self.folder.installed != st.get('directors_installed'):
             self.save_settings(directors_installed=self.folder.installed)
+        # saved: the text in the file. busy: a rule set is running (the window still takes clicks then)
         self.saved, self.busy = '', False
+        self.unread = False                      # the file of the chosen one could not be read: Save does not write over it
         v = QVBoxLayout(self)
 
         def button(label, tip, do, lay):
@@ -39,7 +52,7 @@ class DirectionTab(QWidget):
         self.box.setToolTip('The rules in use. Standard: by the event weights in Auto highlights. Everyone: the same time on screen for each driver.')
         self.box.activated.connect(lambda *_: self.choose(self.box.currentText()))
         row.addWidget(self.box)
-        self.go = button('✨ Pick the reel', 'This rule set reads the race and chooses the clips (asks before it replaces your ticks)', self.run, row)
+        self.go = button('✨ Pick the clips', 'This rule set reads the race and chooses the clips (asks before it replaces your ticks)', self.run, row)
         self.go.setStyleSheet('font-weight:bold; padding:6px 16px')
         button('Load clip picking…', 'A clip picking rule set from a file: how the clips are chosen.\nIt stays in Studio, for every race. (A filming style has its own Load style in the Filming style tab.)', self.load_rules, row)
         button('New copy…', 'A new rule set that starts as a copy of this one', self.copy, row)
@@ -78,16 +91,34 @@ class DirectionTab(QWidget):
         for t in (self.text, self.info):
             t.setStyleSheet('font-family: Consolas; font-size: 10pt;')
         self.name = st.get('director') if st.get('director') in self.folder.names() else 'Standard'
+        try:
+            self.read(self.name)
+        except OSError as e:                     # `director` in the settings stays: it is tried again at the next start
+            self.main.say_start('The clip picking rules "%s" cannot be read (%s). The file is left as it is: %s. Standard is used.' % (self.name, e, self.folder.file(self.name)))
+            self.name = 'Standard'
         self.show_name()
 
     # ------------------------------------------------------------------ rule sets
     def tell(self, s, bad=False):
+        """A message here and beside the list in Auto highlights; a mistake also in the Log."""
         self.info.setPlainText(('⚠ ' if bad else '') + s)
         self.main.auto_msg(('⚠ ' if bad else '') + s, bad)
         if bad:
             self.main.say('rules: ' + s.split('\n')[0])
 
+    def read(self, name):
+        """The text of a rule set. For one that came with Studio and cannot be read here, the one inside Studio. Raises OSError."""
+        try:
+            return self.folder.load(name)
+        except OSError as e:
+            if not self.folder.shipped(name):
+                raise
+            self.main.say('rules: %s cannot be read (%s): the text that came with Studio is used' % (self.folder.file(name), e))
+            return self.folder._read(os.path.join(self.folder.came, name + self.folder.ext))
+
     def show_name(self):
+        """The rule set in use (self.name) in both lists and in the box. rules_use makes the controls of Auto
+        highlights grey that this program does not look at: found by searching its text for their names."""
         self.box.clear()
         self.box.addItems(self.folder.names())
         self.box.setCurrentText(self.name)
@@ -96,9 +127,9 @@ class DirectionTab(QWidget):
         self.main.r_rules.setCurrentText(self.name)
         self.del_btn.setEnabled(not self.folder.shipped(self.name))
         try:
-            self.saved = self.folder.load(self.name)
+            self.saved, self.unread = self.read(self.name), False
         except OSError as e:
-            self.saved = ''
+            self.saved, self.unread = '', True
             self.tell('The rule set cannot be read: %s' % e, True)
         self.text.setPlainText(self.saved)
         self.main.rules_use(self.name, self.saved)
@@ -121,6 +152,7 @@ class DirectionTab(QWidget):
         self.main.r_rules.setCurrentText(self.name)
 
     def use(self, name):
+        """Makes it the one in use. It does not run yet: that takes "Pick the clips"."""
         self.name = name
         self.save_settings(director=name)
         self.show_name()
@@ -152,8 +184,8 @@ class DirectionTab(QWidget):
 
     def save(self):
         name = self.name
-        if self.folder.shipped(name):                  # those stay as they came
-            name = self.ask_name('My rules')
+        if self.folder.shipped(name) or self.unread:   # those stay as they came; what nobody could read is not written over
+            name = self.ask_name(name if self.unread else 'My rules')
         if name:
             self.keep(name, self.text.toPlainText(), self.trusted(self.saved))
 
@@ -171,7 +203,8 @@ class DirectionTab(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.folder.path))
 
     # A rule set is a program: one that did not come with Studio and was not
-    # made or agreed to here is asked about, once.
+    # made or agreed to here is asked about, once. It goes by the text and not by the name, so
+    # a file that another program changed is asked about again.
     def trust(self, text):
         t = self.load_settings().get('directors_trusted') or []
         self.save_settings(directors_trusted=([x for x in t if x != directing.mark(text)] + [directing.mark(text)])[-200:])
@@ -181,6 +214,8 @@ class DirectionTab(QWidget):
         return m in (self.load_settings().get('directors_trusted') or []) or m in self.folder.installed.values()
 
     def may_run(self, text, name):
+        """May this text run? Asks when it is not known; No is the default button. Every way to run() comes
+        through here, the remote control too: only the user's own click can agree."""
         if self.trusted(text):
             return True
         b = QMessageBox(QMessageBox.Warning, 'Clip picking', 'Use the rule set "%s"?' % name, QMessageBox.Yes | QMessageBox.No, self)
@@ -193,6 +228,11 @@ class DirectionTab(QWidget):
         return True
 
     def run(self):
+        """The button "Pick the clips": runs the rule set on the race that is open and gives its cuts to the video.
+        Only the saved text runs, read from the file again, so that what was agreed to is what runs.
+        processEvents keeps the window alive meanwhile (up to 60 s). So the user can click, and the race
+        can be another one at the end: then nothing is changed. A tick or clip changed meanwhile is
+        read by the rule set's thread as it is at that moment."""
         if self.busy:
             return
         if not self.main.race:
@@ -200,7 +240,7 @@ class DirectionTab(QWidget):
         if self.dirty():
             return self.tell('Save your changes to the rule set first, or undo them.', True)
         try:
-            text = self.folder.load(self.name)         # as it is now: it may have been changed in another program
+            text = self.read(self.name)                # as it is now: it may have been changed in another program
         except OSError as e:
             return self.tell('The rule set cannot be read: %s' % e, True)
         if text != self.saved:
@@ -216,7 +256,7 @@ class DirectionTab(QWidget):
         try:
             cuts, said = directing.run(text, self.name, self.main.race_view(), QApplication.processEvents)
         except directing.Bad as e:
-            return self.tell('"%s" cannot be used, your reel stays as it was.\n%s' % (self.name, e), True)
+            return self.tell('"%s" cannot be used, your clips stay as they were.\n%s' % (self.name, e), True)
         finally:
             self.busy = False
             self.go.setEnabled(True)
@@ -225,10 +265,11 @@ class DirectionTab(QWidget):
         self.give(cuts, 'the rule set "%s"' % self.name, said)
 
     def give(self, cuts, who, said=()):
+        """Checked cuts to the video. said: what the rule set printed; without it, who is on screen how long."""
         if self.main.set_reel(cuts, who):
-            self.tell('\n'.join(['The reel is made by %s. Press Play to see it; the list is in Auto highlights.' % who, ''] + list(said or self.main.shares(cuts))))
+            self.tell('\n'.join(['The clips are chosen by %s. Press Play and record to make the video, or Play to look at it; the list is in Auto highlights.' % who, ''] + list(said or self.main.shares(cuts))))
         else:
-            self.tell('Your reel stays as it was.')
+            self.tell('Your clips stay as they were.')
 
     # ------------------------------------------------------------------------ AI
     def copy_ai(self):
@@ -255,7 +296,8 @@ class DirectionTab(QWidget):
             self.tell('The file cannot be read: %s' % e, True)
 
     def take(self, text, name='AI rules'):
-        """Rules from outside: a rule set or a filming style."""
+        """Rules from outside: a rule set or a filming style. text: a file or an AI's whole answer. A
+        script for one race goes to its own tab."""
         try:
             try:
                 kind, what = directing.from_answer(text[:directing.MAX])
@@ -272,6 +314,7 @@ class DirectionTab(QWidget):
         self.main.script_tab.take(text)
 
     def take_style(self, text, name):
+        """A filming style that was loaded here: kept as a new one and in use. Raises directing.Bad."""
         bad = filming.read(text)[1]
         if bad:
             raise directing.Bad('The filming style has a mistake:\n' + '\n'.join(bad[:6]))
@@ -284,9 +327,10 @@ class DirectionTab(QWidget):
         except OSError as e:
             raise directing.Bad('The filming style could not be saved: %s' % e)
         tab.use(name)
-        self.tell('The filming style "%s" is loaded and in use (Filming style tab). Press "Pick the reel" to choose the clips again.' % name)
+        self.tell('The filming style "%s" is loaded and in use (Filming style tab). Press "Pick the clips" to choose the clips again.' % name)
 
     def take_rules(self, text, name):
+        """A program: only compiled to find typing errors, not run. The user is asked before it is kept."""
         try:
             compile(text, name, 'exec')
         except (SyntaxError, ValueError) as e:
@@ -295,4 +339,4 @@ class DirectionTab(QWidget):
             return
         name = self.ask_name(filming.good_name(name) or 'AI rules')
         if name and self.keep(name, text):
-            self.tell('The rules "%s" are loaded and stay in the Clip picking list. Press "Pick the reel" to use them.' % name)
+            self.tell('The rules "%s" are loaded and stay in the Clip picking list. Press "Pick the clips" to use them.' % name)

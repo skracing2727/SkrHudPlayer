@@ -1,6 +1,18 @@
 """The Scripted highlights tab: a script names every clip of one race. Who wrote
 it does not matter: you, somebody else or an AI. Only data, nothing in it runs.
-The format and the checks: core/directing.py."""
+The format and the checks: core/directing.py.
+
+Files, all in <data>/scripts/<race>/ (race = the replay's file name; when another race had that name before: core/racefiles.py):
+  <name>.json        the scripts
+  wish.txt           what the user wants from the AI, saved 0.7 s after the last key
+  not saved.draft    JSON {name, text}: script text that is not saved yet, kept 1.5 s after the
+                     last key; gone as soon as nothing is unsaved
+  not saved 2.draft  the same, when the first one could not be read just then: that one is never touched before
+                     it was shown
+and <data>/prompts/*.txt, the prompts, for all races.
+All runs in the main thread, but for the check while the user types (judge_soon).
+"Use this script" hands the checked cuts to Main.set_reel, then shows the Overlay tab: first look at the
+layout, then play (user, 12 Dec 2026)."""
 import copy
 import json
 import os
@@ -16,8 +28,12 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QH
 
 import directing
 import filming
+import racefiles
+import savefile
 
 
+# Also used by direction_tab.py. It goes by how a line begins, so the first words of the messages in both
+# tabs matter: a new message that begins otherwise has no colour.
 class Colors(QSyntaxHighlighter):
     """Colours in a message box, by how a line starts: good is green, wrong is
     red (with what is wrong, up to the next empty line), worth a look is yellow."""
@@ -26,7 +42,7 @@ class Colors(QSyntaxHighlighter):
 
     def highlightBlock(self, line):
         before = self.previousBlockState()
-        now = (self.GOOD if line.startswith(('\u2713', 'The reel is made', 'Copied', 'Saved')) else self.WRONG if line.startswith('\u26a0')
+        now = (self.GOOD if line.startswith(('\u2713', 'The clips are chosen', 'Copied', 'Saved')) else self.WRONG if line.startswith('\u26a0')
                else self.LOOK if line.startswith('Worth a look') else before if line.strip() and before in (self.WRONG, self.LOOK) else 0)
         self.setCurrentBlockState(now)
         if now:
@@ -68,12 +84,21 @@ class ScriptTab(QWidget):
     def __init__(self, main, data):
         super().__init__()
         self.main, self.root = main, os.path.join(data, 'scripts')
+        # name: the saved script in the box (None = has no file yet), saved: its text in the file, cuts: what
+        # check() made of the text (None = cannot be used), wrong: the mistakes and remarks for the AI.
+        # seen: see view(). turn: goes up with every change of the text, so that a check of an older text is
+        # thrown away. judging: a check is running. sized: what the size beside the prompt was worked out of.
+        # draft_of, draft_was: the draft's file and what is in it. back: the text came from a draft.
         self.name, self.saved, self.cuts, self.wrong = None, '', None, ''
         self.seen, self.turn, self.judging, self.sized = None, 0, False, None
+        self.used = None                         # the text that is the video, see use()
         self.draft_of, self.draft_was, self.back = None, None, False
+        self.wishes = {}                         # {wish.txt: what was typed while it could not be read}: joined in files_back
+        self.unread = False                      # the script in the box could not be read: Save does not write over its file
+        # the module main.py as it runs. It is started as __main__: "import main" would load it a second time
         M = sys.modules[type(main).__module__]
         self.save_settings, st = M.save_settings, M.load_settings()
-        self.prompts = directing.Folder(os.path.join(data, 'prompts'), st.get('prompts_installed') or {}, directing.PROMPTS, '.txt')
+        self.prompts = savefile.folder(directing.Folder, main.say_start, os.path.join(data, 'prompts'), st.get('prompts_installed') or {}, directing.PROMPTS, '.txt')
         if self.prompts.installed != st.get('prompts_installed'):
             self.save_settings(prompts_installed=self.prompts.installed)
         self.p_name = st.get('prompt') or 'Interview'
@@ -87,11 +112,11 @@ class ScriptTab(QWidget):
             return b
         # The steps, from the top down in the order of the work (1 to 5).
         get = QHBoxLayout()                      # 3: the script comes in
-        get.addWidget(QLabel('<b>3. Bring the script here</b>'))
+        get.addWidget(QLabel('<b>C. Bring the script here</b>'))
         button('Paste script', 'A script you copied, or an AI\'s whole answer', lambda: self.take(QApplication.clipboard().text()), get)
         button('Load script…', 'A script from a file', self.load_file, get)
         get.addWidget(QLabel('or without an AI:'))
-        button('New from the reel', 'A script of the clips that are ticked now, for you to change', self.from_reel, get)
+        button('New from the ticked clips', 'A script of the clips that are ticked now, for you to change', self.from_reel, get)
         get.addStretch(1)
         get.addWidget(QLabel('Scripts of this race'))
         self.box = QComboBox()
@@ -104,10 +129,10 @@ class ScriptTab(QWidget):
         self.del_btn = button('Delete', 'Delete this script', self.delete, get)
         button('Open folder', 'Every script is a text file here, one folder per race', self.open_folder, get)
         row = QHBoxLayout()                      # 4 and 5: the check, and the video
-        row.addWidget(QLabel('<b>4. Studio checks it</b>'))
+        row.addWidget(QLabel('<b>D. Studio checks it</b>'))
         self.fix_btn = button('Copy mistakes for AI', 'What Studio found wrong in this script, ready to paste into the AI chat that wrote it', self.copy_wrong, row)
         row.addStretch(1)
-        row.addWidget(QLabel('<b>5.</b>'))
+        row.addWidget(QLabel('<b>E.</b>'))
         self.use_btn = button('✨ Use this script', 'Makes the video from this script, then opens the Overlay tab, where you check the layout and play it. Asks before it replaces your ticks.', self.use, row)
         self.use_btn.setStyleSheet('font-weight:bold; padding:6px 16px')
 
@@ -118,7 +143,7 @@ class ScriptTab(QWidget):
         tv.setContentsMargins(0, 0, 0, 0)
         ai = QHBoxLayout()                       # 1: the wish
         tv.addLayout(ai)
-        ai.addWidget(QLabel('<b>1. Say what video you want</b>, in your own words'))
+        ai.addWidget(QLabel('<b>A. Say what video you want</b>, in your own words'))
         ai.addStretch(1)
         self.wish = QPlainTextEdit()
         self.wish.setPlaceholderText('For example: 20 minutes, everyone who raced gets a share, follow the fight for the lead. Two commentators, one serious and one funny.\n'
@@ -148,7 +173,7 @@ class ScriptTab(QWidget):
         self.s_lbl.setToolTip('How long the text for the AI is, and how many of the race\'s events are in it')
         give = QHBoxLayout()                     # 2: to the AI
         tv.addLayout(give)
-        give.addWidget(QLabel('<b>2. Give it to an AI</b>'))
+        give.addWidget(QLabel('<b>B. Give it to an AI</b>'))
         button('Copy for AI', 'Copies the whole race as text, how a script is written, and your wish.\nPaste it into any AI chat and answer its questions. Copy the script it writes, then press Paste script', self.copy_ai, give)
         button('or save as file', 'The same as a text file, to upload to an AI', self.save_ai, give)
         give.addWidget(QLabel('Answer its questions. At the end it writes the script: copy it.'))
@@ -201,15 +226,17 @@ class ScriptTab(QWidget):
 
     # ---------------------------------------------------------------- the files
     def title(self):
+        """The race's name: the replay's file name without .Vcr. It stands in a script as "race"."""
         return os.path.splitext(os.path.basename(self.main.race['path']))[0]
 
     def dir(self):
-        return os.path.join(self.root, filming.good_name(self.title()) or 'race')
+        return racefiles.folder(racefiles.name(self.main.race['path']))
 
     def file(self, name):
         return os.path.join(self.dir(), name + '.json')
 
     def names(self):
+        """The scripts of the race that is open. No race (title() fails on None) or no folder yet: []."""
         try:
             return sorted((f[:-5] for f in os.listdir(self.dir()) if f.lower().endswith('.json')), key=str.lower)
         except (OSError, TypeError):
@@ -222,35 +249,40 @@ class ScriptTab(QWidget):
         return n
 
     def keep_wish(self):
+        """Writes the wish to the file of the race it was typed for (wish_of), if it changed. savefile says so when that
+        does not work, and keeps it."""
         self.keep.stop()
         t = self.wish.toPlainText()
         if not self.wish_of or t == self.wish_was:
             return
         try:
             os.makedirs(os.path.dirname(self.wish_of), exist_ok=True)
-            with open(self.wish_of, 'w', encoding='utf-8') as f:
-                f.write(t)
-            self.wish_was = t
-        except OSError as e:
-            self.main.say('what you want from the AI is not saved: %s' % e)
+        except OSError:
+            pass
+        savefile.write_json(self.wish_of, t)
+        if self.wish_of in savefile.UNREAD:
+            self.wishes[self.wish_of] = t
+        self.wish_was = t
 
     def keep_draft(self):
         """Script text that is not saved goes to a draft file of its race, and is
         back when that race is opened again: closing Studio or opening another
-        replay never loses it."""
+        replay never loses it. draft_of is never a file that could not be read: see drafts.
+        Beside a script that could not be read the text keeps no name: with it, Save would write it over that script the
+        next time, when the script can be read again."""
         self.hold.stop()
         if not self.draft_of:
             return
         t = self.text.toPlainText()
-        new = (self.name or '', t) if self.dirty() and t.strip() else None
+        new = ('' if self.unread else self.name or '', t) if self.dirty() and t.strip() else None
         try:
             if new and new != self.draft_was:
                 os.makedirs(os.path.dirname(self.draft_of), exist_ok=True)
-                with open(self.draft_of + '.tmp', 'w', encoding='utf-8') as f:
-                    json.dump(dict(name=new[0], text=t), f)
-                os.replace(self.draft_of + '.tmp', self.draft_of)
-            elif not new and os.path.exists(self.draft_of):
-                os.remove(self.draft_of)
+                savefile.write_json(self.draft_of, dict(name=new[0], text=t))
+            elif not new:
+                savefile.forget(self.draft_of)
+                if os.path.exists(self.draft_of):
+                    os.remove(self.draft_of)
             self.draft_was = new
         except OSError as e:
             self.main.say('the script that is not saved could not be kept: %s' % e)
@@ -262,34 +294,80 @@ class ScriptTab(QWidget):
         except RuntimeError:
             pass                                 # the window is gone already
 
+    def drafts(self):
+        """(the draft of this race to show or None, the file for text that is not saved from now on). One that cannot be read
+        now stays as it is, and the text goes to a file with another number. With several the one with the highest number
+        comes first; the next one is shown once that is saved or dropped and the race is opened again."""
+        d, there = self.dir(), {os.path.basename(p) for p in savefile.LATER if os.path.dirname(p) == self.dir()}
+        try:
+            there |= set(os.listdir(d))
+        except OSError:
+            pass
+        number = lambda f: int(re.fullmatch(r'not saved ?(\d*)\.draft', f)[1] or 1)
+        there = sorted((f for f in there if re.fullmatch(r'not saved( \d+)?\.draft', f)), key=number, reverse=True)
+        for f in there:
+            p = os.path.join(d, f)
+            old = savefile.read_json(p, {})
+            if p in savefile.UNREAD:
+                continue
+            if isinstance(old.get('text'), str) and old['text'].strip():
+                return old, p
+            if old:                              # something else than Studio writes
+                savefile.keep_spoiled(p)
+            return None, p
+        return None, os.path.join(d, 'not saved%s.draft' % (' %d' % (number(there[0]) + 1) if there else ''))
+
+    def files_back(self, back):
+        """Files that could not be read now can (Main.files_back)."""
+        if self.wish_of in back:
+            if self.wish_blind:                  # all that is in the box was typed meanwhile, also the last letters
+                self.wishes[self.wish_of] = self.wish.toPlainText()
+            else:
+                self.keep_wish()
+        for p in [p for p in self.wishes if p in back]:
+            typed = self.wishes.pop(p)
+            if typed.strip():
+                savefile.write_json(p, '\n'.join(x for x in (savefile.read_json(p, '').rstrip(), typed) if x))
+            savefile.joined(p)
+        if not self.main.race:
+            return
+        if self.wish_of in back:
+            self.wish_blind, self.wish_was = False, savefile.read_json(self.wish_of, '')
+            self.wish.setPlainText(self.wish_was)
+        old = [p for p in back if p.endswith('.draft') and os.path.dirname(p) == self.dir() and p != self.draft_of]
+        if old and not self.dirty():
+            self.race_opened()
+        elif old:
+            self.main.say('A script text of this race that was not saved last time can be read again. It is shown when what is in the box now is saved '
+                          'or dropped and the race is opened again: %s' % old[0])
+
     def race_opened(self):
+        """A replay was opened (or closed), or a script deleted: keeps what was typed for the race before,
+        then shows this race's wish and its draft, else its first script."""
         self.keep_wish()                         # of the race that was open
         self.keep_draft()
         self.seen = self.sized = old = None
-        self.draft_of, self.draft_was = os.path.join(self.dir(), 'not saved.draft') if self.main.race else None, None
-        try:
-            with open(self.draft_of or '', encoding='utf-8') as f:
-                old = json.load(f)
-        except (OSError, ValueError):
-            pass
-        self.wish_of, self.wish_was = os.path.join(self.dir(), 'wish.txt') if self.main.race else None, ''
-        try:
-            with open(self.wish_of or '', encoding='utf-8') as f:
-                self.wish_was = f.read()
-        except (OSError, UnicodeDecodeError):
-            pass
+        self.draft_of = self.draft_was = self.wish_of = None
+        self.wish_was = ''
+        if self.main.race:
+            old, self.draft_of = self.drafts()
+            self.wish_of = os.path.join(self.dir(), 'wish.txt')
+            self.wish_was = savefile.read_json(self.wish_of, '')
+        self.wish_blind = self.wish_of in savefile.UNREAD
+        if self.wish_blind:
+            self.wish_was = self.wishes.get(self.wish_of, '')            # typed when this race was open before
         self.wish.setPlainText(self.wish_was)
         n = self.names() if self.main.race else []
         self.s_lbl.setText('')
         self.keep.start()
-        if isinstance(old, dict) and isinstance(old.get('text'), str) and old['text'].strip():       # what was not saved last time
+        if old:                                  # what was not saved last time
             self.show_script(old.get('name') if old.get('name') in n else None, old['text'][:directing.MAX])
         else:
             self.show_script(n[0] if n else None)
 
     def show_script(self, name, text=None, r=None):
         """This saved script in the box. text: text of it that was not saved, to go on with. r: the race view, when there is one already."""
-        self.name, self.saved, self.back = name, '', text is not None
+        self.name, self.saved, self.back, self.unread = name, '', text is not None, False
         self.box.clear()
         self.box.addItems(self.names() if self.main.race else [])
         if name:
@@ -300,10 +378,13 @@ class ScriptTab(QWidget):
                 with open(self.file(name), encoding='utf-8-sig') as f:
                     self.saved = f.read()
             except (OSError, UnicodeDecodeError) as e:
+                self.unread = True
                 self.main.say('the script cannot be read: %s' % e)
         self.put(self.saved if text is None else text, r)
 
     def put(self, text, r=None):
+        """This text in the box, checked at once. setPlainText starts the timers of changed() too; check()
+        stops the one for the check."""
         self.text.setPlainText(text)
         self.check(r)
 
@@ -320,6 +401,7 @@ class ScriptTab(QWidget):
             return False
 
     def cannot(self, what, e):
+        """A file could not be written: said in the tab and in the Log."""
         self.info.setPlainText('\u26a0 %s: %s\nThe file could not be written. Is the disk full, the folder protected, or the file open in another program?' % (what, e))
         self.main.say('script: %s: %s' % (what.lower(), e))
 
@@ -328,6 +410,7 @@ class ScriptTab(QWidget):
         return self.text.toPlainText() != self.saved
 
     def changed(self):
+        """The text changed. No use before it is checked again; that happens 0.5 s after the last key."""
         self.turn += 1                           # a check that is still running is of an older text
         self.use_btn.setEnabled(False)           # until it is checked
         self.save_btn.setEnabled(self.dirty())
@@ -346,7 +429,10 @@ class ScriptTab(QWidget):
         return self.seen[2]
 
     def read(self, text, r=None):
-        """The checked cuts of a script, or directing.Bad."""
+        """The checked cuts of a script, or directing.Bad. A script without "race" is taken for
+        the race that is open. A text that was cut off on the way (an AI chat, the clipboard)
+        gets a message of its own: it is seen by an end that is no bracket, so a text that stops
+        right after a } is only called badly written."""
         try:
             d = json.loads(text)
         except ValueError as e:
@@ -362,6 +448,7 @@ class ScriptTab(QWidget):
         d = dict(cuts=d) if isinstance(d, list) else d
         if not isinstance(d, dict) or 'cuts' not in d:
             raise directing.Bad('It has no list of "cuts".')
+        # event numbers and times belong to one replay: in another race they would all be wrong or, worse, fit by chance
         if d.get('race') and str(d['race']) != self.title():
             raise directing.Bad('This script is for another race: "%s". Open is "%s".' % (str(d['race'])[:80], self.title()))
         return directing.check(r or self.view(), d['cuts'])
@@ -375,10 +462,10 @@ class ScriptTab(QWidget):
             say = 'Open a replay first. A script belongs to one race.'
         elif not t.strip():
             say = ('No script yet. Go through the steps from the top:\n'
-                   '  1. Say what video you want.\n'
-                   '  2. Press Copy for AI, paste that into any AI chat and answer its questions.\n'
-                   '  3. Copy the script it writes and press Paste script.\n'
-                   'Without an AI: Load script (one that somebody else made), or New from the reel\n'
+                   '  A. Say what video you want.\n'
+                   '  B. Press Copy for AI, paste that into any AI chat and answer its questions.\n'
+                   '  C. Copy the script it writes and press Paste script.\n'
+                   'Without an AI: Load script (one that somebody else made), or New from the ticked clips\n'
                    '(starts with the clips that are ticked now, then change it yourself).')
         elif '{' not in t:
             say = ('\u26a0 This is ordinary text, not a script.\n'
@@ -422,6 +509,9 @@ class ScriptTab(QWidget):
         threading.Thread(target=self.judge_soon, args=(self.turn, t, self.view(False)), daemon=True).start()
 
     def judge_soon(self, turn, t, r):
+        """In the checking thread. The result goes to the main thread by the signal; nothing of the window is
+        touched here. It does read the main window's ticks and clips (r._plan), so a change of the race
+        meanwhile can make it fail: judged_soon then checks again, in the main thread."""
         try:
             out = self.judge(t, r)
         except Exception as e:                   # the race changed under it, for one
@@ -440,6 +530,7 @@ class ScriptTab(QWidget):
         self.show_judged(out)
 
     def show_judged(self, out):
+        """The result of judge() in the window: the message, and which buttons can be pressed."""
         self.cuts, self.wrong, say = out
         if self.back and self.dirty():
             say = 'Worth a look: this is the text you had not saved last time. Press Save to keep it.\n\n' + say
@@ -450,6 +541,7 @@ class ScriptTab(QWidget):
         self.fix_btn.setEnabled(bool(self.wrong))
 
     def copy_wrong(self):
+        """The mistakes and remarks as a message for the AI that wrote the script."""
         self.check()
         if self.wrong:
             QApplication.clipboard().setText('Studio checked your script and found this:\n\n%s\n\nCorrect only these points and leave the rest as it was. Use only drivers, event numbers and times '
@@ -483,14 +575,15 @@ class ScriptTab(QWidget):
         if self.cuts is None:
             return
         if self.main.set_reel(self.cuts, 'the script "%s"' % (self.name or 'not saved')):
-            self.info.setPlainText('\n'.join(['The reel is made by this script. Press Play to see it.', ''] + self.main.shares(self.cuts)))
-            self.main.tabs.setCurrentWidget(self.main.overlay)       # next: look at the layout, and play it from there
+            self.used = self.text.toPlainText()      # this text is the video now: the helper does not ask for it again
+            self.info.setPlainText('\n'.join(['The clips are chosen by this script. Press Play and record to make the video, or Play to look at it.', ''] + self.main.shares(self.cuts)))
+            self.main.helper.go(self.main.overlay_page())       # next: look at the layout, and play it from there
 
     def save(self):
         """True when it is saved."""
         if not self.main.race:
             return False
-        name = self.name or self.ask('My script')
+        name = self.ask(self.name) if self.unread else self.name or self.ask('My script')
         if name and self.write(name, self.text.toPlainText()):
             self.show_script(name)
             return True
@@ -522,13 +615,17 @@ class ScriptTab(QWidget):
             self.load_path(path)
 
     def load_path(self, path):
+        """A file from the dialog or dropped on the box."""
         try:
             self.take(directing.Folder._read(path), os.path.splitext(os.path.basename(path))[0])
         except OSError as e:
             self.info.setPlainText('⚠ The file cannot be read: %s' % e)
 
     def take(self, text, name='AI script'):
-        """A script from outside: shown, checked, and kept when it is good."""
+        """A script from outside: shown, checked, and kept when it is good.
+        text: a script with whatever stands round it, name: the file's name, or 'AI script' for
+        what was pasted. A good one becomes a file at once; one with mistakes is only in the box,
+        and as a draft."""
         if not self.main.race:
             self.info.setPlainText('⚠ Open the replay it was made for first.')
             return
@@ -536,6 +633,7 @@ class ScriptTab(QWidget):
             kind, d = directing.from_answer(text[:directing.MAX])
         except directing.Bad:
             kind, d = None, None
+        # a rule set or a filming style in the wrong tab: told where it belongs, nothing is run
         if kind == 'rules' or (kind is None and filming.from_answer(text[:directing.MAX])):
             self.info.setPlainText('⚠ These are rules, not a script: they do not name the clips. Load them in Auto highlights with "Load clip picking".')
             return
@@ -557,6 +655,7 @@ class ScriptTab(QWidget):
                     return
             except OSError:
                 pass
+        # pasted: likely the corrected version of the script that is open; from a file: of the one with that name
         pasted, name = name == 'AI script', filming.good_name(name) or 'AI script'
         old = self.name if pasted else next((n for n in self.names() if n.lower() == name.lower()), None)
         if old:                                  # a corrected one, or a new one?
@@ -570,8 +669,9 @@ class ScriptTab(QWidget):
             self.show_script(name, r=r)
 
     def from_reel(self):
+        """The ticked clips written out as a script (main.py _reel_cuts)."""
         if not self.main.race or not self.main.picks():
-            self.info.setPlainText('⚠ There is nothing in the reel: tick events, or pick a reel in Auto highlights first.')
+            self.info.setPlainText('⚠ There is nothing in the video: tick events, or let Studio pick the clips in Auto highlights first.')
             return
         if not self.may_drop():
             return
@@ -581,6 +681,7 @@ class ScriptTab(QWidget):
 
     # ----------------------------------------------------------------------- AI
     def prompt(self):
+        """The whole text for the AI, or None when there is no race or the prompt cannot be read."""
         if not self.main.race:
             self.info.setPlainText('⚠ Open a replay first: the AI needs to read the race.')
             return None
@@ -597,6 +698,7 @@ class ScriptTab(QWidget):
         return directing.prompt_race(self.view(), self.wish.toPlainText(), self.title(), how, self.p_name, self.s_box.currentData())
 
     def use_prompt(self, name):
+        """Makes this prompt the one in use; one that is gone: Interview, else the first there is."""
         names = self.prompts.names()
         name = name if name in names else 'Interview' if 'Interview' in names else names[0] if names else ''
         if name != self.p_name:
@@ -643,6 +745,8 @@ class ScriptTab(QWidget):
         self.seen = None
 
     def who(self):
+        """What Studio understood of the wish: which cars it means, and what it could not find. The user has
+        to see it, because the AI gets the same."""
         r = self.view(False)                     # the one the text for the AI was just made of
         x = ['\u2713 "%s" in your wish is %s.' % (w, r.label(c)) for c, w in directing.meant(r, self.wish.toPlainText()).items()]
         x += ['\u26a0 ' + t.replace('my wish', 'your wish') + ' Write the driver\'s name.' for t in directing.unclear(r, self.wish.toPlainText())]
@@ -673,7 +777,10 @@ class ScriptTab(QWidget):
 
 
 class PromptDialog(QDialog):
-    """The prompts: text files, each change can be kept as a new version."""
+    """The prompts: text files, each change can be kept as a new version. Only the "how to work" part of
+    what the AI gets; the rest is fixed in directing._prompt_race. folder: a directing.Folder. The
+    ones that came with Studio cannot be changed here, only saved under a new name, so that an
+    update can still replace them."""
 
     def __init__(self, tab):
         super().__init__(tab)
@@ -730,9 +837,9 @@ class PromptDialog(QDialog):
         self.box.addItems(names)
         self.box.setCurrentText(self.name)
         try:
-            self.saved = self.folder.load(self.name)
+            self.saved, self.unread = self.folder.load(self.name), False
         except OSError as e:
-            self.saved, said = '', 'It cannot be read: %s' % e
+            self.saved, self.unread, said = '', True, 'It cannot be read: %s' % e
         self.text.setPlainText(self.saved)
         self.check()
         self.msg.setText(said)
@@ -741,9 +848,9 @@ class PromptDialog(QDialog):
         return self.text.toPlainText() != self.saved
 
     def check(self):
-        mine = not self.folder.shipped(self.name)
+        mine = not self.folder.shipped(self.name) and not self.unread        # what could not be read is not written over
         self.save_btn.setEnabled(self.dirty() and mine and bool(self.text.toPlainText().strip()))
-        self.save_btn.setToolTip('Save the changes in this version' if mine else 'This one came with Studio and stays as it is: use "Save as new version"')
+        self.save_btn.setToolTip('Save the changes in this version' if mine else 'This one %s and stays as it is: use "Save as new version"' % ('cannot be read now' if self.unread else 'came with Studio'))
         self.del_btn.setEnabled(mine)
 
     def may_drop(self):
@@ -756,6 +863,7 @@ class PromptDialog(QDialog):
 
     def keep(self, name, text, said):
         """A new prompt, under a name that is still free: Interview, Interview 2, Interview 3."""
+        # without the number at the end, so that a change of "Interview 2" becomes "Interview 3"
         base = re.sub(r' \d+$', '', filming.good_name(name) or 'Prompt') or 'Prompt'
         name = self.folder.free(base)
         try:
@@ -804,6 +912,7 @@ class PromptDialog(QDialog):
         t = QApplication.clipboard().text()
         m = re.search(r'```[^\n]*\n(.*)\n\s*```', t, re.S)
         t = (m[1] if m else t).strip()
+        # too short, a script, or the text for the AI itself that is still in the clipboard
         if len(t) < 40 or len(t) > directing.MAX or t.startswith('{') or 'Below is a prompt. A program (SKR Studio)' in QApplication.clipboard().text():
             return self.msg.setText('What you copied is not a prompt. Copy the AI\'s whole answer first.')
         if self.may_drop():
@@ -838,6 +947,9 @@ class CloseGuard(QObject):
                     o.tabs.setCurrentWidget(todo[0][0])
                     e.ignore()
                     return True
+            if hasattr(o, 'may_close') and not o.may_close():       # a file that could not be written: try again, or stay
+                e.ignore()
+                return True
         return False
 
 
@@ -852,7 +964,8 @@ def choice(parent, title, text, *names):
 
 
 def same(a, b):
-    """Two script texts that say the same, however they are written out."""
+    """Two script texts that say the same, however they are written out. A text that is no JSON is
+    compared as text."""
     def data(t):
         try:
             d = json.loads(t)
@@ -863,7 +976,8 @@ def same(a, b):
 
 
 def shares(r, plan):
-    """How long the video of this plan is, and how long each driver is filmed: as Main.shares, of a plan that is there already."""
+    """How long the video of this plan is, and how long each driver is filmed: as Main.shares, of a plan that is there already.
+    plan: [(from, to, [(from, slot, camera)])]. Lines of text, the most filmed first."""
     show, total = {}, 0.0
     for a, b, shots in plan:
         total += b - a

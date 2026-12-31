@@ -1,5 +1,6 @@
 """The window that finds files no replay needs any more, and sends the ticked
-ones to the Recycle Bin (what is a leftover: core/replayfiles.py)."""
+ones to the Recycle Bin (what is a leftover: core/replayfiles.py, leftovers).
+It only shows and ticks: replays_tab.clean finds the files before and deletes what chosen() gives after."""
 import datetime
 import os
 
@@ -14,6 +15,8 @@ COLS = (('File', 380), ('Why it is here', 250), ('Date', 130), ('Session', 100),
 
 
 class Row(QTableWidgetItem):
+    """A cell that sorts by v (a date, a number of bytes) and not by its text."""
+
     def __init__(self, text, v):
         super().__init__(text)
         self.v = v
@@ -23,6 +26,8 @@ class Row(QTableWidgetItem):
 
 
 class CleanDialog(QDialog):
+    """found: the list of replayfiles.leftovers. Accepted = the user pressed Delete."""
+
     def __init__(self, parent, found):
         super().__init__(parent)
         self.setWindowTitle('Clean up')
@@ -90,7 +95,7 @@ class CleanDialog(QDialog):
         self.tell()
 
     def tick_all(self, on):
-        self.table.blockSignals(True)
+        self.table.blockSignals(True)            # else tell() runs for every line
         for _, it in self.ticks:
             it.setCheckState(Qt.Checked if on else Qt.Unchecked)
         self.table.blockSignals(False)
@@ -98,9 +103,11 @@ class CleanDialog(QDialog):
         self.tell()
 
     def chosen(self):
+        """The paths of the ticked files."""
         return [f['path'] for f, it in self.ticks if it.checkState() == Qt.Checked]
 
     def tell(self, *_):
+        """How many are ticked, and how big they are. Also called when a tick changes."""
         on = [f for f, it in self.ticks if it.checkState() == Qt.Checked]
         self.all.setChecked(len(on) == len(self.ticks))
         self.count.setText('%d of %d files ticked, %s' % (len(on), len(self.ticks), size_text(sum(f['size'] for f in on))) if self.ticks else '')

@@ -1,5 +1,14 @@
 """The Replays tab: every replay of rF2 in a table, to open, sort, narrow
-down, split, compress and delete. From the old player's start window."""
+down, split, compress and delete. From the old player's start window.
+
+What it shows comes in three steps: the names, dates and sizes at once (refresh), then in a thread
+(reading) what each header says, then the slow part: how often each replay saved the cars' places.
+What was read is kept in replay_info.json, so only new files are read. The thread gives its finds
+back by signals; each reading has a number (turn) and stops when a newer one has begun.
+
+A line of the table (r, in self.rows by path) is a dict: path, name, when, size (replayfiles.listing);
+track, type, mod, length, end, cars (replayfiles.info); rate; rec; ready; packed. A value that is
+not known yet is not in it, or None. The work on files is in core/replayfiles.py and vcrsplit.py."""
 import datetime
 import os
 import subprocess
@@ -19,19 +28,22 @@ import replayfiles as files
 import split_dialog
 import vcrsplit
 
+# key in the line's dict, heading, width, tip
 COLS = [('when', 'Date', 130, 'When rF2 wrote the file'), ('type', 'Type', 90, 'The session, as the replay itself says'), ('name', 'Replay', 330, 'The name of the file'),
         ('track', 'Track', 210, 'The track, as the replay itself says'), ('mod', 'Mod', 200, 'The rF2 mod it was driven with'), ('length', 'Length', 75, 'How long the replay is'),
         ('cars', 'Cars', 55, 'How many cars are in it'), ('rate', 'Updates', 75, 'How many times a second rF2 saved where each car is, in the first two minutes. More = smoother.'),
         ('size', 'Size', 80, 'The size of the file'), ('rec', 'Recording', 85, 'yes = the recorder plugin saved this session too. It adds car numbers and damage.'),
         ('ready', 'Studio', 70, 'open = open in Studio now. ready = read before, so it opens fast.')]
-K = {c[0]: i for i, c in enumerate(COLS)}
+K = {c[0]: i for i, c in enumerate(COLS)}      # key -> number of the column
 PACK_TIP = 'Makes the file of a replay smaller. Nothing in it is lost, and rF2 plays it as before.\nOnly for replays that rF2 saved without compression.'
 NUMBERS = ('length', 'cars', 'rate', 'size')
 TYPES = ('All types', 'Race', 'Qualifying', 'Practice', 'Warm-up', 'Test day')
+# days: younger than, with a minus older than
 AGES = (('Any date', None), ('Today', 'today'), ('Last 7 days', 7), ('Last 30 days', 30), ('Older than 30 days', -30))
 
 
 def show(k, v):
+    """The value of column k as text."""
     if v is None:
         return ''
     if k == 'when':
@@ -61,11 +73,14 @@ class Item(QTableWidgetItem):
 
 class ReplaysTab(QWidget):
     got = Signal(int, str, object)          # from the reading thread: which reading, path, what it found
-    read = Signal(int)
+    read = Signal(int)                      # a part of that reading is done: all headers, then all rates
 
     def __init__(self, main, load_settings, save_settings):
         super().__init__()
         self.main, self.save_settings = main, save_settings
+        # rows: path -> line (see above); items: path -> its first cell, which knows its line in the table after sorting;
+        # turn: number of the newest reading; busy: a replay is being opened (main tells: loading); looking: this tab
+        # works on files (look, compress). While one of them is on, nothing else with replays can be started
         self.rows, self.items, self.turn, self.busy, self.shown_text, self.cache, self.looking = {}, {}, 0, False, '', {}, False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 10, 8, 8)
@@ -194,12 +209,13 @@ class ReplaysTab(QWidget):
                 r.update(c['info'] if c and c['file'] == files.stamp(r['path']) else {})
             except (OSError, KeyError, TypeError):
                 pass
+            # until the thread has looked again, these two stay as they were
             was = old.get(r['path'], {}).get('ready', '')
             r['ready'] = 'open' if self.is_open(r['path']) else 'ready' if was == 'open' else was
             r['rec'] = old.get(r['path'], {}).get('rec')
             self.rows[r['path']] = r
         t.blockSignals(True)
-        t.setSortingEnabled(False)
+        t.setSortingEnabled(False)               # with sorting on, a line moves as soon as its first cells are set
         t.clearSelection()
         t.setRowCount(0)
         t.setRowCount(len(self.rows))
@@ -231,9 +247,11 @@ class ReplaysTab(QWidget):
         self.table.setItem(i, K[k], it)
 
     def reading(self, turn, rows):
-        """In its own thread: first every header (quick), then how often the cars' places were saved."""
+        """In its own thread: first every header (quick), then how often the cars' places were saved
+        (vcrsplit.update_rate unpacks the first minutes of each file; about a minute for a full folder the
+        first time). turn: number of this reading. rows: copies, so the window's own are not touched."""
         try:
-            two = None
+            two = None                           # the second recorder's files, read once and only if needed
             for r in rows:
                 if turn != self.turn:
                     return
@@ -254,6 +272,7 @@ class ReplaysTab(QWidget):
                         pass
                 self.got.emit(turn, r['path'], new)
             self.read.emit(turn)
+            # now the rates, newest replay first. None = it could not be told: that is kept too, so it is not tried again
             todo = sorted((r for r in rows if 'rate' not in r and 'length' in r), key=lambda r: -r['when'])
             for r in todo:
                 if turn != self.turn:
@@ -269,6 +288,7 @@ class ReplaysTab(QWidget):
             return                               # the window is gone
 
     def found(self, turn, path, new):
+        """On the main thread: new = {column: value} of one replay. Only cells that change are set."""
         if turn != self.turn or path not in self.rows:
             return
         r = self.rows[path]
@@ -281,17 +301,18 @@ class ReplaysTab(QWidget):
             i = self.items[path].row()
             for k in change:
                 self.cell(i, k, r)
-            self.table.setSortingEnabled(True)
+            self.table.setSortingEnabled(True)       # sorts: the line can be another one now, so its number is asked again
             self.table.setRowHidden(self.items[path].row(), not self.fits(r))
 
     def done(self, turn):
+        """Keep what was read. Replays that could not be read are not kept: they are tried again each time."""
         if turn != self.turn:
             return
         keep = {}
         for p, r in self.rows.items():
             if 'length' in r:
                 try:
-                    keep[r['name']] = dict(file=files.stamp(p), info={k: r[k] for k in ('track', 'type', 'mod', 'length', 'end', 'cars', 'rate') if k in r})
+                    keep[r['name']] = dict(file=files.stamp(p), v=files.INFO_VERSION, info={k: r[k] for k in ('track', 'type', 'mod', 'length', 'end', 'cars', 'rate') if k in r})
                 except OSError:
                     pass
         if keep != self.cache:
@@ -301,6 +322,7 @@ class ReplaysTab(QWidget):
         self.narrow()
 
     def tracks(self):
+        """The box with the tracks: those in the list now, the choice stays."""
         want, names = self.track.currentText(), sorted({r['track'] for r in self.rows.values() if r.get('track')}, key=str.lower)
         self.track.blockSignals(True)
         self.track.clear()
@@ -309,6 +331,7 @@ class ReplaysTab(QWidget):
         self.track.blockSignals(False)
 
     def fits(self, r):
+        """Is this line shown with what is chosen above the table. A replay whose length is not known fits no length."""
         q = self.q.text().strip().lower()
         if q and q not in ' '.join((r['name'], r.get('track') or '', r.get('mod') or '')).lower():
             return False
@@ -329,6 +352,7 @@ class ReplaysTab(QWidget):
         return True
 
     def narrow(self, *_):
+        """Show the lines that fit, hide the others, and count them."""
         n = size = 0
         for p, it in self.items.items():
             ok = self.fits(self.rows[p])
@@ -352,9 +376,11 @@ class ReplaysTab(QWidget):
         self.table.setRangeSelected(QTableWidgetSelectionRange(i, 0, i, len(COLS) - 1), on)
 
     def chosen(self):
+        """Paths of the chosen lines that can be seen."""
         return [p for p, it in self.items.items() if it.isSelected() and not self.table.isRowHidden(it.row())]
 
     def buttons(self):
+        """Which buttons can be pressed now, and the line of text beside them."""
         sel, busy = self.chosen(), self.busy or self.looking
         self.open_btn.setEnabled(len(sel) == 1 and not busy)
         self.other_btn.setEnabled(not busy)
@@ -416,6 +442,7 @@ class ReplaysTab(QWidget):
             subprocess.Popen('explorer /select,"%s"' % os.path.normpath(sel[0]))
 
     def ask(self, title, text, yes, icon=QMessageBox.Question):
+        """True when the user presses the button called yes. Enter means Cancel."""
         b = QMessageBox(icon, title, text, QMessageBox.NoButton, self)
         go = b.addButton(yes, QMessageBox.AcceptRole)
         b.setDefaultButton(b.addButton('Cancel', QMessageBox.RejectRole))
@@ -425,7 +452,9 @@ class ReplaysTab(QWidget):
     def look(self, what, do):
         """do() in a thread of its own, so the window stays alive; after a moment
         a small window says what is going on. Returns what do() gave, or None
-        when it was stopped or went wrong (that is told)."""
+        when it was stopped or went wrong (that is told).
+        It waits here and lets the window draw meanwhile (processEvents). Signals and timers run during that,
+        so self.looking keeps a second piece of work from starting. do must only read: after Cancel it goes on."""
         if self.looking:
             return None
         out, box, t0 = {}, None, time.monotonic()
@@ -442,6 +471,7 @@ class ReplaysTab(QWidget):
         try:
             while th.is_alive():
                 th.join(.02)
+                # no window for what is done at once
                 if box is None and time.monotonic() - t0 > .3:
                     box = QProgressDialog(what, 'Cancel', 0, 0, self)
                     box.setWindowTitle('Replays')
@@ -551,7 +581,7 @@ class ReplaysTab(QWidget):
         bar.setMinimumWidth(480)
         bar.setAutoReset(False)
         bar.setAutoClose(False)
-        bad, before, after, state = [], 0, 0, dict(share=0.0, stop=False)
+        bad, before, after, state = [], 0, 0, dict(share=0.0, stop=False)      # state: shared with the thread
 
         def work(p, out):
             try:
@@ -589,6 +619,7 @@ class ReplaysTab(QWidget):
             QMessageBox.information(self, 'Compress', '%s%s is now %s.' % ('Stopped. ' if state['stop'] else 'Done. ', show('size', before), show('size', after)))
 
     def split(self):
+        """Not while rF2 is in a session (replayfiles.in_session says why); then the Split window."""
         sel = self.chosen()
         if len(sel) != 1 or self.busy or self.looking:
             return

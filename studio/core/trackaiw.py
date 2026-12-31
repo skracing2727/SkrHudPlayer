@@ -12,6 +12,19 @@ MAS2Extract), reading by seek so a 1 GB archive is not loaded whole.
 
 Read only: the .mas files are never written. The index of layouts and each
 track's extracted map are cached under <here>/work/aiwcache.
+
+Used by raceread.track_map and racecache (the map of a race, load()) and by tvcuts (the
+archive reading, to get at the .cam file beside the .aiw). Runs on the thread that opens
+a replay.
+
+Studio passes game_len = 0, so the choice "within 5% and closest" does nothing here: the first layout that can be read is taken, in the order of prefer().
+
+Coordinates: rF2's world, metres, x and z flat, y up. The .aiw has them as the replay has; the
+map's points are (x, -z), as TinyPedal's maps have them; 'road' stays in raw (x, z).
+"d" / "dist" = distance along the lap in metres, 0 at the start line (wp_score).
+
+Words: MAS = rF2's archive format; .gdb = the text file that names a layout; .aiw = its AI path;
+layout = one such pair (a track folder can hold several); branch = which path a waypoint is on.
 """
 import hashlib
 import json
@@ -20,6 +33,9 @@ import re
 import struct
 import zlib
 
+import findrf2
+
+# The fixed keys of the MAS 2.90 format, as in MAS2Extract.
 FTK = bytes([0x42,0xF8,0x95,0x20,0xDE,0x5F,0xC1,0x10,0xD9,0xC8,0xAE,0xD0,0x0F,0x0D,0x70,0xAB])
 FHK = bytes([
 0xB8,0xA8,0x8B,0x07,0x8A,0x0E,0xF2,0x11,0x68,0xFB,0xBC,0xDB,0x12,0xD0,0xB6,0xB3,0x9F,0x69,0x55,0x5F,0xC7,0xCA,0x61,0xAD,0x3C,0x56,
@@ -33,12 +49,14 @@ FHK = bytes([
 0xA0,0x99,0xDC,0xB7,0xFC,0x76,0xF4,0x19,0x3F,0xAA,0x5D,0x04,0x26,0x7C,0xF0,0xF1,0x37,0xA7,0xED,0x86,0xDD,0x98,0xC4,0x82,0x89,0x31,
 0x5B,0x74,0x0C,0x92,0x0D,0x6C,0x38,0xCF,0x51,0x2C,0x7B,0x44,0x50,0x0A,0x9B,0x5E,0x00,0x73,0x29,0x85,0xC8,0xE2])
 M64 = 0xFFFFFFFFFFFFFFFF
+# Raise the number when what is kept changes, else users keep getting the old result from work/aiwcache.
 CACHE_VERSION = 2      # the layout index: 2 added EventName
 MAP_VERSION = 3        # a track's map: 2 added 'road' (the radar's edges); 3 the track version the replay names, a path stored in pieces put in the order of the lap
 
 
 def read_table(f):
-    """[(name, offset, csize, usize)] of an open MAS 2.90 archive, or None."""
+    """[(name, offset, csize, usize)] of an open MAS 2.90 archive, or None when it is not one.
+    offset: where the file's bytes begin in the archive; csize, usize: its size there and unpacked."""
     head = f.read(124)
     if len(head) < 124:
         return None
@@ -49,7 +67,7 @@ def read_table(f):
     s1 = s1 + 64 if s1 < 64 else s1
     s2 = s2 + 64 if s2 < 64 else s2
     (bsize,) = struct.unpack_from('<i', head, 120)
-    if bsize <= 0 or bsize > (64 << 20):
+    if bsize <= 0 or bsize > (64 << 20):       # a table of over 64 MB is not believed
         return None
     bf = f.read(bsize)
     if len(bf) < bsize:
@@ -78,6 +96,8 @@ def read_table(f):
 
 
 def read_entry(f, off, cs, us):
+    """The bytes of one file of the archive (offset, packed and unpacked size as read_table gives
+    them), or None: damaged, or over 64 MB. Equal sizes = it is stored unpacked."""
     if cs > (64 << 20) or us > (64 << 20):
         return None
     f.seek(off)
@@ -89,11 +109,13 @@ def read_entry(f, off, cs, us):
 
 
 def _stem(name):
+    """'Dir\\Monza_GP.AIW' -> 'monza_gp'. A layout's .gdb, .aiw and .cam have the same one."""
     return os.path.splitext(os.path.basename(name.replace('\\', '/')))[0].lower()
 
 
 def gdb_track_name(text, key='trackname'):
-    """'TrackName = Monza // comment' from a .gdb."""
+    """The value of a line 'TrackName = Monza // comment' of a .gdb's text, '' if there is none.
+    key: which line, in small letters."""
     for line in text.splitlines():
         line = line.split('//', 1)[0]
         if '=' not in line:
@@ -105,7 +127,8 @@ def gdb_track_name(text, key='trackname'):
 
 
 def index_archive(path):
-    """[(track name, aiw entry, event name)] of one archive."""
+    """[(track name, aiw entry, event name)] of one archive: one for each .gdb that has an AI path.
+    [] for an archive that is no track, cannot be read or is no MAS 2.90."""
     out = []
     try:
         with open(path, 'rb') as f:
@@ -119,6 +142,7 @@ def index_archive(path):
                 for a in aiws:
                     if _stem(a[0]) == _stem(g[0]):
                         aiw = a
+                # other names, but only one of each: they belong together
                 if not aiw and len(aiws) == 1 and len(gdbs) == 1:
                     aiw = aiws[0]
                 if not aiw:
@@ -138,7 +162,9 @@ def index_archive(path):
 def build_index(locations, cache_dir, progress=None):
     """Every layout under Installed\\Locations: [{track, mas, aiw}]. Archives
     already indexed (same size and write time) come from the cache.
-    progress(done, all): while archives that are new are read."""
+    progress(done, all): while archives that are new are read.
+    mas: the archive's path. aiw: its entry as read_table gives it, [name, offset, csize, usize].
+    An archive that could not be opened is kept as "no layouts" until its size or date changes."""
     idx_path = os.path.join(cache_dir, 'index.json')
     old = {}
     try:
@@ -184,17 +210,21 @@ def find(track, layouts):
     return [l for l in layouts if _norm(l['event']) == t] or [l for l in layouts if _norm(l['track']) == t]
 
 
+# "(a,b" or "(a,b,c" at the start of a value: group 3 is None when there are only two numbers
 _NUM = r'\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)(?:\s*,\s*([-+0-9.eE]+))?'
 
 
 def parse_aiw(text):
     """(loop, sectors, pit): branch 0 and branch 1 waypoints in file order,
     each {x, z (world), px, pz, wl, wr, d}; 'sectors' the loop's wp_score
-    sector per point. As TrackAiw.cpp's ParseAiw."""
+    sector per point. As TrackAiw.cpp's ParseAiw.
+    px, pz: the direction across the road (wp_perp); wl, wr: metres of road to the left and right
+    (the first two numbers of wp_width); d: lap distance; s: sector 0, 1 or 2; b: branch. A waypoint without
+    a wp_score or of another branch is left out."""
     loop, sectors, pit = [], [], []
     cur = None
 
-    def flush():
+    def flush():                # the lines of a waypoint follow its wp_pos: it is complete when the next one begins
         if cur is None or cur.get('s', -1) < 0 or cur.get('b') not in (0, 1):
             return
         if cur['b'] == 0:
@@ -236,11 +266,17 @@ def parse_aiw(text):
 
 
 def map_from_aiw(loop, sectors, pit, game_len):
-    """The player's map dict (as rec_map's), built as TrackMap.cpp's
-    BuildMapData: points in TinyPedal's (x, -z)."""
+    """The track map, race['tmap']: a dict.
+    points: the AI path as [x, -z] in m, in the order of driving, the point with the smallest lap distance first.
+    dist: for each of them the metres from the start line, always rising; length: m; gameLength: rF2's own length if known, else
+    length; offset, closed: always 0 and True here (maps made another way need them); extent: [min x, min z,
+    max x, max z] of the points; pit: the pit lane, only with more than 4 points.
+    road (road_edges) is NOT turned to begin at the start line as points is: it keeps the first waypoint of the file (only a
+    path that in_order had to sort begins with the smallest lap distance). So
+    metres counted along road['loop'] (moments.Way) have another zero point than dist."""
     loop, sectors, sorted_ = in_order(loop, sectors)
     n = len(loop)
-    s1 = s2 = -1
+    s1 = s2 = -1                # the points where sector 2 and sector 3 begin, -1 = not known
     for i in range(n):
         prev = sectors[(i + n - 1) % n]
         if sectors[i] == 1 and prev != 1:
@@ -321,6 +357,7 @@ def road_edges(loop, pit):
 
 
 def _norm(s):
+    """A track name for comparing: small letters, and any run of spaces and _ as one space."""
     return re.sub(r'[\s_]+', ' ', (s or '').strip().lower())
 
 
@@ -332,15 +369,54 @@ def prefer(layouts, track_dir):
         return list(layouts)
     folder, version = (x.strip().lower() for x in track_dir)
 
-    def rank(l):
+    def rank(l):                     # the last two folders above the archive are the track's folder and its version
         p = os.path.normpath(l['mas']).lower().split(os.sep)
         return 0 if p[-3:-1] == [folder, version] else 1 if folder in p[:-1] else 2
     return sorted(layouts, key=rank)
 
 
+# the end of the names that rF2 gives its replays, " R1 25", " WU 4" and what may follow: what stands before it is the track
+SESSION_IN_NAME = re.compile(r'\s+(P\d+|Q\d+|R\d+|WU)\s+\d+(\s.*)?$', re.I)
+
+
+def raced(path, rules, aiw, folder, version, layouts=None):
+    """(name of the layout, '') of the track a replay was driven on, or ('', why it cannot be told). Never a guess.
+    path: the replay. The rest is from its header: the text of the rules, the AI file, the track's folder and version.
+
+    The rules have a line "Layout = ..." for every track the mod ALLOWS. Nearly always that is one, and then it is the
+    name. One mod has nine, and some have none: there the file that rF2 loaded tells it, the .aiw,
+    looked up in the installed track (the folder alone is not enough: one can hold several layouts). A track that is not
+    installed goes by the replay's file name, if that is one of the names in the list.
+    layouts: build_index's, for tests; else the installed tracks, and those are only looked at when they are needed."""
+    names = {}
+    for x in re.findall(r'Layout\s*=\s*"?([^"\r\n]+)', rules):
+        names.setdefault(_norm(x), x.strip())
+    names.pop('', None)
+    if len(names) == 1:
+        return next(iter(names.values())), ''
+    if layouts is None:
+        root = findrf2.find(path, deep=False)
+        there = os.path.join(root or '', 'Installed', 'Locations')
+        layouts = build_index(there, os.path.join(findrf2.DATA, 'work', 'aiwcache')) if root and os.path.isdir(there) else []
+    here = [l for l in prefer(layouts, (folder, version)) if folder and folder.strip().lower() in os.path.normpath(l['mas']).lower().split(os.sep)[:-1]
+            and _stem(l['aiw'][0]) == _stem(aiw)]
+    for l in here:
+        for x in (l['event'], l['track']):
+            if x and (not names or _norm(x) in names):
+                return names.get(_norm(x), x), ''
+    m = SESSION_IN_NAME.search(os.path.splitext(os.path.basename(path))[0])
+    x = m.string[:m.start()].strip() if m else ''
+    if x and (not names or _norm(x) in names):
+        return names.get(_norm(x), x), ''
+    return '', 'the replay does not say on which of the %d tracks of its mod it was driven, and its own track (%s, %s) is not installed: no map' % (
+        len(names), folder, aiw) if names else 'the replay has no name for its track (%s, %s), and it is not installed: no map' % (folder, aiw)
+
+
 def load(track, game_len, rf2_root, cache_dir, progress=None, track_dir=None):
     """(map dict, note) or (None, reason). 'track' is the name scoring (or
-    the replay) reports; 'game_len' rF2's lap length, 0 = unknown. track_dir: see prefer()."""
+    the replay) reports; 'game_len' rF2's lap length, 0 = unknown. track_dir: see prefer().
+    rf2_root: rF2's folder. note: for the Log, which file it came from. The first call on a PC reads
+    the table of every installed track; after that only new ones are read."""
     if not track:
         return None, 'no track name'
     locations = os.path.join(rf2_root or '', 'Installed', 'Locations')
@@ -350,6 +426,7 @@ def load(track, game_len, rf2_root, cache_dir, progress=None, track_dir=None):
     layouts = prefer(find(track, build_index(locations, cache_dir, progress)), track_dir)
     if not layouts:
         return None, 'no installed layout named %r has an AI path' % track
+    # the kept map counts only while the same archives, with the same dates, have this layout name
     stamp = sorted([l['mas'], os.path.getmtime(l['mas'])] for l in layouts)
     first = layouts[0]['mas']                 # two replays of one layout name may name different versions:
     cfile = os.path.join(cache_dir, 'map_%s_%d_%s.json' % (       # each has its own file, they do not overwrite each other
@@ -372,14 +449,14 @@ def load(track, game_len, rf2_root, cache_dir, progress=None, track_dir=None):
             why.append('could not read %s' % l['aiw'][0])
             continue
         loop, sectors, pit = parse_aiw(body.decode('latin-1'))
-        if len(loop) < 20:
+        if len(loop) < 20:                    # no real path
             continue
         max_d = max(w['d'] for w in loop)
         err = abs(max_d - game_len) if game_len else 0.0
         if game_len and err > 0.05 * game_len:
             why.append('%s is a %.0f m lap, the game\'s is %.0f m' % (l['aiw'][0], max_d, game_len))
             continue
-        if err < best_err:
+        if err < best_err:                    # "<": of layouts that are equally good the first one stays, as prefer() ordered them
             best_err = err
             best = (map_from_aiw(loop, sectors, pit, game_len), l, len(pit))
     if not best:

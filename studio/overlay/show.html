@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SKR overlay</title>
+<!-- What OBS and the game show. Both pages are always here, one on the other, and Studio lets only the chosen one show something
+     (overlayserver.py, on_air): so there is one source in OBS, and a change needs no loading. The addresses / and /telemetry both give this file,
+     because a scene can still have the source of the telemetry from before 2026.12.31.5.
+     This file has the one open line to Studio, for both pages. With a line for each page the third source in OBS stayed empty (tried in Chrome,
+     31 Dec 2026): a browser has 6 lines to one address at most, all sources of OBS share them, and the telemetry needs some to ask for laps. -->
+<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent}</style></head>
+<body><script>
+const obs = /[?&]obs=1/.test(location.search) || window.obsstudio;      // OBS tells only this page that it is OBS
+const q = /[?&]game=1/.test(location.search) ? 'game=1&' : obs ? 'obs=1&' : '';
+const KINDS = ['page', 'static', 'layout', 'tick'], last = { overlay: {}, telemetry: {} }, lines = {};
+let src, again, mine;
+// what a page takes in place of an EventSource of its own (connect() in overlay.js and telemetry.js). A page that loads itself again gets the
+// last one of each kind first
+window.lineOf = page => {
+  const fs = [], line = lines[page] = { onerror: null, close() { if (lines[page] === line) delete lines[page]; },
+    addEventListener(k, f) { fs.push([k, f]); }, give(k, data) { for (const [n, f] of fs) if (n === k) f({ data }); } };
+  setTimeout(() => { if (lines[page] === line) for (const k of KINDS) if (k in last[page]) line.give(k, last[page][k]); });
+  return line;
+};
+function connect() {
+  if (src) src.close();
+  src = new EventSource('/shown/events?' + q + 'w=' + innerWidth + '&h=' + innerHeight);
+  for (const page in last) for (const k of KINDS) src.addEventListener(page + '-' + k, ev => { last[page][k] = ev.data; if (lines[page]) lines[page].give(k, ev.data); });
+  src.addEventListener('show', ev => { if (mine && mine !== ev.data) location.reload(); mine = ev.data; });      // a newer Studio: this file too
+  src.onerror = () => { for (const page in last) { last[page] = {}; if (lines[page] && lines[page].onerror) lines[page].onerror(); }
+    if (src.readyState === 2) retry(); };      // refused (an older Studio on this address): a browser does not ask again by itself
+}
+// loaded again only once Studio gives a page: a page of the browser's own ("not reachable") would never ask again
+const retry = () => setTimeout(() => fetch('/').then(r => r.ok ? location.reload() : retry(), retry), 2000);
+let waits = 2;                                  // the line only when both pages are there: with 6 sources they would find no free connection
+addEventListener('resize', () => { if (waits) return; clearTimeout(again); again = setTimeout(connect, 500); });
+for (const page in last) { const f = document.createElement('iframe'); f.onload = () => { if (waits && !--waits) connect(); }; f.src = '/' + page + '.html?' + q; document.body.append(f); }
+</script></body></html>

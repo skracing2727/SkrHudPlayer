@@ -23,15 +23,20 @@ import drivers
 import moments
 import pitstops
 import raceread
-from raceread import OBJECTS, WHEELS, WHEEL_SEEN, clock, green, lap_at, sector_at, where, _near
+from raceread import OBJECTS, WHEELS, WHEEL_SEEN, clock, green, lap_at, past_edge, push, put_there, sector_at, where, _near
 
 NAME = 'Standard'
+
+# m between the middles of two cars whose contact records have the same time: closer = they hit each other, else each hit something of its own at that moment.
+# In 195 replays such cars are at most 5.4 m apart or at least 7.5 m (31 Dec 2026).
+SAME_HIT = 6.5
 
 # The numbers of Studio's detectors. 'module': {'NAME': value}. Leave one out = Studio's own value.
 SETTINGS = {
     'raceread': {
         'JOIN': 3.0,          # s: records of one hit within this time are one event
         'NEAR': 5.5,          # m: a contact record with no partner and another car this close = hit that car
+        'KERB': 2.0,          # m: a push from below with the middle of the car this close to the edge of the road = a kerb, else the ground
     },
     'moments': {
         'LOOK': (20.0, 12.0), # s before and after a change in rF2's order in which the car must really get in front (else no pass)
@@ -44,6 +49,8 @@ SETTINGS = {
     'offtrack': {
         'MIN_T': 0.3,         # s: a shorter time with 4 wheels off is noise
         'JOIN': 1.0,          # s: back on for less than this = the same off
+        'GARAGE': 25.0,       # m from the pit lane: a car that stands there is in its garage, also while it drives out (0: list it too)
+        'OUT_KMH': 60.0,      # km/h: faster than this it is no car on the way out of its garage
     },
     'passinfo': {
         'BEND': 12.0,         # degrees the track turns over 80 m that make a bend, not a straight
@@ -54,6 +61,43 @@ SETTINGS = {
     },
 }
 
+
+
+def places(race):
+    """at(car, t, else_): where the car was at t, (x, z) in m, worked out between its positions before and after t (they are 0.1 s apart).
+    The positions kept with a contact record are the last ones before it: up to 10 m old at 300 km/h, too old to say who touched whom.
+    else_ is given back when the car has no positions round t, and when it lost its connection or rF2 put it somewhere else between them: halfway it never was."""
+    kept = {}
+
+    def at(car, t, else_=None):
+        if car not in kept:
+            rows = race['raw']['track'].get(car)
+            kept[car] = [rows.col(i).astype(float) for i in range(3)] if rows is not None and len(rows) > 1 else None
+        p = kept[car]
+        if p is None or not p[0][0] - .2 <= t <= p[0][-1] + .2:
+            return else_ and tuple(else_[:2])
+        T, X, Z = p
+        i = min(max(int(np.searchsorted(T, t)), 1), len(T) - 1)          # between i - 1 and i; after the last one it goes on as it did
+        dt, dx, dz = float(T[i] - T[i - 1]), float(X[i] - X[i - 1]), float(Z[i] - Z[i - 1])
+        if dt <= 0 or dt > 1 or np.hypot(dx, dz) > 120 * dt:             # 120 m/s: no car is that fast
+            return else_ and tuple(else_[:2])
+        f = max((t - float(T[i - 1])) / dt, 0)
+        return float(X[i - 1]) + f * dx, float(Z[i - 1]) + f * dz
+    return at
+
+
+def who_touched(cars, apart):
+    """([(a, b), ...], [cars that touched none of them]) of the cars whose contact records have the same time. apart(a, b): m between them, None = not known.
+    The two nearest each other first; a car that is left over but near one of them hit that one as well (three cars in a row are two contacts)."""
+    d = {(a, b): apart(a, b) for i, a in enumerate(cars) for b in cars[i + 1:]}
+    near = sorted((SAME_HIT if v is None else v, n, k) for n, (k, v) in enumerate(d.items()) if v is None or v <= SAME_HIT)
+    pairs, used = [], set()
+    for free in (2, 1):
+        for _, _, k in near:
+            if len(used.union(k)) == len(used) + free:
+                pairs.append(k)
+                used.update(k)
+    return pairs, [c for c in cars if c not in used]
 
 
 def events(race, studio):
@@ -78,21 +122,29 @@ def events(race, studio):
                             text='%d red light%s' % (fr, 's' if fr > 1 else ''),
                             raw='frame %d' % fr, proven=True))
 
-    # Contacts: pair by the shared time bytes 6-9.
+    # Contacts: cars with the same time bytes 6-9 that were beside each other then.
+    at = places(race)
     by_ts = defaultdict(list)
     for t, cid, b, p in r['contact']:
         by_ts[b[6:10]].append((t, cid, b, p))
     for key, recs in by_ts.items():
         t = min(x[0] for x in recs)
-        cars = {}
+        cars, all_of = {}, defaultdict(list)
         for _, cid, b, p in recs:
             cars.setdefault(cid, (b, p))
-        ids = list(cars)
-        if len(ids) >= 2 and ros.get(ids[0], {}).get('safetyCar'):
-            ids[:2] = ids[1], ids[0]                     # a racing car and the safety car: the racing car's event
-        if len(ids) >= 2:
-            a, b_ = ids[0], ids[1]
-            ra, rb = cars[a][0], cars[b_][0]
+            all_of[cid].append(b)
+        snap = {c: q for c, (_, p) in cars.items() for q in [(p or {}).get(c)] if q}
+
+        def apart(a, b_):
+            p, q = at(a, t, snap.get(a)), at(b_, t, snap.get(b_))
+            return float(np.hypot(p[0] - q[0], p[1] - q[1])) if p and q else None
+        pairs, alone = who_touched(list(cars), apart)
+        for a, b_ in pairs:
+            if ros.get(a, {}).get('safetyCar'):
+                a, b_ = b_, a                            # a racing car and the safety car: the racing car's event
+            # A car in the middle of three can have a record at each end: the two that fit each other, else the first of each.
+            fits = [(x, y) for x in all_of[a] for y in all_of[b_] for u, v in [(where(x[0], x[2]), where(y[0], y[2]))] if 'front' in u and 'rear' in v or 'front' in v and 'rear' in u]
+            ra, rb = fits[0] if fits and len(cars) > 2 else (cars[a][0], cars[b_][0])
             wa, wb = where(ra[0], ra[2]), where(rb[0], rb[2])
             # Who hit whom, only when the record says so: one car touched at
             # the front (byte2 3-4), the other at the rear (120-124).
@@ -105,10 +157,11 @@ def events(race, studio):
                                   if hitter is not None else
                                   '%s (%s) and %s (%s)' % (name(a, t), wa or '?', name(b_, t), wb or '?')),
                             raw='%s %s | %s %s' % (a, ra.hex(), b_, rb.hex()), proven=True))
-        elif not ros.get(ids[0], {}).get('safetyCar'):        # the safety car alone: none of its own
-            a = ids[0]
+        for a in alone:
+            if ros.get(a, {}).get('safetyCar'):          # the safety car alone: none of its own
+                continue
             ra, p = cars[a]
-            out.append(dict(t=t, kind='contact1', car=a, other=None, _snap=p,
+            out.append(dict(t=t, kind='contact1', car=a, other=None, _snap=p, _push=[(t, push(x[2])) for x in recs if x[1] == a],
                             text='%s (%s)' % (name(a, t), where(ra[0], ra[2]) or '?'),
                             raw='%s %s' % (a, ra.hex()), proven=True))
 
@@ -211,7 +264,7 @@ def events(race, studio):
     out = moments.add(race, out, name, lambda c: group(race, c))
     out.sort(key=lambda e: e['t'])
     # Single-car contact records: another car within NEAR m at that moment
-    # (positions snapshotted with the record) = hit it, else the wall.
+    # (places) = hit it, else the wall (or a kerb, see below).
     paired = [e for e in out if e['kind'] == 'contact']
     for e in out:
         if e['kind'] == 'contact1':
@@ -225,17 +278,19 @@ def events(race, studio):
                 e['kind'] = 'drop'
                 continue
             snap = e.pop('_snap')
-            near = _near(snap.get(e['car']), e['car'], snap)
+            now = {c: at(c, e['t'], p) for c, p in snap.items()}
+            near = _near(now.get(e['car']), e['car'], now)
             e['kind'] = 'contact' if near is not None else 'wall'
             if near is not None:
                 e['other'] = near
                 e['text'] += ' and %s (no record for them)' % name(near, e['t'])
             else:
                 e['text'] += ' hits the wall'
+                e['_at'] = snap.get(e['car'])
     # One hit gives a burst of records: the same car (and partner) within
     # JOIN s is one event, keeping the first record's time and adding the
     # rest's raw bytes.
-    joined, last = [], {}
+    joined, last, hard = [], {}, [(0, 'side')]      # hard: an impact record has no direction, but rF2 itself says that it was an object
     for e in out:
         if e['kind'] in ('contact', 'wall'):
             k = (e['kind'], frozenset((e['car'], e['other'])))
@@ -244,10 +299,24 @@ def events(race, studio):
                 j['_end'] = e['t']
                 j['n'] = j.get('n', 1) + 1
                 j['raw'] += ' || ' + e['raw']
+                j['_push'] = j.get('_push', hard) + e.get('_push', hard)
                 continue
             e['_end'] = e['t']
             last[k] = e
         joined.append(e)
+    # No wall: at least one record of it pushes the car up, and none sideways or lengthwise. It touched a kerb, or the ground where there is none.
+    # And a car that rF2 put in its garage and that rests there has hit nothing.
+    for e in joined:
+        ps, at = e.pop('_push', hard), e.pop('_at', None)
+        way = {p for _, p in ps}
+        if e['kind'] != 'wall' or 'side' in way:
+            continue
+        if put_there(race, e['car'], ps[0][0]) and put_there(race, e['car'], ps[-1][0]):
+            e['kind'] = 'drop'
+        elif 'up' in way:
+            m = past_edge(race, at)
+            e['kind'] = 'kerb'
+            e['text'] = e['text'].replace(' hits the wall', ' hits the kerb' if m is not None and abs(m) <= raceread.KERB else ' touches the ground')
     out = [e for e in joined if e['kind'] != 'drop']
     for e in out:
         e.pop('_end', None)
@@ -273,6 +342,7 @@ SLOW = {
 }
 
 KINDS = {
+    'kerb': dict(rank=5),                               # many in a race, and the car mostly drives on
     'slow down': dict(rank=5, code='S', card=True),     # small: in a long race only the room that is left (it pushed passes out)
 }
 

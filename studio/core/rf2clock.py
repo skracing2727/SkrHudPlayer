@@ -19,6 +19,10 @@
 # pausing on the green flag: memory read 68.831 where the recording's
 # gamePhase goes >=5 at et 68.80, against 0.2s frame spacing.
 #
+# (Of the REST snapshot two things do stay live in a replay: the car and the
+# kind of camera on screen, GET /rest/watch/focus and /rest/watch/activeCamera.
+# core/rf2.py reads those.)
+#
 # It updates at 20Hz, four times finer than the 5Hz data it indexes into, and
 # follows play, forward seeks and backward drags alike.
 #
@@ -29,6 +33,11 @@
 # 0.06 s of the memory read, through jumps both ways). It needs no
 # administrator rights. So it stands in whenever the memory read is refused:
 # saying No to the admin prompt no longer costs Follow rF2.
+#
+# WHAT STUDIO USES OF THIS FILE: only _Metrics, the websocket, through
+# rf2.metrics(). Clock and the memory reading are the old player's way; nothing
+# in Studio calls them. "python rf2clock.py [--watch]" prints that clock (without
+# administrator rights the websocket's). In them "Follow", "the HUD" and "the page" are the old player's.
 import base64
 import ctypes
 import ctypes.wintypes as wt
@@ -102,10 +111,12 @@ def _find_pid():
 
 
 def _module_base(handle, name):
+    """The address where this module of the process begins, or None. It has to be looked up
+    each time: Windows may load the exe at another address."""
     arr = (ctypes.c_void_p * 2048)()
     need = wt.DWORD()
     if not psapi.EnumProcessModulesEx(handle, arr, ctypes.sizeof(arr),
-                                      ctypes.byref(need), 0x03):
+                                      ctypes.byref(need), 0x03):       # 3 = 32 and 64 bit modules
         return None
     for i in range(need.value // ctypes.sizeof(ctypes.c_void_p)):
         mh = ctypes.c_void_p(arr[i])
@@ -119,6 +130,8 @@ def _module_base(handle, name):
     return None
 
 
+# SILENT is a choice, not a measurement. Shorter: a hitch in rF2 is taken for a load and gives a needless wait of 30 s
+# (rf2.wait). Longer: loading the same replay again is more often missed.
 SILENT = 10.0       # s without a message after which the next one counts as a replay that was just loaded; a short break in the connection is shorter
 LIVE = 3.5          # s after the last message that pos() still has a number: a little longer than the 3.0 s rf2.status() calls live
 
@@ -126,7 +139,14 @@ LIVE = 3.5          # s after the last message that pos() still has a number: a 
 class _Metrics:
     """The replaymetrics websocket, read on its own thread. pos() is the
     replay time carried forward from the last message at the speed the last
-    few showed, so a 14 Hz feed still moves the HUD smoothly at 20."""
+    two showed, so a 14 Hz feed still moves the HUD smoothly at 20.
+
+    A message is {type: 'replayMetrics', body: {currentReplayPos, replayLength,
+    replayDriver, lapNumber, speed, gear, ...}}, and the car's data are those of the car on
+    camera. rF2 leaves out fields that are empty. It sends nothing before a replay is
+    full screen in rF2, and goes on sending while the replay is paused.
+    The thread writes the fields one by one without a lock; pos() takes a copy
+    of `last` first. Times are time.monotonic()."""
 
     URL_PATH = '/websocket/replaymetrics'
 
@@ -134,19 +154,22 @@ class _Metrics:
         self.host, self.port = host, port
         self.last = None              # (monotonic time, replay pos)
         self.body = None              # the whole last message: the car's data
-        self.rate = 0.0
+        self.rate = 0.0               # s of replay per s between the last two messages: 1 = normal speed, 0 = paused or just jumped
         self.length = None            # of the replay in the last message, 0 = it had none; None = no message yet
         self.heard = None             # when the last message came (or the reading began); kept when the connection breaks
         self.loaded = None            # when a replay was seen to be loaded; None = it was there before anybody looked
         self.thread = None
 
     def start(self):
+        """Begin to listen (once). `heard` is set now, so that a replay that turns up more than SILENT s
+        after Studio's start counts as just loaded, and one that is there already does not."""
         if self.thread is None:
             self.heard = time.monotonic()
             self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
 
     def _run(self):
+        """The thread: connect, read until it breaks, wait 1 s, again; for ever."""
         while True:
             try:
                 self._session()
@@ -156,6 +179,10 @@ class _Metrics:
             time.sleep(1.0)               # rF2 not up yet, or gone: try again
 
     def _session(self):
+        """One connection, from the handshake to its end. A small websocket reader of our own, no
+        package is used. It only listens: a ping of the server is not answered, and a message cut into
+        several frames is dropped. rF2 sends short whole ones."""
+        # the 5 s also hold for every recv below: after 5 s without a message the connection is made anew
         s = socket.create_connection((self.host, self.port), timeout=5)
         try:
             key = base64.b64encode(os.urandom(16)).decode()
@@ -170,8 +197,10 @@ class _Metrics:
                     return
                 buf += d
             head, buf = buf.split(b'\r\n\r\n', 1)
-            if b' 101 ' not in head.split(b'\r\n')[0]:
+            if b' 101 ' not in head.split(b'\r\n')[0]:      # 101 = switched to websocket
                 return
+            # A frame: byte 0 = kind in the low 4 bits (1 text, 8 closed), byte 1 = length, where 126 and 127
+            # mean that the length follows in 2 or 8 bytes. Frames from a server have no mask.
             while True:
                 while len(buf) >= 2:
                     n, o = buf[1] & 127, 2
@@ -194,6 +223,9 @@ class _Metrics:
             s.close()
 
     def _message(self, data):
+        """One message: keeps the clock and the car's data, and sees whether a replay was just loaded.
+        That is: the length changed by 1 s or more (also from none to one), or this is the first message
+        after more than SILENT s. Not seen: the same replay loaded again within SILENT s."""
         try:
             body = json.loads(data)['body']
             pos = float(body['currentReplayPos'])
@@ -209,10 +241,13 @@ class _Metrics:
             r = (pos - self.last[1]) / (now - self.last[0])
             # A jump is not a speed. rF2 runs replays at 0, 1/8, 1 and 4x
             # either way, so anything well past that was a seek.
+            # Two messages that arrive together also give a speed far too high,
+            # so the rate is 0 till the next one, as if rF2 were paused.
             self.rate = r if abs(r) <= 6.0 else 0.0
         self.last = (now, pos)
 
     def pos(self):
+        """The replay time now (ET, s), or None when the feed has been silent for LIVE s or is not there."""
         last = self.last
         if last is None:
             return None
@@ -221,7 +256,7 @@ class _Metrics:
             return None                   # stale: the feed has stopped
         if age > 1.0:
             return last[1]                # a hitch (a long seek, loading): the last place, not a guess. rf2.status()
-        return last[1] + self.rate * age  # calls the feed live for LIVE s, so it must have a number that long
+        return last[1] + self.rate * age  # calls the feed live for 3.0 s, so there must be a number at least that long
 
 
 class Clock:

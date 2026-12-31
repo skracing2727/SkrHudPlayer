@@ -1,33 +1,43 @@
 """The pop-up help of every control. A control with its own tooltip keeps it;
 one without gets it from TIPS, by the text on it. sweep() also gives each
 pop-up the control's name as a title and lets long lines wrap. The lines of
-the events list are plain cells, not controls: main.py gives each its tip."""
+the events list are plain cells, not controls: main.py gives each its tip.
+
+A new button, box or slider needs a pop-up (rule of the owner): setToolTip() where it is made, or a line in TIPS.
+missing() finds those that have none; it must give an empty list. A line in TIPS goes by the text on the control:
+when that text is changed, the line here must be changed too, or the pop-up is gone without a sign."""
 import html
 import re
 
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QListWidget, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QWidget
 
+# The tabs, by the text on them (main.py, explain)
 TABS = {
     'Replays': 'Every replay of rF2 on this PC: open one, or sort, split and delete them.',
     'Events': 'Everything that happened in the race. Tick what goes in the video, click a line to set its clip, camera and comment.',
     'Cameras': 'The camera views rF2 has, to try out.',
-    'Corners': 'The track map and the names of the corners.',
+    'Corners': 'The track map: the names of the corners, and which parts are corners (red) and straights (blue).',
     'Auto highlights': 'Studio picks the clips for you, by the rules on the Clip picking tab. They work for any race.',
     'Scripted highlights': 'A script names every clip of this race. An AI, you or somebody else can write it.',
-    'Clip picking': 'Read, change or load the rules that pick the clips in Auto highlights. (How events are found is the Event rules, at the top.)',
+    'Clip picking': 'Read, change or load the rules that pick the clips in Auto highlights. (How events are found is the Event rules, on the Events page.)',
     'Filming style': 'How clips are filmed: how long before and after each event, and which camera.',
     'Overlay': 'What viewers see on top of the race in OBS: the timing, the map and the cards. With a live preview.',
-    'Telemetry': 'Graphs of speed, pedals and everything else your telemetry files have, as a second overlay for OBS.',
+    'Telemetry': 'Graphs of speed, pedals and everything else your telemetry files have, shown in place of the race overlay.',
+    'Hot laps': 'Tick laps of this replay and play them in rF2. Choose one lap, also of another session, to compare with in the telemetry.',
+    'Record': 'What will play, in this order, and what has to be ready before you record.',
+    'Race director': 'Incidents between cars, for a race director: seen from above, with pedals, graphs and what was measured.',
     'Log': 'What Studio has done, line by line.',
 }
+# The columns of the events list, by their title
 COLUMNS = {
-    'Reel': 'Ticked = this event is in the video', 'Race time': 'Time since the green light', 'Lap': 'The lap of the driver in the event',
+    'Video': 'Ticked = this event is in the video', 'Race time': 'Time since the green light', 'Lap': 'The lap of the driver in the event',
     'What': 'The kind of event', 'Event': 'What happened', 'Card': 'What the comment card on the overlay says. Green: yours, blue: the script or the rules, yellow: a joke, grey: Studio\'s own line',
     'Checked': 'yes = this kind of event was compared with the replay by eye and is right', 'Your verdict': 'What you said about it with the two buttons beside it',
     'Raw record': 'What the replay file says, before Studio made it into an event', 'ET': 'The replay\'s own clock, in seconds',
     'Loop': 'Click the green mark to play that event in rF2, again and again. Click it again to stop. The play button at the bottom shows the same and stops it too', 'Right': 'Click when the event played right',
     'Wrong': 'Click when the event is wrong: you can add a note', 'Hide': 'Takes the event out of the list and out of the video', 'Copy': 'Makes a copy of the event, or deletes a copy',
 }
+# Everything else, by the text on a button or tick box. The names in front of a setting are looked up by overlay_tab.py.
 TIPS = {
     # every tab
     'Show not-yet-watched (rear wheels)': 'Also list the kinds of event that nobody has compared with the replay yet, such as a lost rear wheel. They may be wrong.',
@@ -82,6 +92,7 @@ COLUMN = {     # the timing tower's columns
     'Car intact % (as TinyPedal)': 'How much of the car is still whole, worked out as TinyPedal does', 
     'Tyres changed at each stop': 'Which tyres were changed at each stop',
 }
+# What counts as a control that needs a pop-up
 KINDS = (QAbstractButton, QComboBox, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QSlider, QListWidget)
 
 
@@ -93,17 +104,21 @@ def put(w, tip):
 
 
 def name(w):
+    """The text on a button without the sign in front of it; nothing for other controls."""
     return re.sub(r'^[^\w#]+', '', w.text()).strip() if isinstance(w, QAbstractButton) else ''
 
 
 def missing(root):
     """The controls that still have no pop-up (for the test)."""
+    # the text box inside a number box or a list box belongs to that box
     inner = lambda w: isinstance(w, QLineEdit) and isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox))
     return [w for w in root.findChildren(QWidget) if isinstance(w, KINDS) and not w.toolTip() and not inner(w) and not w.objectName().startswith(('qt_', 'Scroll'))
             and type(w).__name__ != 'QToolButton']
 
 
 def sweep(root):
+    """Give every control under root its pop-up. Once made it is left alone (it then begins with a tag), so this may run
+    again and again. It goes over all widgets: with thousands of them that takes long, so call it for the new part only."""
     for w in root.findChildren(QWidget):
         if not isinstance(w, KINDS):
             continue

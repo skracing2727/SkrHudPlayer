@@ -1,5 +1,10 @@
 """The window that cuts a replay into pieces: how to cut it, how many pieces
-that makes, and then the work itself (core/vcrsplit.py)."""
+that makes, and then the work itself (core/vcrsplit.py). Opened by replays_tab.split.
+
+Threads: the window is on the main thread; counting the laps (count) and the cutting (work) each have a
+thread of their own and speak to the window only through signals. The packing threads of vcrsplit come on top.
+Each split unpacks into a folder of its own, "_split...", beside the replay, the disk whose free room tell()
+looks at. It is removed at the end; after a crash Clean up finds it (replayfiles.split_folders)."""
 import gc
 import math
 import os
@@ -17,6 +22,7 @@ import vcrsplit
 
 
 def size_text(v):
+    """Bytes as text, in GB and MB of 10^9 and 10^6. (The limit of a piece is in MB of 2^20.)"""
     return '%.2f GB' % (v / 1e9) if v >= 1e9 else '%.1f MB' % (v / 1e6)
 
 
@@ -25,13 +31,17 @@ class Stopped(Exception):
 
 
 class SplitDialog(QDialog):
-    laps_at, laps_are = Signal(float), Signal(int)
-    said, share, ended = Signal(str), Signal(float), Signal(str)
+    laps_at, laps_are = Signal(float), Signal(int)                      # counting: how far (0..1); the laps, -1 = cannot be read
+    said, share, ended = Signal(str), Signal(float), Signal(str)        # cutting: a line of text; how far (0..1); the last line
 
     def __init__(self, parent, vcr):
+        """vcr: path of the replay. An exception when it cannot be read."""
         super().__init__(parent)
+        # total: laps of the leader, None = not known (yet); working: a split runs; gone: the counting must stop;
+        # stop: the user wants the split stopped
         self.vcr, self.total, self.working, self.gone, self.stop = vcr, None, False, False, False
         h = files.header(vcr)
+        # seconds on the session's clock, seconds, unpacked bytes; recs: the .skrrec files to split with it
         self.start, self.span, self.raw = h['start'], h['end'] - h['start'], files.raw_size(vcr)
         self.recs = files.recordings_to_split(vcr)
         self.limit = vcrsplit.DEFAULT_LIMIT_MB * 2 ** 20
@@ -105,6 +115,7 @@ class SplitDialog(QDialog):
         self.laps_at.connect(lambda v: self.gone or self.say_info('counting laps… %d %%' % min(99, 100 * v)))
         self.laps_are.connect(self.counted)
         self.said.connect(self.out.appendPlainText)
+        # never back: the estimate of vcrsplit goes down while a long piece is read and nothing is packed
         self.share.connect(lambda v: self.bar.setValue(max(self.bar.value(), round(1000 * v))))
         self.ended.connect(self.finished_work)
         self.say_info('counting laps…')
@@ -120,7 +131,7 @@ class SplitDialog(QDialog):
                 have = {f.lower(): f for f in os.listdir(d)}
             except OSError:
                 continue
-            for i in range(1, 1000):
+            for i in range(1, 1000):             # as in vcrsplit.split_all, which looks for old pieces up to part 999
                 for end in (ext, ext + '.part'):
                     f = have.get((vcrsplit.piece_name(base, i) + end).lower())
                     if f:
@@ -128,6 +139,7 @@ class SplitDialog(QDialog):
         return out
 
     def show_old(self):
+        """The box that offers to replace the pieces of an earlier split; hidden when there are none."""
         self.old = one = self.pieces()
         one = len(one) == 1
         names = sorted({os.path.basename(p) for p in self.old}, key=str.lower)
@@ -139,6 +151,7 @@ class SplitDialog(QDialog):
         self.info.setText('%s long, %s, %s unpacked%s' % (vcrsplit.clock(self.span), size_text(os.path.getsize(self.vcr)), size_text(self.raw), laps and ', ' + laps))
 
     def count(self):
+        """In its own thread: the laps. It reads the whole replay (about 70 s for 24 hours), so the window does not wait for it."""
         try:
             n = vcrsplit.count_laps(self.vcr, stop=lambda: self.gone, progress=lambda t: self.laps_at.emit((t - self.start) / max(1e-6, self.span)))
             if n is not None:
@@ -181,6 +194,7 @@ class SplitDialog(QDialog):
                 text = 'About %d pieces of %s, the last one %s.%s' % (k, vcrsplit.clock(step), vcrsplit.clock(self.span - step * (k - 1)), sooner if every > fits else '')
                 if k == 1:
                     text, ok = 'One piece: nothing to split.', False
+        # the unpacked pieces and the packed ones are on the disk together; 1.1: margin; why this number: reason not found
         need, free = self.raw + 1.1 * os.path.getsize(self.vcr), shutil.disk_usage(os.path.dirname(self.vcr)).free
         if ok and free < need:
             text, ok = 'Not enough room on the disk: up to %s is needed, %s is free.' % (size_text(need), size_text(free)), False
@@ -190,6 +204,7 @@ class SplitDialog(QDialog):
         self.ok.setEnabled(ok and not self.working)
 
     def go(self):
+        """The Split button: old pieces to the Recycle Bin (if the box is ticked), then the work in a thread."""
         if self.working:
             return
         self.old = self.pieces()                 # as it is now
@@ -202,7 +217,7 @@ class SplitDialog(QDialog):
                 self.out.show()
                 self.out.appendPlainText('Not started: an old piece could not be moved to the Recycle Bin. Is rF2 or Studio using it?\n' + '\n'.join(bad or self.old))
                 return self.tell()
-        self.working, self.gone, self.stop = True, True, False          # gone: stops the counting
+        self.working, self.gone, self.stop = True, True, False          # gone: stops the counting (it is not begun again after a failed split)
         if not self.total:
             self.say_info()
         every = self.every() if self.by_time.isChecked() else None
@@ -216,6 +231,8 @@ class SplitDialog(QDialog):
         threading.Thread(target=self.work, args=(every, laps), daemon=True).start()
 
     def work(self, every, laps):
+        """In its own thread. every: seconds, or None; laps: a number, or None. Ends with the signal ended,
+        whose text begins with "Done" only when all pieces are there (finished_work looks at that)."""
         tmp, began, before = None, time.time(), set(threading.enumerate())
 
         def step(v):                             # the one place the cutting looks up: here it can be stopped
@@ -247,6 +264,8 @@ class SplitDialog(QDialog):
     def undo(self, began, before):
         """After a stop or a failure: no half split is left behind. Waits for the pieces
         that are being written (each in a thread of its own), then removes what this try wrote."""
+        # the packing threads: Python calls a thread "Thread-n (run)" after its function, vcrsplit.split_vcr's run.
+        # They cannot be stopped, only waited for: 15 minutes each at most
         busy = [t for t in threading.enumerate() if t not in before and t is not threading.current_thread() and t.name.endswith('(run)')]
         if any(t.is_alive() for t in busy):
             self.said.emit('Waiting for the piece that is being written, then the pieces of this try are removed…')
@@ -255,13 +274,14 @@ class SplitDialog(QDialog):
         left = []
         for p in self.pieces():
             try:
-                if os.path.getmtime(p) >= began - 2:                 # only what this try wrote
+                if os.path.getmtime(p) >= began - 2:                 # only what this try wrote (2 s of margin)
                     os.remove(p)
             except OSError:
                 left.append(os.path.basename(p))
         return 'These could not be removed, delete them in the Replays tab: %s' % ', '.join(left) if left else 'Nothing of this try is left: the replay itself is as it was.'
 
     def finished_work(self, text):
+        """After work, on the main thread."""
         self.working = False
         self.out.appendPlainText(text)
         done = text.startswith('Done')
@@ -275,6 +295,7 @@ class SplitDialog(QDialog):
             self.tell()
 
     def reject(self):
+        """Cancel, Close, Stop, Esc and the X all come here. While it cuts, the window stays: it only asks whether to stop."""
         if not self.working:
             self.gone = True
             return super().reject()
