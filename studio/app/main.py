@@ -146,7 +146,7 @@ VERSION = '2027.01.01.3'
 MANUAL = 'SKR-Studio-manual.html'              # in the exe as well (build/SkrStudio.spec)
 # page -> the chapter of the manual that is about it (the ids in manual/manual.html); every other page: 'tabs'
 MANUAL_AT = {'Replays': 's1', 'Corners': 's2', 'Events': 's3', 'Auto highlights': 's4', 'Overlay': 's5', 'Record': 's7', 'Scripted highlights': 'ai', 'Telemetry': 'tele', 'Race director': 'director'}
-DISCORD = 'https://discord.gg/Q69mSPDjBm'      # never expires; do not delete this invite in Discord: it is in every exe
+DISCORD = 'https://discord.gg/FJsNPwcYCG'      # never expires; it dies if the invite or its channel (#simagenda) is deleted in Discord, and it is in every exe
 # corners.json    {track: [[metres from the start line, name]]}
 # cameras.json    which of rF2's views work: see _cams
 # settings.json   everything else that is kept between two starts

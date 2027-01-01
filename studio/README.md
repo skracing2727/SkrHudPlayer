@@ -7,7 +7,7 @@ and drives rF2's replay over its local REST API.
 How to use it, with pictures: `docs/SKR-Studio-manual.html` (download it and open
 it in a browser).
 
-Questions, bugs or news: [join the SKR Discord](https://discord.gg/Q69mSPDjBm).
+Questions, bugs or news: [join the SKR Discord](https://discord.gg/FJsNPwcYCG).
 
 The window leads through four steps: **Replay, Clips** (or **Laps**)**, Overlay, Record**.
 A line at the top says what comes next, with the button for it. You choose what to
