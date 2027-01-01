@@ -33,6 +33,7 @@ import drivers
 import ghostvcr
 import hotlaps
 import replayfiles
+import room
 import savefile
 import shapes
 import telemetry_tab
@@ -268,7 +269,7 @@ class HotLapsTab(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 8, 0, 0)
-        row = QHBoxLayout()
+        row = room.Flow(6)
         v.addLayout(row)
         row.addWidget(QLabel('Tick for me:'))
         back = '\nThis takes the place of the ticks that are there. Undo brings those back.'
@@ -278,19 +279,17 @@ class HotLapsTab(QWidget):
         self.none_btn = self.button('None', 'Takes all ticks off, also of laps that are not in sight. Undo brings them back.', lambda: self.quick('none'), row)
         self.undo_btn = self.button('Undo', 'The ticks as they were before the last change. Press again to go further back.', self.undo, row)
         row.addSpacing(18)
-        row.addWidget(QLabel('Driver'))
         self.who = QComboBox()
         self.who.setMinimumWidth(170)
         self.who.setToolTip('Lists only the laps of one driver. The ticks of the others stay.')
         self.who.currentIndexChanged.connect(lambda *_: self.fill())
-        row.addWidget(self.who)
-        row.addWidget(QLabel('Show'))
+        row.addWidget(room.box(QLabel('Driver'), self.who))
         self.which = QComboBox()
         for k, t in (('all', 'all laps'), ('timed', 'laps with a time'), ('ticked', 'ticked laps')):
             self.which.addItem(t, k)
         self.which.setToolTip('Which laps are listed. It changes no tick.')
         self.which.currentIndexChanged.connect(lambda *_: self.fill())
-        row.addWidget(self.which)
+        row.addWidget(room.box(QLabel('Show'), self.which))
         row.addStretch(1)
         self.table = Table(MINE, self.my_cell, 'Play', 'Note', ('Time', False))
         self.table.hit.connect(self.my_hit)
@@ -334,10 +333,8 @@ class HotLapsTab(QWidget):
         v.addWidget(self.long_lbl)
         row = QHBoxLayout()
         v.addLayout(row)
-        self.go_btn = self.button('', 'Plays these laps in rF2. Nothing is recorded.', self.go, row)
         self.rec_btn = self.button('\u25cf Play and record', 'Plays these laps and records them with OBS. OBS has to be open, with the right scene chosen.', self.go_rec, row)
-        self.go_btn.setStyleSheet('QPushButton { font-weight:bold; padding:8px 12px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#6b7280; }')
-        self.rec_btn.setStyleSheet('QPushButton { font-weight:bold; padding:8px 12px; background:#c0303c; color:#ffffff; } QPushButton:disabled { background:#2a2d35; color:#6b7280; }')
+        self.go_btn = self.button('', 'Plays these laps in rF2. Nothing is recorded.', self.go, row)
         self.go_lbl = QLabel('')
         self.go_lbl.setWordWrap(True)
         self.go_lbl.setStyleSheet('color:%s' % WARN)
@@ -400,31 +397,24 @@ class HotLapsTab(QWidget):
             x.setSuffix(' s')
             x.setToolTip(tip)
             return x
-        row = QHBoxLayout()
+        row = room.Flow(6)
         v.addLayout(row)
-        row.addWidget(QLabel('Playing: seconds before the line'))
         self.before = number('How long the car is shown before its lap begins', 3, 60)
         self.after = number('How long the car is shown after its lap has ended. The telemetry keeps the finished lap on screen.', 3, 60)
-        row.addWidget(self.before)
-        row.addWidget(QLabel('after'))
-        row.addWidget(self.after)
-        row.addSpacing(12)
-        row.addWidget(QLabel('Camera'))
+        row.addWidget(room.box(QLabel('Playing: seconds before the line'), self.before, QLabel('after'), self.after, right=12))
         self.camera = QComboBox()
         self.camera.setToolTip('The camera for all played laps. "From the car behind": of the car that is behind as the lap begins, if it is near; else the TV cameras.')
-        row.addWidget(self.camera)
+        row.addWidget(room.box(QLabel('Camera'), self.camera))
         for x in (self.before, self.after):
             x.valueChanged.connect(lambda *_: self.set_play())
         self.camera.currentIndexChanged.connect(lambda *_: self.set_play())
         row.addStretch(1)
-        row = QHBoxLayout()
+        row = room.Flow(6)
         v.addLayout(row)
-        row.addWidget(QLabel('A new replay with the ticked laps driven together, one of each car: seconds before the line'))
+        row.addWidget(QLabel('A new replay with the ticked laps driven together, one of each car:'))
         self.pre = number('How long each car drives before its lap starts. They all cross the line at the same moment.', 3, 120)
         self.post = number('How long each car keeps driving after the line, as the replay recorded it (a car that went to the garage stops where it was)', 10, 300)
-        row.addWidget(self.pre)
-        row.addWidget(QLabel('after'))
-        row.addWidget(self.post)
+        row.addWidget(room.box(QLabel('seconds before the line'), self.pre, QLabel('after'), self.post))
         self.make_btn = self.button('Make replay', 'Writes "<this replay> hot laps.Vcr" next to the replay that is open. Load it in rF2 like any replay.', self.make, row)
         self.bar = QProgressBar()                      # moving while the replay is written: how far it is cannot be told
         self.bar.setRange(0, 0)

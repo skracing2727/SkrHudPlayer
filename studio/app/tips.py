@@ -9,7 +9,9 @@ when that text is changed, the line here must be changed too, or the pop-up is g
 import html
 import re
 
-from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QListWidget, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QWidget
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QLabel, QLayout, QLineEdit, QListWidget, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QWidget
 
 # The tabs, by the text on them (main.py, explain)
 TABS = {
@@ -19,7 +21,7 @@ TABS = {
     'Corners': 'The track map: the names of the corners, and which parts are corners (red) and straights (blue).',
     'Auto highlights': 'Studio picks the clips for you, by the rules on the Clip picking tab. They work for any race.',
     'Scripted highlights': 'A script names every clip of this race. An AI, you or somebody else can write it.',
-    'Clip picking': 'Read, change or load the rules that pick the clips in Auto highlights. (How events are found is the Event rules, on the Events page.)',
+    'Clip picking': 'Read, change or load the rules that pick the clips in Studio picks. (How events are found is the Event rules, on the Events page.)',
     'Filming style': 'How clips are filmed: how long before and after each event, and which camera.',
     'Overlay': 'What viewers see on top of the race in OBS: the timing, the map and the cards. With a live preview.',
     'Telemetry': 'Graphs of speed, pedals and everything else your telemetry files have, shown in place of the race overlay.',
@@ -32,7 +34,7 @@ TABS = {
 COLUMNS = {
     'Video': 'Ticked = this event is in the video', 'Race time': 'Time since the green light', 'Lap': 'The lap of the driver in the event',
     'What': 'The kind of event', 'Event': 'What happened', 'Card': 'What the comment card on the overlay says. Green: yours, blue: the script or the rules, yellow: a joke, grey: Studio\'s own line',
-    'Checked': 'yes = this kind of event was compared with the replay by eye and is right', 'Your verdict': 'What you said about it with the two buttons beside it',
+    'Checked': 'yes = this kind of event was compared with the replay by eye and is right', 'Your verdict': 'What you said about it with "Right" and "Wrong" in the line that opens under it',
     'Raw record': 'What the replay file says, before Studio made it into an event', 'ET': 'The replay\'s own clock, in seconds',
     'Loop': 'Click the green mark to play that event in rF2, again and again. Click it again to stop. The play button at the bottom shows the same and stops it too', 'Right': 'Click when the event played right',
     'Wrong': 'Click when the event is wrong: you can add a note', 'Hide': 'Takes the event out of the list and out of the video', 'Copy': 'Makes a copy of the event, or deletes a copy',
@@ -116,9 +118,29 @@ def missing(root):
             and type(w).__name__ != 'QToolButton']
 
 
+def spoken(w, rows):
+    """What a screen reader calls a control that has no words on it: the label in front of it in its row ("Length", "Sort"); for a button with only a sign
+    the first sentence of its pop-up. rows: kept during one sweep, so that each row is gone through once."""
+    if isinstance(w, QAbstractButton):
+        return '' if name(w) else re.split(r'[.:\n]', re.sub(r'<[^>]+>', ' ', w.toolTip()).strip())[0].strip()
+    p = w.parentWidget()
+    if p not in rows:
+        rows[p], last, todo = {}, '', [p.layout()] if p and p.layout() else []
+        while todo:
+            x = todo.pop(0)
+            if isinstance(x, QLayout):
+                todo[:0] = [x.itemAt(i).layout() or x.itemAt(i).widget() for i in range(x.count())]
+            elif isinstance(x, QLabel):
+                last = html.unescape(re.sub(r'<[^>]+>', '', x.text())).strip(' :')
+            elif isinstance(x, QWidget):
+                rows[p][x] = last
+    return rows[p].get(w, '')
+
+
 def sweep(root):
     """Give every control under root its pop-up. Once made it is left alone (it then begins with a tag), so this may run
     again and again. It goes over all widgets: with thousands of them that takes long, so call it for the new part only."""
+    rows = {}
     for w in root.findChildren(QWidget):
         if not isinstance(w, KINDS):
             continue
@@ -128,10 +150,48 @@ def sweep(root):
         if tip and not tip.startswith('<'):
             title = '<b>%s</b><br>' % html.escape(n) if len(n) > 2 and not n.startswith('#') else ''
             w.setToolTip('<qt>%s%s</qt>' % (title, html.escape(tip, False).replace('\n', '<br>')))
+        if not w.accessibleName():
+            n = spoken(w, rows)
+            if n and len(n) <= 60:
+                w.setAccessibleName(n)
 
 
 class Quick(QProxyStyle):
-    """Pop-ups after a third of a second, and they stay until you have read them."""
+    """Pop-ups after a third of a second, and they stay until you have read them. And the tick boxes and round buttons, drawn here: under the
+    style sheet Windows' own were nearly black on dark when empty, and a chosen round button had no mark at all (review of 1 Jan 2027)."""
+    BOXES = (QStyle.PE_IndicatorCheckBox, QStyle.PE_IndicatorItemViewItemCheck, QStyle.PE_IndicatorRadioButton)
+
+    def drawPrimitive(self, what, option, painter, widget=None):
+        if what not in self.BOXES:
+            return super().drawPrimitive(what, option, painter, widget)
+        on, live = bool(option.state & QStyle.State_On), bool(option.state & QStyle.State_Enabled)
+        r = QRectF(option.rect)
+        n = min(r.width(), r.height()) - 2
+        r = QRectF(r.center().x() - n / 2, r.center().y() - n / 2, n, n)
+        edge = QColor('#6cb6ff' if on or option.state & (QStyle.State_MouseOver | QStyle.State_HasFocus) else '#9aa3b2')
+        fill = QColor('#2f6fed' if on else '#15171c')
+        if not live:
+            edge, fill = QColor('#5c6370'), QColor('#3b414c' if on else '#1b1e24')
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(edge, 1.5))
+        if what == QStyle.PE_IndicatorRadioButton:
+            painter.setBrush(QColor('#15171c'))
+            painter.drawEllipse(r)
+            if on:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(edge)
+                painter.drawEllipse(r.center(), n * .27, n * .27)
+        else:
+            painter.setBrush(fill)
+            painter.drawRoundedRect(r, 3, 3)
+            at = lambda x, y: QPointF(r.x() + x * n, r.y() + y * n)
+            painter.setPen(QPen(QColor('#ffffff' if live else '#9aa3b2'), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            if on:
+                painter.drawPolyline([at(.22, .52), at(.43, .73), at(.79, .28)])
+            elif option.state & QStyle.State_NoChange:
+                painter.drawLine(at(.25, .5), at(.75, .5))
+        painter.restore()
 
     def styleHint(self, hint, option=None, widget=None, data=None):
         if hint == QStyle.SH_ToolTip_WakeUpDelay:

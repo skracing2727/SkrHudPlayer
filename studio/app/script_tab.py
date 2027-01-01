@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QH
 import directing
 import filming
 import racefiles
+import room
 import savefile
 
 
@@ -111,7 +112,7 @@ class ScriptTab(QWidget):
             lay.addWidget(b)
             return b
         # The steps, from the top down in the order of the work (1 to 5).
-        get = QHBoxLayout()                      # 3: the script comes in
+        get = room.Flow(6)                      # 3: the script comes in
         get.addWidget(QLabel('<b>C. Bring the script here</b>'))
         button('Paste script', 'A script you copied, or an AI\'s whole answer', lambda: self.take(QApplication.clipboard().text()), get)
         button('Load script…', 'A script from a file', self.load_file, get)
@@ -128,12 +129,13 @@ class ScriptTab(QWidget):
         self.save_btn.setShortcut('Ctrl+S')
         self.del_btn = button('Delete', 'Delete this script', self.delete, get)
         button('Open folder', 'Every script is a text file here, one folder per race', self.open_folder, get)
-        row = QHBoxLayout()                      # 4 and 5: the check, and the video
+        row = room.Flow(6)                       # 4: the check
         row.addWidget(QLabel('<b>D. Studio checks it</b>'))
         self.fix_btn = button('Copy mistakes for AI', 'What Studio found wrong in this script, ready to paste into the AI chat that wrote it', self.copy_wrong, row)
         row.addStretch(1)
-        row.addWidget(QLabel('<b>E.</b>'))
-        self.use_btn = button('✨ Use this script', 'Makes the video from this script, then opens the Overlay tab, where you check the layout and play it. Asks before it replaces your ticks.', self.use, row)
+        last = room.Flow(6)                      # 5: the video
+        last.addWidget(QLabel('<b>E. Make the video</b>'))
+        self.use_btn = button('✨ Use this script', 'Makes the video from this script, then opens the Overlay tab, where you check the layout and play it. Asks before it replaces your ticks.', self.use, last)
         self.use_btn.setStyleSheet('font-weight:bold; padding:6px 16px')
 
         cut = QSplitter(Qt.Vertical)
@@ -141,7 +143,7 @@ class ScriptTab(QWidget):
         top = QWidget()
         tv = QVBoxLayout(top)
         tv.setContentsMargins(0, 0, 0, 0)
-        ai = QHBoxLayout()                       # 1: the wish
+        ai = room.Flow(6)                        # 1: the wish
         tv.addLayout(ai)
         ai.addWidget(QLabel('<b>A. Say what video you want</b>, in your own words'))
         ai.addStretch(1)
@@ -171,7 +173,7 @@ class ScriptTab(QWidget):
         self.s_lbl = QLabel('')
         self.s_lbl.setStyleSheet('color:#8b95a5')
         self.s_lbl.setToolTip('How long the text for the AI is, and how many of the race\'s events are in it')
-        give = QHBoxLayout()                     # 2: to the AI
+        give = room.Flow(6)                      # 2: to the AI
         tv.addLayout(give)
         give.addWidget(QLabel('<b>B. Give it to an AI</b>'))
         button('Copy for AI', 'Copies the whole race as text, how a script is written, and your wish.\nPaste it into any AI chat and answer its questions. Copy the script it writes, then press Paste script', self.copy_ai, give)
@@ -198,6 +200,7 @@ class ScriptTab(QWidget):
         self.colors = Colors(self.info.document())
         self.info.setToolTip('What Studio thinks of the script. Green: it can be used. Yellow: worth a look. Red: has to be corrected.')
         ev.addWidget(self.info, 1)
+        ev.addLayout(last)
         cut.addWidget(end)
         for t in (self.text, self.info):
             t.setStyleSheet('font-family: Consolas; font-size: 10pt;')
@@ -555,7 +558,7 @@ class ScriptTab(QWidget):
         if not self.dirty() or not self.text.toPlainText().strip():
             return True
         ways = ('Save', 'Don\'t save') if self.main.race else ('Don\'t save',)       # no race open: nowhere to save it
-        n = choice(self, 'Scripted highlights', 'The changes to %s are not saved.' % ('the script "%s"' % self.name if self.name else 'this script'), *ways)
+        n = choice(self, 'Script', 'The changes to %s are not saved.' % ('the script "%s"' % self.name if self.name else 'this script'), *ways)
         if n < 0:
             return False
         if ways[n] == 'Save':
@@ -590,12 +593,12 @@ class ScriptTab(QWidget):
         return False
 
     def ask(self, start):
-        name, ok = QInputDialog.getText(self, 'Scripted highlights', 'Name of the script:', text=self.free(start))
+        name, ok = QInputDialog.getText(self, 'Script', 'Name of the script:', text=self.free(start))
         name = filming.good_name(name) if ok else ''
         return self.free(name) if name else None
 
     def delete(self):
-        if not self.name or QMessageBox.question(self, 'Scripted highlights', 'Delete the script "%s"? Its file goes too, this cannot be undone.' % self.name) != QMessageBox.Yes:
+        if not self.name or QMessageBox.question(self, 'Script', 'Delete the script "%s"? Its file goes too, this cannot be undone.' % self.name) != QMessageBox.Yes:
             return
         try:
             os.remove(self.file(self.name))
@@ -635,7 +638,7 @@ class ScriptTab(QWidget):
             kind, d = None, None
         # a rule set or a filming style in the wrong tab: told where it belongs, nothing is run
         if kind == 'rules' or (kind is None and filming.from_answer(text[:directing.MAX])):
-            self.info.setPlainText('⚠ These are rules, not a script: they do not name the clips. Load them in Auto highlights with "Load clip picking".')
+            self.info.setPlainText('⚠ These are rules, not a script: they do not name the clips. Load them in Studio picks with "Load clip picking".')
             return
         if not self.may_drop():
             return
@@ -659,7 +662,7 @@ class ScriptTab(QWidget):
         pasted, name = name == 'AI script', filming.good_name(name) or 'AI script'
         old = self.name if pasted else next((n for n in self.names() if n.lower() == name.lower()), None)
         if old:                                  # a corrected one, or a new one?
-            n = choice(self, 'Scripted highlights', 'Is this a new version of the script "%s"?' % old, 'Replace "%s"' % old, 'Keep both')
+            n = choice(self, 'Script', 'Is this a new version of the script "%s"?' % old, 'Replace "%s"' % old, 'Keep both')
             if n < 0:
                 return
             name = old if n == 0 else self.free(name)
@@ -671,7 +674,7 @@ class ScriptTab(QWidget):
     def from_reel(self):
         """The ticked clips written out as a script (main.py _reel_cuts)."""
         if not self.main.race or not self.main.picks():
-            self.info.setPlainText('⚠ There is nothing in the video: tick events, or let Studio pick the clips in Auto highlights first.')
+            self.info.setPlainText('⚠ There is nothing in the video: tick events, or let Studio pick the clips first.')
             return
         if not self.may_drop():
             return

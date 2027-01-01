@@ -39,6 +39,12 @@ SETTINGS = {
     'WEAVE_TURNS': 2,        # changes of direction that are pointed out. One move and back to the racing line is 1
     'WEAVE_KMH': 80.0,       # km/h: slower than this nothing is weaving
 
+    # --- off the racing line: where the cars of this race drive when they have room. Alone on the road 90 % of all readings are within 1.3 to 2.4 m of it,
+    # 99 % within 3 to 4.3 m on most tracks
+    'LINE_OFF': 4.0,         # m beside it, as long as the bar on the page was never moved
+    'LINE_SECS': 0.6,        # s it lasts at least
+    'LINE_BEHIND': 25.0,     # m: a car this close behind (from middle to middle). With nobody near it is not listed
+
     # --- moving over while braking
     'BRAKE_PCT': 20.0,       # % brake
     'BRAKE_MOVE': 1.0,       # m
@@ -102,11 +108,17 @@ def notes(p, i, S):
         if p['touched'] is not None and p['kind'] == 'pass':
             say('Contact before', 'these two %s a contact %.1f s before' % ('probably had' if p['touched_guess'] else 'had', p['touched']))
 
+    elif p['kind'] == 'offline':
+        say('Off the racing line', '%s was up to %.1f m to the %s of the racing line, with %s %.0f m behind%s' % (who(p['a']), abs(p['metres']), 'right' if p['metres'] > 0 else 'left', who(p['b']), p['behind'],
+            '; it left the line to the side on which %s was' % who(p['b']) if p['towards'] else ''))
+        if p['lift']:
+            say('Lift behind', '%s went from %.0f to %.0f %% throttle %.1f s after %s left the line' % (who(p['b']), p['lift'][1], p['lift'][2], p['lift'][0] - p['left'], who(p['a'])))
+
     elif p['kind'] == 'weave':
         if p.get('moves') and (p.get('alone') or 0) >= S['WEAVE_ALONE']:
             pass                                 # as often with nobody behind: the summary says how often
         elif p.get('moves'):
             say('Changes of direction', '%s changed direction %d times on a straight, each move %.1f m or more, with %s %.0f m behind' % (who(p['a']), len(p['moves']) - 1, S['WEAVE_MOVE'], who(p['b']), p['behind']))
         else:
-            say('Moved while braking', '%s moved %.1f m to the side of %s behind it, with the brake on' % (who(p['a']), p['braking'], who(p['b'])))
+            say('Move while braking', '%s moved %.1f m to the side of %s behind it, with the brake on' % (who(p['a']), p['braking'], who(p['b'])))
     return out

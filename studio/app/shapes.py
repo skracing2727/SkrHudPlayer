@@ -34,6 +34,7 @@ SETTINGS = {
     **dict.fromkeys(('map_checked', 'track_sections', 'rules', 'directors_installed', 'prompts_installed', 'eventrules_installed'), lambda x: isinstance(x, dict)),
     **dict.fromkeys(('overlay_layout', 'telemetry_layout', 'filming', 'director', 'event_rules', 'prompt', 'overlay_back', 'overlay_picture', 'overlay_logo_from',
                      'telemetry_dir'), text),
+    'steward_line': lambda x: number(x) and 0 < x <= 20,
     'replay_sort': lambda x: isinstance(x, list) and (not x or len(x) > 1 and text(x[0])),
     'overlay_size': lambda x: whole(x) and x >= 0,
     'helper_job': lambda x: x in ('race', 'laps'),

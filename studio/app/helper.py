@@ -26,6 +26,7 @@ import stepbar
 import steps
 from telemetry_tab import PAIRS
 
+AGAIN = 2.0      # s: while OBS says that it records it is asked again. Just after a recording it still says so for a moment, and that stood there until the next video (found 1 Jan 2027)
 obs_look, obs_show = obs.look, obs.show          # looked up at each call: the tests put their own here
 DEAD = 0.6         # s a button does nothing after it got another meaning: a click meant for the old one must not land on "Record"
 OLD = 5.0          # s after which OBS is asked again when the user comes back to Studio
@@ -33,7 +34,7 @@ NOTE = 15.0        # s that a message of the play bar is shown here
 SHADES = {'do': ('#1d3557', '#6cb6ff'), 'wait': ('#2a2d35', '#9aa3b2'), 'ready': ('#1d4030', '#4bd07a'), 'done': ('#1d4030', '#4bd07a'),
           'rec': ('#5c1f26', '#ff8b94'), 'warn': ('#4a3a12', '#f6c343')}          # state: (background, the colour of the count)
 MARK = {'done': '\u2713', 'do': '\u25b6', 'wait': '\u2026', 'extra': '\u2022'}
-WAYS = (('Studio picks', 'tab:Auto highlights'), ('I tick them', 'tab:Events'), ('An AI writes it', 'tab:Scripted highlights'))       # to choose the clips
+WAYS = (('Studio picks', 'tab:Auto highlights'), ('I pick', 'tab:Events'), ('Script', 'tab:Scripted highlights'))       # to choose the clips
 TIPS = {'pick': 'Studio chooses the clips, as the settings here say', 'best': "Ticks the fastest lap of every driver, in the Hot laps tab",
         'fastest': 'Every lap is compared with the fastest one of this replay, as the thin line in the graphs',
         'use_hot': 'The graphs and time differences that are switched on compare with that lap. Undo is in the Telemetry tab',
@@ -89,7 +90,7 @@ class Helper(QFrame):
         self.text.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)      # the button stands right behind the words; see setMinimumWidth below
         self.main_btn, self.other_btn = QPushButton(''), QPushButton('')
         self.fit_btn = QPushButton('Fit window')
-        self.fit_btn.setToolTip('The play buttons at the bottom are off the screen: this makes the window fit it again')
+        self.fit_btn.setToolTip('A part of the window is off the screen: this makes the window fit it again')
         self.fit_btn.clicked.connect(self.fit)
         self.fit_btn.hide()
         self.list_btn = QPushButton('All steps \u25be')
@@ -113,7 +114,7 @@ class Helper(QFrame):
             h.addWidget(x)
         self.list_btn.hide()                      # the list is under "More"
         for x in (self.job_box, self.main_btn, self.other_btn, self.fit_btn, self.list_btn, self.close_btn):
-            x.setFocusPolicy(Qt.NoFocus)                       # Space is for the play button
+            x.setFocusPolicy(Qt.TabFocus)                      # not by a click: Space is for the play button
         self.close_btn.setFixedWidth(30)
         self.pop = QFrame(self, Qt.Popup)                      # over the window: in it, it would push the play buttons off the screen
         self.pop.setObjectName('steps')
@@ -150,7 +151,7 @@ class Helper(QFrame):
         go = lambda n: 'Go to %d %s' % (n, steps.names(f.job)[n - 1])
         if s.button == 'Show me' and k == 'tab':
             n = stepbar.step_of(self.w, name, f.job)
-            return s._replace(button=go(n) if n and n != at else 'Open ' + name)
+            return s._replace(button=go(n) if n and n != at else 'Open ' + stepbar.label(name))
         n = steps.GROUP.get(s.key)
         if line and n and n != at and not s.button and s.state == 'do' and not (f.job == 'laps' and not f.laps_there):
             return s._replace(button=go(n), action='step:%d' % n)
@@ -173,13 +174,13 @@ class Helper(QFrame):
     @staticmethod
     def tip(act):
         k, _, v = (act or '').partition(':')
-        return TIPS.get(k) or {'tab': 'Opens the page %s' % v, 'step': 'Opens the page of step %s' % v, 'skip': 'Leaves this step out for this replay', 'job': 'The helper then shows the way to that video'}.get(k, 'Does the step that the line names')
+        return TIPS.get(k) or {'tab': 'Opens the page %s' % stepbar.label(v), 'step': 'Opens the page of step %s' % v, 'skip': 'Leaves this step out for this replay', 'job': 'The helper then shows the way to that video'}.get(k, 'Does the step that the line names')
 
     def fit(self):
         self.w.fit()
         if self.w.off_screen():
-            self.fit_btn.setText('Screen too low')   # here, not in the play bar: that is what cannot be seen
-            self.fit_btn.setToolTip('Studio needs a higher screen. A smaller scaling in the display settings of Windows helps.')
+            self.fit_btn.setText('Screen too small')   # here, not in the play bar: that is what cannot be seen
+            self.fit_btn.setToolTip('Studio needs a larger screen. A smaller scaling in the display settings of Windows helps.')
 
     def open_list(self):
         """All steps, under step 4. Any click beside it closes it."""
@@ -220,7 +221,7 @@ class Helper(QFrame):
                     b = QPushButton(t)
                     b.setToolTip(self.tip(act))
                     b.setProperty('act', act)
-                    b.setFocusPolicy(Qt.NoFocus)
+                    b.setFocusPolicy(Qt.TabFocus)
                     b.clicked.connect(lambda *_, act=act: (self.pop.hide(), self.do(act)))
                     line.addWidget(b)
             line.addStretch(1)
@@ -233,14 +234,12 @@ class Helper(QFrame):
             self.job_box.setCurrentIndex(self.job_box.findData(self.job))
             return
         self.job, self.now = job, None
+        was, _ = w.director, stepbar.set_director(w, False)
         w.pick_what('laps' if job == 'laps' else 'video')
         self.job_box.setCurrentIndex(self.job_box.findData(job))
         self.forget()
         self.save(helper_job=job)
-        stepbar.go_step(w, 1 if not w.race else w.step_at if self.ticks()[job] else 2)
-        if job == 'race' and w.race and not w.map_asked and not w.map_check.isHidden():      # opened as hot laps, which need no map: asked now, once
-            w.map_asked = True
-            w.tabs.setCurrentWidget(w.corners_page)
+        stepbar.go_step(w, 1 if not w.race else w.step_at if self.ticks()[job] and not was else 2)
         stepbar.show_pages(w)
         self.tick()
 
@@ -308,12 +307,14 @@ class Helper(QFrame):
         f = self.facts()
         # no job is chosen: the steps and the page Record go by what Play is on
         g = f if f.job else self.facts('laps' if w.what_box.currentData() == 'laps' else 'race')
-        if (f.job or w.tabs.currentWidget() is w.rec_tab) and g.clips and not f.playing and not self.pending and f.server and self.obs_at is None and not self.asking:
+        if (f.job or w.tabs.currentWidget() is w.rec_tab) and g.clips and not f.playing and not self.pending and f.server and not self.asking and (
+                self.obs_at is None or self.obs and self.obs['recording'] and time.monotonic() - self.obs_at > AGAIN):
             self.ask_obs()
         # The graphs are read only when somebody looks at them. For hot laps they are the point of the video
         if f.job == 'laps' and f.clips and not self.needed and not f.playing and 'graph' not in self.skipped and w.tele.T:
             self.needed = True
             w.tele.T.need()
+        w.show_map_bar(f)
         stepbar.draw(w, f, g)                       # these are there also when the line is closed
         if w.tabs.currentWidget() is w.rec_tab:
             w.rec_tab.draw(g)
@@ -388,7 +389,7 @@ class Helper(QFrame):
         w, hot, tele = self.w, self.w.hot_tab, self.w.tele
         job = job or self.job
         d = dict(job=job, front=w.tabs.tabText(w.tabs.currentIndex()), reading=not w.load_bar.isHidden(), playing=self.playing(),
-                 last=self.played or w.rec.last, note=self.note(), skipped=frozenset(self.skipped), kept=frozenset(self.kept | self.always),
+                 director=w.director, incidents=w.inc_tab.stands(), last=self.played or w.rec.last, note=self.note(), skipped=frozenset(self.skipped), kept=frozenset(self.kept | self.always),
                  obs=self.obs, obs_why=self.obs_why, server=bool(w.overlay.srv), **self.shown())
         if w.reel:
             d['clip'], d['plays'] = (w.reel['i'] + 1, len(w.reel['clips'])), 'laps' if w.reel.get('mode') == 'laps' else 'race'

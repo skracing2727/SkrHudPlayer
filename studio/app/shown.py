@@ -1,6 +1,6 @@
 """The switch beside the play buttons: which overlay is shown, and where.
 
-    Overlay: [Highlights] [Telemetry]    Show in: [OBS] [Off]    ● what is the case now
+    Overlay: [Race] [Telemetry]    Show in: [OBS] [Off]    ● what is the case now
 
 Only one of the two is shown at a time. Before, each had its own source in OBS and both could be on.
 
@@ -19,8 +19,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QWidget
 
 import obs
+import steps
 
-PAGES = (('overlay', 'Highlights', 'The race overlay: tower, map, driver card, comments. You arrange it in the Overlay tab.'),
+PAGES = (('overlay', 'Race', 'The race overlay: tower, map, driver card, comments. You arrange it in the Overlay tab.'),
          ('telemetry', 'Telemetry', 'The graphs, time gained or lost and driving lines. You arrange it in the Telemetry tab.'))
 PLACES = (('obs', 'OBS', 'The Browser source in OBS shows it. The game itself stays clean. Up to 60 pictures a second.'),
           ('off', 'Off', 'It is not shown anywhere'))
@@ -28,7 +29,7 @@ AGAIN = 2.0        # s until OBS is asked again while it keeps the overlay from 
 MISSES = 3         # questions in a row without an answer after which an OBS that recorded is taken as closed
 USUAL = dict(race='overlay', laps='telemetry')
 STYLE = ('QPushButton { padding:4px 8px; border:1px solid #3b414c; border-radius:0; background:#262a33; color:#c6ccd6; }'
-         'QPushButton:checked { background:#2f6f86; color:#fff; font-weight:600; } QPushButton:disabled { color:#6b7280; }')
+         'QPushButton:checked { background:#2f6f86; color:#fff; font-weight:600; } QPushButton:disabled { color:#9aa3b2; }')
 
 
 class Shown(QWidget):
@@ -69,7 +70,7 @@ class Shown(QWidget):
             b.setCheckable(True)
             b.setStyleSheet(STYLE)
             b.setToolTip(tip)
-            b.setFocusPolicy(Qt.NoFocus)                       # Space is for the play button
+            b.setFocusPolicy(Qt.TabFocus)                      # not by a click: Space is for the play button
             b.clicked.connect(lambda _=False, k=k: fn(k))
             group.addButton(b)
             inner.addWidget(b)
@@ -136,7 +137,7 @@ class Shown(QWidget):
         self.ask(obs.on_air, then)
 
     def stays(self):
-        return 'OBS is %s: the overlay stays on %s' % (self.held, dict((p[0], p[1]) for p in PAGES)[self.ov.srv.page_on])
+        return 'OBS is %s: the overlay stays on %s' % (self.held, steps.SHOWN[self.ov.srv.page_on])
 
     def now(self, job):
         """The overlay of the video that is recorded from here on, at once. For Recorder.go only, which knows that OBS does not record yet."""

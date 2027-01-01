@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 
 JOBS = dict(race='Race highlights', laps='Hot laps')
 PAGES = dict(overlay='Overlay', telemetry='Telemetry')          # and the pages of the window where they are arranged
-SHOWN = dict(overlay='Highlights', telemetry='Telemetry')        # Studio's two overlays, as the switch at the bottom calls them (app/shown.py)
+SHOWN = dict(overlay='Race overlay', telemetry='Telemetry')        # Studio's two overlays, as the switch at the bottom calls them (app/shown.py)
 MAKING = ('Auto highlights', 'Scripted highlights', 'Clip picking')      # tabs that are only for race highlights
 
 
@@ -43,7 +43,7 @@ class Facts:
     rf2: str = 'unknown'            # rf2.state()
     rf2_wait: str = ''              # rf2.wait()
     where: str = 'obs'              # "Show in": 'obs' | 'game' | 'off'
-    page: str = 'overlay'           # "Overlay": 'overlay' (Highlights) | 'telemetry'
+    page: str = 'overlay'           # "Overlay": 'overlay' (Race overlay) | 'telemetry'
     drawn: bool = False             # rF2 draws it in the game now
     lines: str = 'on'               # the driving lines: 'on' | 'off' | 'no' = the user does not want them
     obs: dict = None                # obs.look(); None = no answer yet
@@ -55,6 +55,8 @@ class Facts:
     clip: tuple = None              # (which, of how many)
     last: dict = None               # Recorder.last, or dict(kind='played')
     note: str = ''                  # what Main.tell said a moment ago
+    director: bool = False          # the third choice at the top, Race director: no video is made, only incidents are looked at
+    incidents: str = ''             # how the search for them stands, for the strip
 
 
 # state: done | do | wait | extra (a hint, never the next step). action, other_action: '' = no button
@@ -183,8 +185,8 @@ def _graphs(f):
 
 def _lines(f):
     s = lambda *a: Step('lines', 'Driving lines', *a)
-    if f.lines == 'off':
-        return s('do', 'Show the driving lines too? The road from above: where a lap was faster and where slower.', 'Add them', 'lines', 'No', 'skip:lines')
+    if f.lines == 'off':                        # a question about something extra: never the next step (review of 1 Jan 2027: on step 4 the line led back to 3)
+        return s('extra', 'Show the driving lines too? The road from above: where a lap was faster and where slower.', 'Add them', 'lines', 'No', 'skip:lines')
     return s('done', 'Shown.', 'Change', 'tab:Telemetry') if f.lines == 'on' else s('done', 'Not shown.', 'Add them', 'lines')
 
 
@@ -247,7 +249,7 @@ def steps(f):
         out.append(Step('clips', 'Laps' if f.job == 'laps' else 'Clips', 'wait', 'Comes after that.'))
     out.append(_record(f))
     if f.job == 'race' and f.race and f.map_ask:
-        out.append(Step('map', 'Map', 'extra', 'New track: check the map. Only corner names and comments need it.', 'Show me', 'tab:Corners'))
+        out.append(Step('map', 'Map', 'extra', 'New track: corner names may be wrong. Only the names and the comments need the map.', 'Check the map', 'tab:Corners'))
     if look(f):
         out.append(Step('look', 'Overlay', 'extra', 'Look at the overlay once: is the name of the race right?' if f.page == 'overlay' else 'Look at the telemetry once.', 'Show me', 'tab:' + PAGES[f.page]))
     return out
@@ -278,7 +280,7 @@ def strip(f):
             text = ('Comes after that' if not f.race or f.reading else 'Choose the laps' if laps and not f.clips else 'Choose the clips' if not f.clips
                     else ('Compare with which lap?' if laps else 'Use this script?') if s else amount(replace(f, old=False)))
         elif n == 3:
-            text = SHOWN[f.page] + (': ' + ('nothing is on' if not f.shown else 'driving lines?' if state == 'do' and s.key == 'lines' else 'look at the graphs' if state == 'do' else '%d on' % f.shown) if own else '' if f.seen else ': not looked at yet')
+            text = SHOWN[f.page] + (': ' + ('nothing is on' if not f.shown else 'look at the graphs' if state == 'do' else '%d on' % f.shown) if own else '' if f.seen else ': not looked at yet')
             state = state if own else 'done' if f.seen and f.race else 'wait'
         else:
             text = {'rf2': 'rF2 has just loaded it' if f.rf2 == 'wait' else 'rF2 is not ready', 'obs': 'Look at OBS' if state == 'do' else 'Looking at OBS \u2026',
@@ -293,6 +295,20 @@ def strip(f):
             state, free = ('do' if free else 'wait'), False
         out.append((n, name, state, text))
     return out
+
+
+def _director(f):
+    """The line while somebody only looks at incidents: nothing about a video."""
+    s = lambda *a: Step('incident', 'Race director', *a)
+    if f.reading:
+        return s('wait', 'Reading the replay \u2026')
+    if not f.race:
+        return s('do', 'Open the replay of the race: double-click it in the list.', 'Show me', 'tab:Replays')
+    if f.note:
+        return s('warn', f.note)
+    if f.front != 'Race director':
+        return s('do', 'The incidents of this race are ready to look at.', 'Show me', 'tab:Race director')
+    return s('done', 'Click an incident to see it from above, with the pedals and what was measured.')
 
 
 def _playing(f):
@@ -338,6 +354,8 @@ def _headline(f):
     only takes time comes after those: rF2's 30 s of waiting must not hide what is wrong in OBS."""
     if f.playing:
         return _playing(f)
+    if f.director:
+        return _director(f)
     if f.last:
         return _ended(f)
     if f.note and not f.job:
@@ -351,6 +369,10 @@ def _headline(f):
         return at._replace(state='warn', text=f.note)
     if f.job == 'race' and f.map_ask and f.front == 'Corners':
         return Step('map', 'Map', 'do', 'New track: is the map right? Then press the white button below.')
+    if f.job == 'laps' and f.front == 'Telemetry' and not f.note:         # asked on the page where they are drawn, and in the list on Record
+        ask = next((x for x in all_ if x.key == 'lines' and x.state == 'extra'), None)
+        if ask:
+            return ask
     if at.key == 'record' and at.action and look(f) and f.front != PAGES[f.page]:
         at = at._replace(other='Look at the overlay', other_action='tab:' + PAGES[f.page])
     if f.job == 'race' and f.front == 'Hot laps':

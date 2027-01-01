@@ -51,7 +51,7 @@ OLD_PLAY = {'play video': ('video', 'start'), 'play all': ('list', 'start'), 'pl
             'play from here': ('video', 'here'), 'play': ('rf2', 'start'), 'pause': None, 'stop': None}
 OLD_NAMES = {'pick the reel': 'pick the clips', 'new from the reel': 'new from the ticked clips', 'clear reel': 'untick all\u2026', 'untick all': 'untick all\u2026',
              'record the video': 'play and record', 'record the laps': 'play and record'}      # controls by their old words
-OLD_TABS = {'rules': 'clip picking', 'best laps': 'hot laps'}     # tabs by their old name
+OLD_TABS = {'rules': 'clip picking', 'best laps': 'hot laps', 'studio picks': 'auto highlights', 'i pick': 'events', 'script': 'scripted highlights'}     # tabs by their old name, or by the words on them
 
 
 def w_in(w, x):

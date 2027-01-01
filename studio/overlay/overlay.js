@@ -193,31 +193,73 @@ function lapPos(t) {                                   // time -> laps of the le
   const a = l[i], b = i + 1 < l.length ? l[i + 1] : a + (i ? a - l[i - 1] : 100);
   return i + 1 + Math.min(1, (t - a) / (b - a));
 }
+// How wide a bold text is in an element, in px: of a text that is there but not seen, so with its very font. A canvas does not know the
+// narrow letters (font-stretch), and a guess for each letter let long words run into the next label. Where nothing can be measured: a guess.
+const inked = new Map();
+let inkWas = 0;
+// Did the letters get another width since the last time? On a 200 % screen the page is first drawn with letters twice as large as they should be, and a
+// picture that does not change stays so (seen 1 January 2027, in the editor). Then all is measured and drawn again.
+function inkMoved(el) {
+  let w = 0;
+  try { const t = el.parentNode.querySelector('.ruler text'); t.setAttribute('font-size', 20); t.textContent = ''; t.textContent = 'CONTACT'; w = t.getComputedTextLength(); } catch (_) { /* not measured yet, or no browser */ }
+  if (!(w > 0) || Math.abs(w - inkWas) < .5) return false;
+  inkWas = w; inked.clear();
+  for (const b of Object.values(els)) b.h = null;
+  return true;
+}
+function boldWidth(s, px, el) {
+  const key = L.font + px + s;
+  if (inked.has(key)) return inked.get(key);
+  let w = 0;
+  try {
+    const home = el.parentNode;
+    let t = home.querySelector('.ruler text');
+    if (!t) { home.insertAdjacentHTML('beforeend', '<svg class="ruler"><text font-weight="700"></text></svg>'); t = home.querySelector('.ruler text'); }
+    t.setAttribute('font-size', px); t.textContent = s; w = t.getComputedTextLength();
+  } catch (_) { /* no browser, as in the test */ }
+  if (!(w > 0)) return s.length * px * .56;
+  if (inked.size > 5000) inked.clear();
+  inked.set(key, w);
+  return w;
+}
+// The rows of labels of the timeline: y = where the line is, side = for each row [its top, above (-1) or below (1)], the nearest to the line first.
+// Labels stand on both sides of the line: as many rows as fit, 3 a side at most.
+function timelineRows(h, fs, labels) {
+  const row = fs * 1.5, gap = 15, n = labels ? Math.max(1, Math.min(6, Math.floor((h - 2 * gap - 2) / row))) : 0, up = Math.ceil(n / 2);
+  const y = (h - n * row - 2 * gap) / 2 + up * row + gap, side = [];
+  for (let i = 0; i < n; i++) { const k = i >> 1; side.push(i % 2 ? [y + gap + k * row + row - fs * 1.35, 1] : [y - gap - (k + 1) * row, -1]); }
+  return { y, side };
+}
 // The race as a line of laps with a dot per event. It moves along: now is at 85 % of the width, or in the middle when
 // what is still to come is shown too (not at the start and the end of the race: there the line stands still).
 function drawTimeline(b, e) {
+  if (inkMoved(b.in)) b.h = null;
   const o = e.opts, now = lapPos(T.t), n = o.laps, lo = Math.max(1, Math.min(now - n * (o.future ? .5 : .85), S.laps.length + 1 - n)), hi = lo + n;
   // X: laps -> pixels; y: the line's height
-  const pad = 24, X = l => pad + (l - lo) / n * (e.w - 2 * pad), y = e.h - e.fs * 1.9, parts = [];
+  const pad = 24, X = l => pad + (l - lo) / n * (e.w - 2 * pad), { y, side } = timelineRows(e.h, e.fs, o.labels), parts = [], dots = [], tags = [];
   parts.push(`<line x1="${pad}" x2="${e.w - pad}" y1="${y}" y2="${y}" stroke="#fff" stroke-opacity=".2" stroke-width="8"/><line x1="${pad}" x2="${X(Math.max(lo, Math.min(hi, now)))}" y1="${y}" y2="${y}" stroke="#fff" stroke-opacity=".6" stroke-width="8"/>`);
-  for (let l = Math.ceil(lo); l <= hi; l++) if (l <= S.laps.length) parts.push(`<line x1="${X(l)}" x2="${X(l)}" y1="${y - 8}" y2="${y + 8}" stroke="${esc(e.fg)}" stroke-width="2"/><text x="${X(l)}" y="${y + e.fs * 1.25}" fill="${esc(e.fg)}" opacity=".7" font-size="${e.fs}" text-anchor="middle">L${l}</text>`);
-  // labels: up to three rows, each label in the first row where it does not touch the one before (ends = how far a row
-  // is used). SVG text cannot be measured before it is drawn, so .56 of the letter size is taken for one letter
-  const ends = [-1e9, -1e9, -1e9], rows = Math.max(1, Math.min(3, Math.floor((y - 12) / (e.fs * 1.6))));
+  // the number of a lap stands on the line, so that both sides are free for the labels
+  for (let l = Math.ceil(lo); l <= hi; l++) if (l <= S.laps.length) {
+    const w = boldWidth('L' + l, e.fs, b.in) + 10;
+    parts.push(`<rect x="${X(l) - w / 2}" y="${y - e.fs * .7}" width="${w}" height="${e.fs * 1.4}" rx="4" fill="${esc(e.bg)}"/><text x="${X(l)}" y="${y}" fill="${esc(e.fg)}" opacity=".8" font-size="${e.fs}" font-weight="700" text-anchor="middle" dominant-baseline="central">L${l}</text>`);
+  }
+  // each label in the first row where it does not touch the one before it (ends = how far a row is used)
+  const ends = side.map(() => -1e9);
   for (const x of S.events) {
     if (!evOn(o, x)) continue;
     const p = lapPos(x.t); if (p < lo || p > hi) continue;
     const px = X(p), [col, name] = EV[x.kind];
-    parts.push(`<circle cx="${px}" cy="${y}" r="7" fill="${col}" stroke="#111" stroke-width="2"/>`);
+    dots.push(`<circle cx="${px}" cy="${y}" r="7" fill="${col}" stroke="#111" stroke-width="2"/>`);
     if (!o.labels) continue;
     const pass = x.kind === 'pass', nm = id => o.names === 'num' ? who(id, x.t) : carInfo(id, x.t).tla;      // a car without a number: its letters
-    const txt = name + ' ' + nm(x.car) + (x.other != null ? (pass ? ' > ' : ' / ') + nm(x.other) : ''), w = txt.length * e.fs * .56 + 14;
-    const left = Math.max(2, Math.min(e.w - w - 2, px - w / 2)), r = ends.findIndex((v, i) => i < rows && v < left - 4);
+    const txt = name + ' ' + nm(x.car) + (x.other != null ? (pass ? ' > ' : ' / ') + nm(x.other) : ''), w = boldWidth(txt, e.fs, b.in) + 14, h = e.fs * 1.35;
+    const left = Math.max(2, Math.min(e.w - w - 2, px - w / 2)), r = ends.findIndex(v => v < left - 4);
     if (r < 0) continue;                                 // no room: the dot stays
-    ends[r] = left + w; const ty = y - 16 - (r + 1) * e.fs * 1.5;
-    parts.push(`<line x1="${px}" x2="${px}" y1="${ty + e.fs * 1.35}" y2="${y - 7}" stroke="${col}" stroke-width="2"/><rect x="${left}" y="${ty}" width="${w}" height="${e.fs * 1.35}" rx="4" fill="${esc(e.bg)}" stroke="${col}" stroke-width="1.5"/><text x="${left + w / 2}" y="${ty + e.fs * .7}" fill="${col}" font-size="${e.fs}" font-weight="700" text-anchor="middle" dominant-baseline="central">${esc(txt)}</text>`);
+    ends[r] = left + w; const [ty, way] = side[r];
+    parts.push(`<line x1="${px}" x2="${px}" y1="${way < 0 ? ty + h : ty}" y2="${y + way * 7}" stroke="${col}" stroke-width="2"/>`);      // all of them under all labels: one can pass a row
+    tags.push(`<rect x="${left}" y="${ty}" width="${w}" height="${h}" rx="4" fill="${esc(e.bg)}" stroke="${col}" stroke-width="1.5"/><text x="${left + w / 2}" y="${ty + e.fs * .7}" fill="${col}" font-size="${e.fs}" font-weight="700" text-anchor="middle" dominant-baseline="central">${esc(txt)}</text>`);
   }
-  const h = '<svg>' + parts.join('') + '</svg>';
+  const h = '<svg>' + parts.concat(tags, dots).join('') + '</svg>';
   if (b.h !== h) b.in.innerHTML = b.h = h;
 }
 // Which comment is up when, worked out for the whole race at once, so it is the

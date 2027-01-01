@@ -38,6 +38,9 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 .whl{color:#ff5b5b;font-weight:700}
 /* every drawing fills its element, except the small ones that say so (position:static) */
 svg{position:absolute;inset:0;width:100%;height:100%}
+/* else the letters of a picture came out twice as wide in the editor on a 200 % screen (1 Jan 2027) */
+svg text{text-rendering:geometricPrecision}
+.ruler{visibility:hidden;pointer-events:none}
 /* editor: .hid = on, but not shown at this moment; .x = the red cross; .box, .h, .tag, .gl = frame, handles, label and snap lines */
 body.edit .el{cursor:move;outline:1px dashed rgba(255,255,255,.22)}
 body.edit .el.hid{opacity:.35}

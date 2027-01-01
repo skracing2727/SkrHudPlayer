@@ -45,6 +45,7 @@ import overlaydata
 import overlayserver
 import raceread
 import rf2
+import room
 import savefile
 import shapes
 
@@ -572,7 +573,7 @@ class OverlayTab(QWidget):
     # ------------------------------------------------------------ window
     def build(self):
         v = QVBoxLayout(self)
-        top = QHBoxLayout()
+        top = room.Flow(6)
         top.addWidget(QLabel('Layout'))
         self.pick = QComboBox()
         self.pick.setMinimumWidth(180)
@@ -580,10 +581,10 @@ class OverlayTab(QWidget):
         self.pick.activated.connect(lambda i: self.open_layout(self.pick.itemText(i)))
         top.addWidget(self.pick)
         for label, tip, fn in (('Save as…', 'A copy under a new name, for example one per league', self.save_as),
-                               ('Delete', 'Delete this layout', self.delete_layout),
                                ('Undo', 'Take back the last change (Ctrl+Z on the canvas)', self.undo),
                                ('Cars…', 'Car numbers, three-letter names and colours', self.cars),
-                               ('Tyres…', 'Name and colour of each tyre type', self.tyres)):
+                               ('Tyres…', 'Name and colour of each tyre type', self.tyres),
+                               ('Delete layout…', 'Deletes the whole layout whose name is in the box, not the element that is chosen. Asks first', self.delete_layout)):
             b = QPushButton(label)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, fn=fn: fn())
@@ -635,7 +636,7 @@ class OverlayTab(QWidget):
         self.list.itemChanged.connect(self.ticked)
         self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self.layered))
         lv.addWidget(self.list, 1)
-        row = QHBoxLayout()
+        row = room.Flow(6)
         a = QPushButton('+ Text')
         a.setToolTip('Add a line of your own text')
         a.clicked.connect(self.add_text)
@@ -653,6 +654,8 @@ class OverlayTab(QWidget):
         row.addWidget(QLabel('Font'))
         self.font_box = QComboBox()
         self.font_box.addItems(FONTS)
+        self.font_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)       # the longest name does not widen the window
+        self.font_box.setMinimumContentsLength(10)
         self.font_box.setToolTip('The letters used on the whole overlay')
         self.font_box.activated.connect(lambda i: self.change('font', lambda: self.layout_d.update(font=FONTS[i])))
         row.addWidget(self.font_box, 1)
@@ -672,10 +675,11 @@ class OverlayTab(QWidget):
         # after the drop is over: a message box inside it would freeze Explorer
         self.view.files.connect(lambda f, p: QTimer.singleShot(0, lambda: self.add_logos(f, self.on_canvas(p))))
         self.setAcceptDrops(True)
-        self.view.setMinimumSize(480, 270)
+        self.view.setMinimumSize(400, 225)
         self.view.setContextMenuPolicy(Qt.NoContextMenu)
         self.view.page().setBackgroundColor(QColor('#22262d'))
         self.view.settings().setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
+        self.view.settings().setFontSize(QWebEngineSettings.FontSize.MinimumLogicalFontSize, 1)       # the picture is small here: letters under 6 px were drawn larger than they are, and ran into each other
         sp.addWidget(self.view)
 
         self.props = QScrollArea()
@@ -691,7 +695,7 @@ class OverlayTab(QWidget):
         grp = QGroupBox('Overlay preview')
         gv = QVBoxLayout(grp)
         gv.setContentsMargins(8, 4, 8, 6)
-        bot = QHBoxLayout()
+        bot = room.Flow(6)
         bot.addWidget(QLabel('Editor shows:'))
         f = self.follow_box = QRadioButton('rF2, live')
         f.setChecked(True)
@@ -906,7 +910,7 @@ class OverlayTab(QWidget):
         self.say('overlay: layout saved as %s' % name)
 
     def delete_layout(self):
-        if QMessageBox.question(self, 'Overlay', 'Delete the layout "%s"? This cannot be undone.' % self.name) != QMessageBox.Yes:
+        if QMessageBox.question(self, 'Overlay', 'Delete the whole layout "%s"? This cannot be undone.' % self.name, QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return
         self.saver.stop()
         try:

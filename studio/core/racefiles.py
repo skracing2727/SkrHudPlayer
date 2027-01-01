@@ -23,7 +23,7 @@ import filming
 import findrf2
 
 CHECKS, SCRIPTS = os.path.join(findrf2.DATA, 'checks'), os.path.join(findrf2.DATA, 'scripts')
-ENDS = ('.json', '.copies.json', '.loops.json', '.comments.json', '.hidden.json', '.picks.json', '.picks.before.json', '.hotlaps.json')
+ENDS = ('.json', '.copies.json', '.loops.json', '.comments.json', '.hidden.json', '.seen.json', '.picks.json', '.picks.before.json', '.hotlaps.json')
 MARK = '.race.json'
 VERSION = 1              # raise it when the crossings are read in another way: older marks then count as none. Else every race would look like another one
 KEEP = 60                # crossings in a mark, spread over the whole race: a piece of a split replay must have some of them

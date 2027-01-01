@@ -144,7 +144,7 @@ class FilmingTab(QWidget):
         elif self.main.style_name == filming.STANDARD:
             t = 'In use. Standard itself stays as it is: when you save a change, it becomes a style of your own.'
         else:
-            t = 'In use. The sliders in Auto highlights change this same file.'
+            t = 'In use. The sliders in Studio picks change this same file.'
         if notes:
             t += '\n' + '\n'.join(notes[:6])
         self.info.setText(t)

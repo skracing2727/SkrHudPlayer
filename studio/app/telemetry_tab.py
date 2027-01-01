@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
 
 import drivers
 import rf2
+import room
 import savefile
 import teltrace
 import tips
@@ -237,6 +238,7 @@ class TelemetryTab(QWidget):
             self.view.setContextMenuPolicy(Qt.NoContextMenu)
             self.view.page().setBackgroundColor(QColor('#22262d'))
             self.view.settings().setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
+            self.view.settings().setFontSize(QWebEngineSettings.FontSize.MinimumLogicalFontSize, 1)       # the picture is small here: letters under 6 px were drawn larger than they are, and ran into each other
             self.sp.replaceWidget(1, self.view)
             self.sp.setStretchFactor(1, 1)
             self.view.load(QUrl(self.srv.url + 'telemetry?edit=' + self.srv.token))
@@ -249,15 +251,15 @@ class TelemetryTab(QWidget):
     # ------------------------------------------------------------ window
     def build(self):
         v = QVBoxLayout(self)
-        top = QHBoxLayout()
+        top = room.Flow(6)
         top.addWidget(QLabel('Layout'))
         self.pick = QComboBox()
         self.pick.setMinimumWidth(180)
         self.pick.setToolTip('The telemetry design in use. Make one per league with "Save as". These are not the layouts of the Overlay tab.')
         self.pick.activated.connect(lambda i: self.open_layout(self.pick.itemText(i)))
         top.addWidget(self.pick)
-        for label, tip, fn in (('Save as…', 'A copy under a new name', self.save_as), ('Delete', 'Delete this layout', self.delete_layout),
-                               ('Undo', 'Take back the last change (Ctrl+Z on the picture)', self.undo)):
+        for label, tip, fn in (('Save as…', 'A copy under a new name', self.save_as), ('Undo', 'Take back the last change (Ctrl+Z on the picture)', self.undo),
+                               ('Delete layout…', 'Deletes the whole layout whose name is in the box, not the element that is chosen. Asks first', self.delete_layout)):
             b = QPushButton(label)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, fn=fn: fn())
@@ -362,7 +364,7 @@ class TelemetryTab(QWidget):
         v.addWidget(sp, 1)
 
         # the same moment as in the Overlay tab: these move that one's controls, there is only one preview
-        bot = QHBoxLayout()
+        bot = room.Flow(6)
         self.shows = QLabel('')
         bot.addWidget(self.shows)
         self.scrub = QSlider(Qt.Horizontal)
@@ -473,7 +475,7 @@ class TelemetryTab(QWidget):
         self.say('telemetry: layout saved as %s' % name)
 
     def delete_layout(self):
-        if QMessageBox.question(self, 'Telemetry', 'Delete the layout "%s"? This cannot be undone.' % self.name) != QMessageBox.Yes:
+        if QMessageBox.question(self, 'Telemetry', 'Delete the whole layout "%s"? This cannot be undone.' % self.name, QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return
         self.saver.stop()
         try:
@@ -1181,7 +1183,7 @@ class TelemetryTab(QWidget):
         self.live.setVisible(not o.following)
         self.shows.setText('<span style="color:%s">●</span> %s' % (('#2ed573', 'rF2, live') if live else ('#6b7280', 'rF2 is not playing this replay. Preview at' if o.following else 'Preview at')))
         if self.srv.page_on != 'telemetry' or self.srv.where != 'obs':
-            return self.obs_lbl.setText('<span style="color:#6b7280">●</span> ' + ('Not shown now: "Overlay" below is on Highlights' if self.srv.page_on != 'telemetry' else 'Shown in the game, not in OBS' if self.srv.where == 'game' else 'Not shown: "Show in" below is on Off'))
+            return self.obs_lbl.setText('<span style="color:#6b7280">●</span> ' + ('Not shown now: "Overlay" below is on Race' if self.srv.page_on != 'telemetry' else 'Shown in the game, not in OBS' if self.srv.where == 'game' else 'Not shown: "Show in" below is on Off'))
         n = self.srv.tel.obs_pages                      # bad: the size of an OBS source that is not the one chosen in the Overlay tab
         bad = next((x for x in list(self.srv.tel.obs_sizes.values()) if x != (o.out_w, o.out_w * 9 // 16)), None)
         if n and (bad or not self.T.b):

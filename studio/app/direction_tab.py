@@ -49,7 +49,7 @@ class DirectionTab(QWidget):
         row.addWidget(QLabel('<b>Clip picking</b>'))
         self.box = QComboBox()
         self.box.setMinimumWidth(200)
-        self.box.setToolTip('The rules in use. Standard: by the event weights in Auto highlights. Everyone: the same time on screen for each driver.')
+        self.box.setToolTip('The rules in use. Standard: by the event weights in Studio picks. Everyone: the same time on screen for each driver.')
         self.box.activated.connect(lambda *_: self.choose(self.box.currentText()))
         row.addWidget(self.box)
         self.go = button('✨ Pick the clips', 'This rule set reads the race and chooses the clips (asks before it replaces your ticks)', self.run, row)
@@ -267,7 +267,7 @@ class DirectionTab(QWidget):
     def give(self, cuts, who, said=()):
         """Checked cuts to the video. said: what the rule set printed; without it, who is on screen how long."""
         if self.main.set_reel(cuts, who):
-            self.tell('\n'.join(['The clips are chosen by %s. Press Play and record to make the video, or Play to look at it; the list is in Auto highlights.' % who, ''] + list(said or self.main.shares(cuts))))
+            self.tell('\n'.join(['The clips are chosen by %s. Press Play and record to make the video, or Play to look at it; the list is in Studio picks.' % who, ''] + list(said or self.main.shares(cuts))))
         else:
             self.tell('Your clips stay as they were.')
 

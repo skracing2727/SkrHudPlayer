@@ -1,12 +1,13 @@
 """Parts that give way when the window is small. A window of Qt cannot be smaller than its tallest and its widest tab: on a
 1920 x 1080 screen the play buttons were once below the edge for that reason.
 
-    Flow   a row of small controls that goes on in a next row
+    Flow   a row of controls that goes on in a next row; box: some of them that stay together
     Tall   settings that scroll when there is no room for all of them, and look as before when there is
-    Cut    one line of text that ends in "…" when there is no room for all of it; the pop-up has the whole"""
+    Cut    one line of text that ends in "…" when there is no room for all of it; the pop-up has the whole
+    Still  a few words that change many times a second"""
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QFrame, QLabel, QLayout, QScrollArea, QSizePolicy, QSlider
+from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QScrollArea, QSizePolicy, QSlider, QSpacerItem, QWidget
 
 
 class Cut(QLabel):
@@ -19,14 +20,50 @@ class Cut(QLabel):
         p.drawText(r, self.alignment(), self.fontMetrics().elidedText(self.text(), Qt.ElideRight, r.width()))
 
 
+class Still(QWidget):
+    """Words that change at every move of the mouse, in a place of a fixed width, to its right. Not a QLabel: each setText of one makes Qt lay out the page again, and then the
+    whole window was drawn again (the list, every button): 37 ms of every picture on the Race director page [measured 1 Jan 2027]."""
+
+    def __init__(self, s, width):
+        super().__init__()
+        self.s = s
+        self.setFixedWidth(width)
+
+    def text(self):
+        return self.s
+
+    def setText(self, s):
+        if s != self.s:
+            self.s = s
+            self.update()
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setPen(self.palette().windowText().color())
+        p.drawText(self.rect(), Qt.AlignRight | Qt.AlignVCenter, self.s)
+
+
 class Flow(QLayout):
     def __init__(self, gap=4):
         super().__init__()
-        self.items, self.gap = [], gap
+        self.items, self.gap, self.share = [], gap, {}            # share: id of an item -> its part of the room that is left in its row
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, x):
         self.items.append(x)
+
+    # the words of a QHBoxLayout, so that a row can become one of these without another change
+    def addWidget(self, w, share=0):
+        super().addWidget(w)
+        if share:
+            self.share[id(self.items[-1])] = share
+
+    def addStretch(self, share=1):
+        self.addItem(QSpacerItem(0, 0))
+        self.share[id(self.items[-1])] = share
+
+    def addSpacing(self, n):
+        self.addItem(QSpacerItem(n, 0))
 
     def count(self):
         return len(self.items)
@@ -62,18 +99,42 @@ class Flow(QLayout):
         return QSize(sum(x.width() for x in s) + self.gap * max(0, len(s) - 1), max((x.height() for x in s), default=0))
 
     def place(self, r, do):
-        """Puts them in rows as wide as r (do), and says how high that is."""
-        x, y, high = r.x(), r.y(), 0
+        """Puts them in rows as wide as r (do), and says how high that is. In a row all stand on one middle line; what is left of its width goes to those with a share."""
+        rows, x = [[]], 0
         for it in self.items:
-            if it.isEmpty():
+            if it.isEmpty() and not it.spacerItem():
                 continue
-            s = it.sizeHint()
-            if x > r.x() and x + s.width() > r.x() + r.width():
-                x, y, high = r.x(), y + high + self.gap, 0
-            if do:
-                it.setGeometry(QRect(QPoint(x, y), s))
-            x, high = x + s.width() + self.gap, max(high, s.height())
-        return y + high - r.y()
+            s = it.sizeHint().expandedTo(it.minimumSize())
+            if rows[-1] and x + s.width() > r.width():
+                rows.append([])
+                x = 0
+            if it.spacerItem() and not rows[-1]:
+                continue                                    # no gap at the beginning of a row
+            rows[-1].append((it, s))
+            x += s.width() + self.gap
+        y = r.y()
+        for row in rows:
+            high, left = max((s.height() for _, s in row), default=0), r.width() - sum(s.width() + self.gap for _, s in row) + self.gap
+            parts, x = sum(self.share.get(id(it), 0) for it, _ in row), r.x()
+            for it, s in row:
+                w = min(s.width(), r.width()) + (max(0, left) * self.share[id(it)] // parts if id(it) in self.share else 0)
+                if do:
+                    it.setGeometry(QRect(x, y + (high - s.height()) // 2, w, s.height()))
+                x += w + self.gap
+            y += high + (self.gap if row is not rows[-1] else 0)
+        return y - r.y()
+
+
+def box(*xs, right=0):
+    """Some controls that stay beside each other when their row wraps: a word and what it belongs to."""
+    w = QWidget()
+    w.setObjectName('together')
+    w.setStyleSheet('#together { background:transparent; }')          # on a coloured panel too
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, right, 0)
+    for x in xs:
+        lay.addWidget(x)
+    return w
 
 
 class Tall(QScrollArea):

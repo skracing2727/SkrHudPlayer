@@ -102,7 +102,7 @@ SETTINGS = {
         ('merge distance', Num(5, 2000, 'm'), 100.0, 'how close the cars must be for that'),
         ('time before event', Num(0, 10, 's'), 1.5, 'in a shared clip: the event is on screen at least this long before its moment'),
         ('time after event', Num(0, 10, 's'), 1.5, 'and this long after it'),
-        ('focus drivers', Pick({'boost': 'boost', 'only': 'only'}), 'boost', 'the drivers ticked in Auto highlights: boost their events, or show only theirs'),
+        ('focus drivers', Pick({'boost': 'boost', 'only': 'only'}), 'boost', 'the drivers ticked in Studio picks: boost their events, or show only theirs'),
         ('focus boost', Num(1, 10), 3.0, 'their event weights are multiplied by this')]),
     'camera mix': ('How often each camera is used in the video: 6 and 2 give three times as many of the first.\nAll 0 = the camera set at each kind of event below', [
         (k, Num(0, 10), 0.0, {'outside': 'the TV cameras along the track', 'on board': 'from the car, looking forward', 'swing arm': 'chase camera on the car',

@@ -71,6 +71,7 @@ rF2 commands are sent in the window's thread (_send, _cue): the window stands st
 import html
 import ctypes
 import os
+import pathlib
 import re
 import shutil
 import sys
@@ -90,7 +91,7 @@ except ImportError:              # then the title bar only has the name
     psutil = None
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen, QBrush, QPainterPath, QIcon, QKeyEvent, QKeySequence, QShortcut, QTextCursor
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QProgressBar, QSlider, QSplitter, QCheckBox, QLineEdit, QToolButton, QMenu, QDoubleSpinBox, QInputDialog, QComboBox, QHBoxLayout, QHeaderView,
                                QLabel, QMainWindow, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QMessageBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QAbstractSpinBox, QSizePolicy, QTextEdit,
@@ -141,7 +142,10 @@ import overlay_tab                     # before QApplication: Qt's web view need
 import telemetry_tab
 
 # Raised at every build: year.month.day.number of that day. README.md has it too, changed by hand.
-VERSION = '2026.12.31.7'
+VERSION = '2027.01.01.3'
+MANUAL = 'SKR-Studio-manual.html'              # in the exe as well (build/SkrStudio.spec)
+# page -> the chapter of the manual that is about it (the ids in manual/manual.html); every other page: 'tabs'
+MANUAL_AT = {'Replays': 's1', 'Corners': 's2', 'Events': 's3', 'Auto highlights': 's4', 'Overlay': 's5', 'Record': 's7', 'Scripted highlights': 'ai', 'Telemetry': 'tele', 'Race director': 'director'}
 DISCORD = 'https://discord.gg/Q69mSPDjBm'      # never expires; do not delete this invite in Discord: it is in every exe
 # corners.json    {track: [[metres from the start line, name]]}
 # cameras.json    which of rF2's views work: see _cams
@@ -161,14 +165,24 @@ QProgressBar::chunk { background: #2868d8; border-radius: 5px; }
 QToolTip { background: #f4f6fa; color: #14171d; border: 1px solid #6cb6ff; padding: 7px; font-size: 11pt; }
 QPushButton { background: #2c313a; border: 1px solid #3b414c; border-radius: 6px; padding: 7px 16px; }
 QPushButton:hover { background: #363c47; }
-QPushButton:disabled { color: #6b7280; }
+QPushButton:checked { background: #2f6fed; border-color: #6cb6ff; color: #ffffff; font-weight: 600; }
+QPushButton:focus { border-color: #6cb6ff; }
+QPushButton:disabled { color: #9aa3b2; background: #23272e; }
 QTabWidget::pane { border: 1px solid #2c313a; border-radius: 6px; }
 QTabBar::tab { background: #23272e; padding: 8px 18px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }
 QTabBar::tab:selected { background: #2f6fed; color: white; }
 QTableWidget { background: #20242b; alternate-background-color: #252a32; gridline-color: #2c313a; border: none; }
 QHeaderView::section { background: #2c313a; padding: 5px; border: none; font-weight: 600; }
 QPlainTextEdit { background: #15171c; font-family: Consolas; font-size: 9pt; border: none; }
-QCheckBox::indicator { width: 16px; height: 16px; }
+QCheckBox::indicator, QRadioButton::indicator { width: 18px; height: 18px; }
+QScrollBar:vertical { background: #1b1e24; width: 13px; margin: 0; }
+QScrollBar:horizontal { background: #1b1e24; height: 13px; margin: 0; }
+QScrollBar::handle { background: #4a5260; border-radius: 4px; margin: 2px; }
+QScrollBar::handle:vertical { min-height: 32px; }
+QScrollBar::handle:horizontal { min-width: 32px; }
+QScrollBar::handle:hover { background: #6b7585; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 QSplitter::handle { background: #2c313a; }
 """
 
@@ -177,6 +191,8 @@ QSplitter::handle { background: #2c313a; }
 # (name, width in px.) A change of the columns needs a new settings name for the saved widths, see `columns8`.
 COLS = [('Loop', 36), ('Video', 52), ('Race time', 72), ('Lap', 38), ('What', 82), ('Event', 400), ('Card', 420), ('Checked', 74),
         ('Your verdict', 90), ('Right', 30), ('Wrong', 30), ('Hide', 44), ('Copy', 30), ('Raw record', 120), ('ET', 62)]
+IN_LINE = ('Right', 'Wrong', 'Hide', 'Copy')       # never seen: these four are buttons in the line that opens under an event
+DETAILS = ('Checked', 'Your verdict', 'Raw record', 'ET')       # only with the tick "Details"
 NO_CLICK = (None, 0.0, None, False)  # self.last_click when there was none: event key, when, where the mouse was, did the list move
 MARKS = ('Loop', 'Right', 'Wrong', 'Hide', 'Copy')       # narrow columns of one mark: no title, fixed width
 C = {n: i for i, (n, _) in enumerate(COLS)}
@@ -192,7 +208,7 @@ CAMS = [('outside', 'Outside (TV cameras)'),
         ('pass_behind', 'Always the car behind (switches at the pass)')]
 CAM_ICON = {'outside': '\U0001F4FA  Outside', 'onboard': '\U0001F3CE  On board', 'swing': '\U0001F3A5  Swing arm',
             'behind': '\u2B06  Car behind', 'pass_behind': '\u21C5  Always car behind'}
-ROW_H, SHOT_H = 84, 30      # px: the options line of an event, and each camera of its own list
+ROW_H, SHOT_H = 118, 30      # px: the options line of an event, and each camera of its own list
 # The event types with a chip above the list, in that order. The event rules can make other types: those have
 # no chip and are always listed (_fits).
 KINDS = ['lights', 'start', 'first lap', 'pass', 'side by side', 'contact', 'wall', 'kerb', 'wheel off', 'wheel back', 'wing off', 'pit stop', 'close rejoin', 'pit swap', 'driver change', 'off track', 'spin', 'slide', 'slow down', 'retired', 'rejoined', 'finish']
@@ -262,6 +278,24 @@ def replay_by_length(length):
     return hit[0] if len(hit) == 1 else None
 
 
+def plain(msg):
+    """msg ('KeyError: 7') as a sentence for the user. What Studio's own code says in words (ValueError) is passed on as it is."""
+    kind, _, words = msg.partition(': ')
+    if kind in ('FileNotFoundError', 'NotADirectoryError'):
+        return 'The file is not there any more. Press Refresh on the page Replays.'
+    if kind == 'PermissionError':
+        return 'Windows does not let Studio read a file. Perhaps another program has it open: close it and try again.'
+    if kind == 'MemoryError':
+        return 'There is not enough free memory. Close other programs and try again.'
+    if kind in ('ValueError', 'Exception') and len(words.split()) > 2:
+        return words[:1].upper() + words[1:].rstrip('.') + '.'
+    return 'Something in it is not as Studio expects. Try once more; if it happens again, press "Copy details" and ask on Discord.'
+
+
+class Cancelled(BaseException):
+    """The user does not want this replay: see Loader.tell."""
+
+
 class Loader(QThread):
     """Opens a replay in its own thread: the slow part. What has to touch the window is done after
     it, in Main.loaded. In this thread also: the search for rF2's folder, which can walk through the
@@ -271,12 +305,32 @@ class Loader(QThread):
       search   a line for the Log"""
     done = Signal(object, object, float)
     failed = Signal(str)
+    ended = Signal()                 # Cancel was pressed: nothing was kept
     step = Signal(float, str)        # how full the bar is (0 to 1), and what is being done
     search = Signal(str)
 
     def __init__(self, path):
         super().__init__()
-        self.path = path
+        self.path, self.cancel = path, False
+
+    def tell(self, share, words):
+        """How far it is. Every part of the reading comes by here, so this is where Cancel ends it. Cancelled is no Exception: what is read has places that
+        go on after one, and the quick reader would be followed by the slow one."""
+        if self.cancel:
+            raise Cancelled()
+        self.step.emit(share, words)
+
+    def no_reader(self):
+        """Ends bin/skrread.exe of this replay, which would read on by itself, and takes its half file away."""
+        for p in psutil.Process().children() if psutil else ():
+            try:
+                a = p.cmdline()
+                if len(a) == 4 and os.path.basename(a[0]).lower() == 'skrread.exe' and a[1] == self.path and os.path.basename(a[3]).startswith('skrread_'):
+                    p.kill()
+                    p.wait(3)
+                    os.remove(a[3])
+            except (psutil.Error, OSError):
+                pass
 
     def run(self):
         try:
@@ -287,15 +341,15 @@ class Loader(QThread):
                       results=(.88, 'Looking for rF2\'s results file: numbers and classes'), save=(.89, 'Keeping what was read, so next time is faster'))
 
             def found():                     # here, not in the window: the last resort is slow
-                self.step.emit(.57, 'Finding rFactor 2')
+                self.tell(.57, 'Finding rFactor 2')
                 findrf2.find(self.path, self.search.emit)
-            race = racecache.load(self.path, ready=found, step=lambda k: self.step.emit(*at[k]),
-                                  progress=lambda n: self.step.emit(.02 + .55 * n, 'Reading the replay: positions, laps, passes, contacts, pit stops'),
-                                  map_progress=lambda n, m: self.step.emit(.58 + .02 * n / m, 'Looking through your installed tracks, only this once: %d of %d' % (n + 1, m)),
-                                  off_progress=lambda n: self.step.emit(.60 + .28 * n, 'Looking for cars off the track'))
-            self.step.emit(.90, 'Marking the changes of TV camera')
-            tvcuts.mark(race, 1, lambda n: self.step.emit(.90 + .07 * n, 'Marking the changes of TV camera, for every car'))
-            self.step.emit(.97, 'Making the list of events')
+            race = racecache.load(self.path, ready=found, step=lambda k: self.tell(*at[k]),
+                                  progress=lambda n: self.tell(.02 + .55 * n, 'Reading the replay: positions, laps, passes, contacts, pit stops'),
+                                  map_progress=lambda n, m: self.tell(.58 + .02 * n / m, 'Looking through your installed tracks, only this once: %d of %d' % (n + 1, m)),
+                                  off_progress=lambda n: self.tell(.60 + .28 * n, 'Looking for cars off the track'))
+            self.tell(.90, 'Marking the changes of TV camera')
+            tvcuts.mark(race, 1, lambda n: self.tell(.90 + .07 * n, 'Marking the changes of TV camera, for every car'))
+            self.tell(.97, 'Making the list of events')
             ev = eventrules.events(race)
             try:                             # after the event rules: their settings count for the pit lane too
                 race['hotlaps'] = hotlaps.laps(race)          # up to some seconds for a race of 24 hours
@@ -305,12 +359,16 @@ class Loader(QThread):
             # only if it has something the others do not: such a file can be gigabytes
             if raceread.drs(race) or not recinfo.recording(self.path):
                 try:
-                    race['rec2'] = skr2.read(race, lambda n: self.step.emit(.97 + .02 * n, 'Reading the recorder\'s file, only this once'))
+                    race['rec2'] = skr2.read(race, lambda n: self.tell(.97 + .02 * n, 'Reading the recorder\'s file, only this once'))
                 except Exception as e:
                     self.search.emit('the recorder\'s file could not be read: %s: %s' % (type(e).__name__, e))
                 if race.get('rec2'):
                     self.search.emit('recorder: %s' % os.path.basename(race['rec2']['file']))
+            self.tell(.99, 'Ready')
             self.done.emit(race, ev, time.time() - t)
+        except Cancelled:
+            self.no_reader()
+            self.ended.emit()
         except Exception as e:
             self.failed.emit('%s: %s' % (type(e).__name__, e))
 
@@ -347,6 +405,7 @@ class Main(QMainWindow):
 
     Other files use its attributes by name: the tabs in app/, and app/remote.py, which also finds every control by the
     name of its attribute here. So a renamed attribute is another name for studioctl.py too."""
+    plain = staticmethod(plain)           # for the pages: they cannot import this file
     used = Signal(str)
     update_told = Signal(object, str)     # (version, page) of a newer Studio or None, and what the log says
     said = ('', 0)                   # the last line of the Log, and how often in a row
@@ -404,6 +463,11 @@ class Main(QMainWindow):
         second.addWidget(self.helper, 5)
         second.addWidget(self.title, 2)
         second.addWidget(self.load_bar, 2)
+        self.cancel_btn = QPushButton('Cancel')
+        self.cancel_btn.setToolTip('Stops reading this replay. What was open before stays open')
+        self.cancel_btn.clicked.connect(self.cancel_open)
+        self.cancel_btn.hide()
+        second.addWidget(self.cancel_btn)
         lay.addLayout(second)
         self.banner = QLabel('')             # over every tab: Studio and rF2 have different replays
         self.banner.setTextFormat(Qt.RichText)
@@ -434,6 +498,21 @@ class Main(QMainWindow):
         self.update_bar.hide()
         lay.addWidget(self.update_bar)
         self.update_told.connect(self.show_update)
+        self.map_bar = QWidget()             # a new track: a hint that can wait, over the pages of a race video (see _show_map_bar)
+        self.map_bar.setObjectName('newmap')
+        self.map_bar.setStyleSheet('#newmap { background:#2a2d35; border-radius:6px; } #newmap QLabel { background:transparent; color:#c3c9d4; } #newmap QPushButton { padding:4px 12px; }')
+        mb = QHBoxLayout(self.map_bar)
+        mb.setContentsMargins(12, 3, 6, 3)
+        mb.addWidget(room.Cut('New track: the corner names may be wrong. You can make the video without checking them.'), 1)
+        for text, tip, do in (('Check the map', 'Opens the page Corners: is the map the right way round, is each name at its corner', lambda: self.helper.go('Corners')),
+                              ('Later', 'Hides this line until the replay is opened again. The map stays under "More", Corners', lambda: self.helper.do('skip:map'))):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.TabFocus)
+            b.clicked.connect(lambda *_, do=do: do())
+            mb.addWidget(b)
+        self.map_bar.hide()
+        lay.addWidget(self.map_bar)
         flt = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText('Filter: driver or text…')
@@ -472,12 +551,17 @@ class Main(QMainWindow):
         flt.addWidget(self.search, 1)
         flt.addWidget(self.show_hidden)
         flt.addWidget(self.unproven)
+        self.details = QCheckBox('Details')
+        self.details.setToolTip('Four more columns: what you said about an event, if that kind was checked by eye, the record in the replay and its clock')
+        flt.addWidget(self.details)
         self.clear_btn = QPushButton('Untick all…')
         self.clear_btn.setToolTip('Takes every event out of the video (asks first)')
         self.clear_btn.clicked.connect(self.clear_picks)
         rrow = QHBoxLayout()                  # one row on the Events page: the only one that these act on
         rrow.addWidget(self.count)
         rrow.addWidget(self.clear_btn)
+        self.undo_btns = []
+        rrow.addWidget(self.undo_button())
         # Beside the count: which program decides what an event is. More at "event rules" near the end of this file.
         rrow.addStretch(1)                    # the event rules: which file reads the races (user 2026-12-18)
         rrow.addWidget(QLabel('Event rules'))
@@ -508,6 +592,7 @@ class Main(QMainWindow):
         self.setup_rules()
 
         self.tabs = QTabWidget()
+        self.tabs.setTabBar(stepbar.Tabs())
         self.replays = replays_tab.ReplaysTab(self, load_settings, save_settings)
         self.tabs.addTab(self.replays, 'Replays')
         # The list of events. An event's own start and end are not columns: they are in the options line
@@ -542,7 +627,20 @@ class Main(QMainWindow):
         self.table.setItemDelegateForColumn(C['Reel'], self.tick_cell)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setWordWrap(False)
+        h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)        # as the words under them
+        self.col_widths = [self.table.columnWidth(i) for i in range(len(COLS))]
         h.sectionResized.connect(self.columns_changed)
+        for n in IN_LINE:
+            self.table.setColumnHidden(C[n], True)
+        self.details.setChecked(bool(load_settings().get('event_details')))
+        self.show_details(self.details.isChecked(), keep=False)
+        self.details.toggled.connect(self.show_details)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.event_menu)
+        for k in (Qt.Key_Return, Qt.Key_Enter):
+            x = QShortcut(QKeySequence(k), self.table)
+            x.setContext(Qt.WidgetShortcut)
+            x.activated.connect(lambda: self.event_now() and self.play_clicked(self.event_now()))
         self.events_page = QWidget()            # the filter is part of the list: under the tab bar, with it
         ep = QVBoxLayout(self.events_page)
         ep.setContentsMargins(6, 8, 6, 0)
@@ -600,11 +698,13 @@ class Main(QMainWindow):
         self.tabs.currentChanged.connect(lambda *_: stepbar.show_pages(self))
         self.show_filter()
         lay.addWidget(self.tabs, 1)
-        bar = QHBoxLayout()
+        self.play_bar = QWidget()
+        bar = QHBoxLayout(self.play_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
         self.rf2 = QLabel('rF2: …')
         self.loop = None                  # what plays now, or None: see "playing" above _play_reel
         self.build_transport(bar)         # the one play control, under every tab
-        lay.addLayout(bar)
+        lay.addWidget(self.play_bar)
         if self.helper.job == 'laps':                 # Play is on the video that was chosen the last time, also before a replay is open
             self.pick_what('laps')
         stepbar.show_pages(self)
@@ -707,7 +807,7 @@ class Main(QMainWindow):
         if v[0]:
             self.video_lbl.setText('Your video: %d events, %d:%02d minutes. Check the layout below, then press Play and record. Play only shows it.' % (v[0], v[2] // 60, v[2] % 60))
         else:
-            self.video_lbl.setText('No video yet: use a script, let Studio pick the clips in Auto highlights, or tick events.')
+            self.video_lbl.setText('No video yet: use a script, let Studio pick the clips, or tick events.')
 
     def fit(self):
         """The window inside the screen it is on. Its play buttons were once under the edge of the screen, and could not be pressed. It cannot get smaller than its largest tab: see room.py."""
@@ -720,16 +820,18 @@ class Main(QMainWindow):
         self.move(max(area.left(), min(frame.left(), area.right() + 1 - frame.width())), max(area.top(), min(frame.top(), area.bottom() + 1 - frame.height())))
 
     def off_screen(self):
-        """Are the play buttons where no screen shows them."""
+        """Is a part of the window where no screen shows it: the play buttons below, or the right end."""
         if not self.isVisible() or self.isMinimized():
             return False
-        at = self.go_btn.mapToGlobal(self.go_btn.rect().bottomLeft())
-        return not any(s.availableGeometry().contains(at) for s in QApplication.screens())
+        ends = [self.more_btn.mapToGlobal(self.more_btn.rect().topRight())]          # the right edge too: "More" and "Open" were off it on a small screen
+        if not self.play_bar.isHidden():
+            ends.append(self.go_btn.mapToGlobal(self.go_btn.rect().bottomLeft()))
+        return not all(any(s.availableGeometry().contains(at) for s in QApplication.screens()) for at in ends)
 
     def explain(self):
         """A pop-up that says what it does, on everything (app/tips.py has the texts)."""
         for i in range(self.tabs.count()):
-            self.tabs.setTabToolTip(i, '<qt><b>%s</b><br>%s</qt>' % (self.tabs.tabText(i), tips.TABS.get(self.tabs.tabText(i), '')))
+            self.tabs.setTabToolTip(i, '<qt><b>%s</b><br>%s</qt>' % (stepbar.label(self.tabs.tabText(i)), tips.TABS.get(self.tabs.tabText(i), '')))
         for n, c in C.items():
             if n in tips.COLUMNS:
                 self.table.horizontalHeaderItem(c).setToolTip('<qt>%s</qt>' % tips.COLUMNS[n])
@@ -779,6 +881,22 @@ class Main(QMainWindow):
         if load_settings().get('check_updates', True):
             threading.Thread(target=ask, daemon=True).start()
 
+    def open_manual(self):
+        """The manual in the browser, at the chapter of the page in front. Windows drops what stands behind the # of a file it opens, so a small page
+        that leads there is opened in its place."""
+        f = next((p for p in (os.path.join(getattr(sys, '_MEIPASS', None) or '', MANUAL), os.path.join(DATA, MANUAL)) if os.path.isfile(p)), None)
+        if not f:
+            return self.tell('The manual is not on this PC: ask on Discord, or look on GitHub')
+        at = MANUAL_AT.get(self.tabs.tabText(self.tabs.currentIndex()), 'tabs')
+        go = os.path.join(DATA, 'work', 'manual.html')
+        try:
+            os.makedirs(os.path.dirname(go), exist_ok=True)
+            with open(go, 'w', encoding='utf-8') as out:
+                out.write('<meta charset="utf-8"><meta http-equiv="refresh" content="0;url=%s#%s">' % (html.escape(pathlib.Path(f).as_uri()), at))
+        except OSError:
+            go = f                           # at its beginning
+        os.startfile(go)
+
     def show_update(self, got, said):
         """In the window's thread: the answer of ask_update. got: (version, page) or None; said: for the Log."""
         self.say(said)
@@ -822,7 +940,24 @@ class Main(QMainWindow):
         self.loader.done.connect(self.loaded)
         self.loader.search.connect(self.say)
         self.loader.failed.connect(self.failed)
+        self.loader.ended.connect(self.not_opened)
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.show()
         self.loader.start()
+
+    def cancel_open(self):
+        """The button Cancel. The reading ends at its next step, mostly within a tenth of a second."""
+        if self.loader:
+            self.loader.cancel = True
+            self.cancel_btn.setEnabled(False)
+
+    def not_opened(self):
+        """Cancel: everything is as it was before."""
+        self.load_bar.hide()
+        self.cancel_btn.hide()
+        self.title.show()
+        self.replays.loading(False)
+        self.say('opening %s was cancelled' % getattr(self, 'load_name', ''))
 
     def loading(self, share, what):
         """The bar in place of the race's name while a replay opens. share: 0 to 1. It never goes back.
@@ -837,18 +972,29 @@ class Main(QMainWindow):
     def failed(self, msg):
         """The replay could not be read. The race that was open stays as it is."""
         self.load_bar.hide()
+        self.cancel_btn.hide()
         self.title.show()
         self.replays.loading(False)
         name = getattr(self, 'load_name', 'the replay')
         self.title.setText(self.race_title if self.race else 'Could not open %s' % name)       # the lists are still of the race open before
         self.say('FAILED ' + msg)
-        self.fail_box = QMessageBox(QMessageBox.Warning, 'Replay not opened', 'Studio could not open this replay:\n%s\n\nWhy: %s\n\n%s' % (
-            name, msg, 'The race that was open before is still open.' if self.race else 'No race is open.'), QMessageBox.Ok, self)
-        self.fail_box.show()                 # shown, not waited for: nothing stops until it is clicked
+        self.wrong('Replay not opened', 'Studio could not open this replay:\n%s\n\n%s\n\n%s' % (name, plain(msg), 'The race that was open before is still open.' if self.race else 'No race is open.'), '%s\n%s' % (name, msg))
+
+    def wrong(self, title, text, more):
+        """Says what went wrong in plain words. more: what only a programmer can read; the button copies it, for Discord. Shown, not waited for: nothing
+        stops until it is clicked."""
+        b = self.fail_box = QMessageBox(QMessageBox.Warning, title, text, QMessageBox.Ok, self)
+        c = b.addButton('Copy details', QMessageBox.ActionRole)
+        c.setToolTip('Copies the technical part, to paste on Discord')
+        c.clicked.connect(lambda *_: QApplication.clipboard().setText('SKR Studio %s\n%s' % (VERSION, more)))
+        b.show()
 
     def loaded(self, race, ev, secs):
         """The replay was read (Loader.done). Whatever goes wrong in take_race is told, and the Replays tab and the bar are
         free again: before, one error there meant that no replay could be opened until Studio was started again."""
+        if self.loader and self.loader.cancel:               # pressed in the last moment: it was on its way already
+            return self.not_opened()
+        self.cancel_btn.hide()                               # what follows is done in the window itself
         try:
             self.take_race(race, ev, secs)
         except Exception as e:
@@ -863,7 +1009,8 @@ class Main(QMainWindow):
         """take_race failed half way. No race is open then: the list could still have the events of the race before, and
         a click there would be saved in the files of this one."""
         name = os.path.splitext(os.path.basename(race['path']))[0]
-        self.say('FAILED to open %s:\n%s' % (name, ''.join(traceback.format_exception(e)).rstrip()))
+        tech = ''.join(traceback.format_exception(e)).rstrip()
+        self.say('FAILED to open %s:\n%s' % (name, tech))
         self.race = self.tmap = self.loop = self.reel = self.cueing = self.open_key = self.lit = self.lap_done = None
         self.events, self.base_events, self.verdicts = [], [], {}
         self.overlay.race = self.overlay.data = None         # so nothing of it goes to OBS either
@@ -875,9 +1022,8 @@ class Main(QMainWindow):
             self.say('the list could not be emptied: %s: %s' % (type(x).__name__, x))
         self.hot_tab.set_race(None)
         self.inc_tab.set_race(None)
-        self.fail_box = QMessageBox(QMessageBox.Warning, 'Replay not opened', 'Studio read this replay but could not show it:\n%s\n\nWhy: %s: %s\n\n'
-                                    'No race is open now. The Log tab has more about it. You can open this or another replay again.' % (name, type(e).__name__, e), QMessageBox.Ok, self)
-        self.fail_box.show()                 # shown, not waited for: as in failed()
+        self.wrong('Replay not opened', 'Studio read this replay but could not show it:\n%s\n\n%s\n\nNo race is open now. You can open this or another replay again.' % (
+            name, plain('%s: %s' % (type(e).__name__, e))), '%s\n%s' % (name, tech))
 
     def take_race(self, race, ev, secs):
         """Here everything that belongs to it is made, in the window's thread. ev: its events by
@@ -906,6 +1052,7 @@ class Main(QMainWindow):
         self.set_lap_stopped(None)
         self.events = ev
         self.settle_files()                  # before the first of its files is read
+        self.can_undo()
         self.verdicts = self.load_verdicts()
         self.find_again()                    # before anything asks for what was saved on an event
         self.fill_cameras()
@@ -998,8 +1145,10 @@ def _fits(self):
     Returns a function, so that the settings are read once for a whole list."""
     show, q, all_ = self.unproven.isChecked(), self.search.text().strip().lower(), self.show_hidden.isChecked()
     kinds = {k for k, b in self.kind_btns.items() if b.isChecked()} or set(KINDS)
-    hidden = self.hidden()
-    return lambda e: ((show or e['proven']) and (e['kind'] in kinds or e['kind'] not in KINDS)
+    hidden, lit = self.hidden(), self.kind_btns['lights'].isChecked()
+    lights = [e for e in self.events if e['kind'] == 'lights']             # five lines of "1 red light" ... "5 red lights": the last one says it. All of them with their own type lit
+    less = set() if lit else {id(a) for a, b in zip(lights, lights[1:]) if b['t'] - a['t'] < 10 and _key(a) not in self.picks()}
+    return lambda e: (id(e) not in less and (show or e['proven']) and (e['kind'] in kinds or e['kind'] not in KINDS)
                       and (not q or q in e['text'].lower() or q in e['kind']) and (all_ or _key(e) not in hidden))
 
 
@@ -1339,7 +1488,7 @@ Main.dfile, Main.copies, Main.with_copies, Main.duplicate, Main.delete_copy = _d
 
 def _vfile(self):
     """The file with the verdicts of this race. The race's other files have its name and another end: .copies.json,
-    .loops.json (clips), .comments.json, .hidden.json, .picks.json (the video), .picks.before.json (the one before),
+    .loops.json (clips), .comments.json, .hidden.json, .seen.json (incidents looked at), .picks.json (the video), .picks.before.json (the one before),
     .hotlaps.json (app/hotlaps_tab.py).
     The name is the replay's, without its folder: a renamed replay starts with nothing. Whether files of that name are of
     this race, or of another one that had the name before: core/racefiles.py."""
@@ -1452,6 +1601,7 @@ def _verdict(self, e, ok):
     self.save_verdicts()
     self.say('verdict %s %s %s: %s%s' % (e['clock'], e['kind'], e['text'], x['verdict'].upper(),
                                          ('  note: ' + note) if note else ''))
+    self.tell('Kept: this event is %s' % ('right' if ok else 'wrong'), 4, 'good')
     i = next((n for n, r in enumerate(self.row_ev) if r is not None and _key(r) == x['key']), None)
     if i is not None:
         self.show_verdict(i, e)
@@ -2233,6 +2383,21 @@ def _options_row(self, i, e):
         self.say('comment %s %s: %s' % (e['clock'], e['kind'], new['text'] or 'removed'))
     for t in boxes.values():
         t.editingFinished.connect(save_words)
+    # what was four small marks in every row: the green one looked as if it put the event into the video (review of 1 Jan 2027)
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    two.addLayout(row)
+    row.addWidget(QLabel('Did Studio get this event right?'))
+    for text, tip, do in (('\u2713 Right', 'It played as the line says', lambda: self.verdict(e, True)), ('\u2717 Wrong\u2026', 'You can add what you saw. Studio then does not pick it for a video', lambda: self.verdict(e, False)),
+                          ('Show it again' if key in self.hidden() else 'Hide it', 'Takes the event out of the list and out of the video, or brings it back', lambda: self.toggle_hidden(e)),
+                          ('Delete this copy', 'This copy goes, the event stays', lambda: self.delete_copy(e)) if e.get('copy') else
+                          ('Make a copy', 'The same event once more under this one, with its own length, camera and Video tick', lambda: self.duplicate(e))):
+        b = QPushButton(text)
+        b.setToolTip(tip)
+        b.setStyleSheet(back.styleSheet())
+        b.clicked.connect(lambda *_, do=do: QTimer.singleShot(0, do))        # not while this button is still busy with its click: the line can go with it
+        row.addWidget(b)
+    row.addStretch(1)
     row.addWidget(tvl)
     self.table.setCellWidget(i, 0, w)
     tips.sweep(w)
@@ -2441,9 +2606,57 @@ def _picks(self):
     return self.race_file('picks', self.pfile())
 
 
+def _past(self):
+    """Keeps the ticks as they are now, for Undo. Called before every change of them: a tick, Untick all, Pick the clips, a script."""
+    if self.past_of is not self.race:
+        self.past_of, self.past = self.race, []
+    self.past = (self.past + [{k: dict(v) for k, v in self.picks().items()}])[-30:]
+    self.can_undo()
+
+
+def _can_undo(self):
+    n = len(self.past) if self.race and self.past_of is self.race else 0
+    for b in self.undo_btns:
+        b.setEnabled(bool(n))
+
+
+def _undo_picks(self):
+    """The ticks as they were before the last change, with the lengths, cameras and comments a script had put on them."""
+    if not self.race or self.past_of is not self.race or not self.past:
+        return
+    if self.busy() or self.rec.held() or self.helper.pending:
+        return self.tell('Stop what plays first')
+    p = self.picks()
+    p.clear()                                  # the same object goes on, see race_file
+    p.update(self.past.pop())
+    self.unticked.clear()
+    write_json(self.pfile(), p, ensure_ascii=False, indent=1)
+    self.forget_place()
+    self.place_moments()
+    self.render_auto()
+    self.fill()
+    self.can_undo()
+    self.say('undo: %d events ticked' % len(p))
+
+
+def _undo_button(self):
+    b = QPushButton('Undo')
+    b.setToolTip('The ticks as they were before the last change: also after Pick the clips, Untick all or a script. Press again to go further back')
+    b.clicked.connect(lambda *_: self.undo_picks())
+    b.setEnabled(False)
+    self.undo_btns.append(b)
+    return b
+
+
+Main.keep_past, Main.can_undo, Main.undo_picks, Main.undo_button = _past, _can_undo, _undo_picks, _undo_button
+Main.past, Main.past_of = (), None
+
+
 def _pick_event(self, e, on):
     """Ticks or unticks an event, and saves it. The video is worked out again when it is needed."""
     d, k = self.picks(), _key(e)
+    if on != (k in d):
+        self.keep_past()
     if on:                                 # ticked again: with what the script or the rules had set on it (camera, length, comment)
         d[k] = self.unticked.pop(k, None) or dict(et=round(e['t'], 2), clock=e['clock'], kind=e['kind'], text=e['text'], **(dict(moment=e) if e['kind'] == 'moment' else {}))
     elif k in d:
@@ -2467,6 +2680,7 @@ def _clear_picks(self):
     if not n or QMessageBox.question(self, 'Untick all', 'Untick all %d events in the Video column?\n\n'
                                      'Clip times, cameras, comments and verdicts stay.' % n) != QMessageBox.Yes:
         return
+    self.keep_past()
     self.picks().clear()
     write_json(self.pfile(), self.picks())
     self.forget_place()
@@ -2479,16 +2693,60 @@ def _clear_picks(self):
 Main.pfile, Main.picks, Main.pick_event, Main.clear_picks = _pfile, _picks, _pick_event, _clear_picks
 
 
+def _widths_now(self):
+    """The widths of all columns. A hidden one says 0: of it the one it had counts."""
+    self.col_widths = [self.table.columnWidth(i) or w for i, w in enumerate(self.col_widths)]
+    return self.col_widths
+
+
+def _show_details(self, on, keep=True):
+    """The columns that are about Studio's own work, not about the race."""
+    self.widths_now()
+    for n in DETAILS:
+        self.table.setColumnHidden(C[n], not on)
+        if on:
+            self.table.setColumnWidth(C[n], self.col_widths[C[n]])
+    if keep:
+        save_settings(event_details=on)
+
+
+def _event_now(self):
+    """The event of the line that has the keyboard, or None. The options line belongs to the event above it."""
+    i = self.table.currentRow()
+    if not 0 <= i < len(self.row_ev):
+        return None
+    return self.row_ev[i] or self.row_ev[i - 1]
+
+
+def _event_menu(self, pos):
+    """The right mouse button, or the menu key, on an event: everything that can be done with it."""
+    i = self.table.rowAt(pos.y())
+    e = self.row_ev[i] if 0 <= i < len(self.row_ev) else self.event_now()
+    if e is None:
+        return
+    m = QMenu(self)
+    for text, do in (('Play it in rF2', lambda: self.play_clicked(e)), ('Take it out of the video' if _key(e) in self.picks() else 'Put it in the video', lambda: self.pick_event(e, _key(e) not in self.picks())),
+                     ('Close its options' if self.open_key == _key(e) else 'Its clip, cameras and comment', lambda: self.set_open(None if self.open_key == _key(e) else _key(e))), ('', None),
+                     ('Studio has it right', lambda: self.verdict(e, True)), ('Studio has it wrong\u2026', lambda: self.verdict(e, False)), ('', None),
+                     ('Show it again' if _key(e) in self.hidden() else 'Hide it', lambda: self.toggle_hidden(e)),
+                     ('Delete this copy', lambda: self.delete_copy(e)) if e.get('copy') else ('Make a copy', lambda: self.duplicate(e))):
+        m.addAction(text, do) if text else m.addSeparator()
+    m.setAttribute(Qt.WA_DeleteOnClose)
+    m.popup(self.table.viewport().mapToGlobal(pos))
+    self.ev_menu = m
+
+
 def _columns_changed(self, *_):
     """Saved half a second after the last step of a drag, not at every step of it."""
     if self.col_wait is None:
         self.col_wait = QTimer(self)
         self.col_wait.setSingleShot(True)
-        self.col_wait.timeout.connect(lambda: save_settings(columns8=[self.table.columnWidth(i) for i in range(self.table.columnCount())]))
+        self.col_wait.timeout.connect(lambda: save_settings(columns8=self.widths_now()))
     self.col_wait.start(500)
 
 
 Main.columns_changed, Main.col_wait = _columns_changed, None
+Main.widths_now, Main.show_details, Main.event_now, Main.event_menu = _widths_now, _show_details, _event_now, _event_menu
 Main.options_row, Main.toggle_options, Main.mark_loop = _options_row, _toggle_options, _mark_loop
 Main.wfile, Main.words = _wfile, _words
 Main.own_camera, Main.clip, Main.shots, Main.plain_shots = _own_camera, _clip, _shots, _plain_shots
@@ -3324,6 +3582,8 @@ class TrackMapView(QWidget):
     moved = Signal(int, float)          # corner index, its new distance
     changed = Signal(int, str)          # corner index, 'rename' or 'remove'
 
+    LEGEND = 225                        # px for the words at the left
+
     def __init__(self):
         super().__init__()
         self.m, self.corners, self.hover, self.drag, self.over = None, [], None, None, None
@@ -3437,8 +3697,9 @@ class TrackMapView(QWidget):
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
         pad = 70                                 # room round the track for the corner names
-        k = min((self.width() - 2 * pad - 90) / max(1.0, x1 - x0), (self.height() - 2 * pad) / max(1.0, y1 - y0))
-        ox = (self.width() - (x1 - x0) * k) / 2
+        text = self.LEGEND if self.width() > 640 else 0                # the words at the left stand beside the track, in a small map over it
+        k = min((self.width() - text - 2 * pad - 20) / max(1.0, x1 - x0), (self.height() - 2 * pad) / max(1.0, y1 - y0))
+        ox = text + (self.width() - text - (x1 - x0) * k) / 2
         oy = (self.height() - (y1 - y0) * k) / 2
         return lambda p: QPointF(ox + (p[0] - x0) * k, oy + (y1 - p[1]) * k)
 
@@ -3501,6 +3762,7 @@ class TrackMapView(QWidget):
         qp.setPen(QPen(QColor('#2ed573'), 3))          # start/finish
         qp.drawEllipse(pts[0], 5, 5)
         dist = self.m['dist']
+        names = []                                     # where a name stands: the next one goes to another side of its dot
         for n, (d, name) in enumerate(self.corners, 1):
             i = min(range(len(dist)), key=lambda k: abs(dist[k] - d))
             q = pts[i]
@@ -3509,7 +3771,12 @@ class TrackMapView(QWidget):
             big = 8 if n - 1 in (self.over, self.drag) else 5          # the one under the mouse
             qp.drawEllipse(q, big, big)
             qp.setPen(QColor('#e6e8ec'))
-            qp.drawText(q + QPointF(8, -6), name)
+            fm = qp.fontMetrics()
+            w, h = fm.horizontalAdvance(name), fm.height()
+            spots = [QRectF(q.x() + x, q.y() + y, w, h) for x, y in ((8, -4 - h), (8, 4), (-8 - w, -4 - h), (-8 - w, 4), (8, -4 - 2 * h), (8, 4 + h), (-8 - w, -4 - 2 * h), (-8 - w, 4 + h))]
+            r = next((s for s in spots if not any(s.intersects(o) for o in names)), spots[0])
+            names.append(r)
+            qp.drawText(QPointF(r.x(), r.y() + fm.ascent()), name)
         if self.hover is not None:
             q = pts[self.hover]
             qp.setPen(QPen(QColor('#ffffff'), 2))
@@ -3664,7 +3931,7 @@ class Tick(QStyledItemDelegate):
         st = o.widget.style() if o.widget else QApplication.style()
         o.features &= ~QStyleOptionViewItem.HasCheckIndicator
         st.drawControl(QStyle.CE_ItemViewItem, o, qp, o.widget)       # the cell's background
-        w, h = st.pixelMetric(QStyle.PM_IndicatorWidth, o, o.widget), st.pixelMetric(QStyle.PM_IndicatorHeight, o, o.widget)
+        w = h = 22                           # the strongest mark of the line: it is what puts the event into the video
         o.rect = QStyle.alignedRect(Qt.LeftToRight, Qt.AlignCenter, QSize(w, h), opt.rect)
         o.state &= ~(QStyle.State_On | QStyle.State_Off | QStyle.State_HasFocus)
         o.state |= QStyle.State_On if Qt.CheckState(v) == Qt.Checked else QStyle.State_Off
@@ -3769,7 +4036,7 @@ def _build_corners_tab(self):
     tb.addWidget(mb)
     self.find_btn = QPushButton('Find corners')
     self.find_btn.setToolTip('Studio works out again, from the shape of the road, where the corners (red) and the straights (blue) are.\nYour own marks on the track are replaced; the names stay.')
-    self.find_btn.clicked.connect(lambda: self.save_sections(None))
+    self.find_btn.clicked.connect(self.find_sections)
     tb.addWidget(self.find_btn)
     left.addLayout(tb)
     left.addWidget(self.track_view, 1)
@@ -3961,7 +4228,16 @@ def _save_sections(self, rows):
     self.tele.look()
 
 
-Main.own_sections, Main.sections_now, Main.save_sections = _own_sections, _sections_now, _save_sections
+def _find_sections(self, *_):
+    """The button Find corners. Marks that the user made himself are only replaced after a yes."""
+    if self.race and self.tmap and self.own_sections() is not None and QMessageBox.question(
+            self, 'Find corners', 'You changed the corners and straights of this track yourself. Replace your marks with what Studio finds? The corner names stay.',
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+        return
+    self.save_sections(None)
+
+
+Main.own_sections, Main.sections_now, Main.save_sections, Main.find_sections = _own_sections, _sections_now, _save_sections, _find_sections
 
 
 def _corner_rest(text):
@@ -4366,6 +4642,37 @@ def _build_rules_tab(self):
         sp.valueChanged.connect(self.save_rules)
         return sp
 
+    def special(sp, text):
+        """text in place of the lowest number, and room for all of it at any screen size: "whole lap" had lost its first letter."""
+        sp.setSpecialValueText(text)
+        sp.ensurePolished()                  # its font as it is shown
+        sp.setMinimumWidth(sp.fontMetrics().horizontalAdvance(text) + 90)
+
+    # first what nobody can do without: how long, and the button. Everything else is a choice that can stay as it is ("Fine-tune")
+    row = QHBoxLayout()
+    row.addWidget(QLabel('<b>Length of the highlights</b>'))
+    self.r_min = spin(0.5, 60, 0.5, r['minutes'], ' min')
+    row.addWidget(self.r_min)
+    pb = QPushButton('\u2728 Pick the clips')
+    pb.setToolTip('Ticks Video at the events that the rules choose (replaces the current ticks; Undo brings those back)')
+    pb.setStyleSheet('font-weight:bold; padding:8px 22px; background:#2f6fed; color:#ffffff; border:1px solid #6cb6ff')
+    pb.clicked.connect(self.auto_pick)
+    row.addSpacing(8)
+    row.addWidget(pb)
+    row.addWidget(self.undo_button())
+    row.addStretch(1)
+    column.addLayout(row)
+    self.r_msg = QLabel('')                    # what the rules said about it: a line of its own, a long one widened the page and cut the cameras off
+    self.r_msg.setTextFormat(Qt.PlainText)
+    self.r_msg.setWordWrap(True)
+    self.r_msg.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    column.addWidget(self.r_msg)
+    self.tune_btn = QPushButton('')
+    self.tune_btn.setToolTip('Who picks the clips, the first lap, which events and cameras count more, drivers to favour. It all works without changing anything here')
+    self.tune_btn.setStyleSheet('text-align:left; padding:5px 12px')
+    self.tune_btn.clicked.connect(lambda *_: self.show_tune(self.tune_box.isHidden()))
+    column.addWidget(self.tune_btn)
+
     # who picks the clips
     row = QHBoxLayout()
     row.addWidget(QLabel('<b>Clip picking</b>'))
@@ -4380,19 +4687,9 @@ def _build_rules_tab(self):
         b.setToolTip(tip)
         b.clicked.connect(lambda _=False, do=do: do())
         row.addWidget(b)
-    self.r_msg = QLabel('')
-    self.r_msg.setTextFormat(Qt.PlainText)
-    row.addWidget(self.r_msg, 1)
-    left.addLayout(row)
-    left.addSpacing(8)
-    # how long the video should be
-    row = QHBoxLayout()
-    row.addWidget(QLabel('<b>Length of the highlights</b>'))
-    self.r_min = spin(0.5, 60, 0.5, r['minutes'], ' min')
-    row.addWidget(self.r_min)
     row.addStretch(1)
     left.addLayout(row)
-
+    left.addSpacing(8)
     left.addSpacing(8)
     # the first lap: shown or not, how long, the leader first, what a battle is
     self.r_first = QCheckBox('Show the first lap, from the green light')
@@ -4403,7 +4700,7 @@ def _build_rules_tab(self):
     row.addSpacing(24)
     row.addWidget(QLabel('Length after the start'))
     self.r_lap = spin(0, 900, 5, r['lap_len'], ' s', 0)
-    self.r_lap.setSpecialValueText('whole lap')
+    special(self.r_lap, 'whole lap')
     row.addWidget(self.r_lap)
     row.addSpacing(16)
     self.r_p1 = QCheckBox('Start on P1, for')
@@ -4412,9 +4709,7 @@ def _build_rules_tab(self):
     self.r_p1.toggled.connect(self.save_rules)
     row.addWidget(self.r_p1)
     self.r_p1s = spin(0, 300, 5, r['p1_s'], ' s', 0)
-    self.r_p1s.setSpecialValueText('until sector 1')
-    self.r_p1s.ensurePolished()               # its font as it is shown
-    self.r_p1s.setMinimumWidth(max(180, self.r_p1s.fontMetrics().horizontalAdvance('until sector 1') + 90))       # room for "until sector 1", at any screen size
+    special(self.r_p1s, 'until sector 1')
     self.r_p1s.setEnabled(r['p1'])
     self.r_p1.toggled.connect(self.r_p1s.setEnabled)
     row.addWidget(self.r_p1s)
@@ -4446,7 +4741,7 @@ def _build_rules_tab(self):
     row = QHBoxLayout()
     row.addWidget(QLabel('No passes in the first'))
     self.r_nopass = spin(0, 1800, 10, r['nopass'], ' s', 0)
-    self.r_nopass.setSpecialValueText('0 s (off)')
+    special(self.r_nopass, '0 s (off)')
     row.addWidget(self.r_nopass)
     row.addWidget(QLabel('after the green light'))
     row.addStretch(1)
@@ -4490,16 +4785,9 @@ def _build_rules_tab(self):
                        'A camera you set on an event yourself is kept.',
                        [(k, CAM_ICON[k]) for k, _ in CAMS], r['cams'])
 
-    column.addWidget(room.Tall(box, 160, self))
-    left = column                        # from here on always in sight
     left.addSpacing(8)
-    # Pick the reel, and when events share a clip
+    # when events share a clip
     row = QHBoxLayout()
-    pb = QPushButton('\u2728 Pick the clips')
-    pb.setToolTip('Ticks Video at the events that the rules choose (replaces the current ticks)')
-    pb.setStyleSheet('font-weight:bold; padding:6px 16px')
-    pb.clicked.connect(self.auto_pick)
-    row.addWidget(pb)
     self.merge_box = QCheckBox('Merge overlapping, cars within')
     self.merge_box.setChecked(self.film['highlights', 'merge overlapping'])
     self.merge_m = QSpinBox()
@@ -4507,7 +4795,6 @@ def _build_rules_tab(self):
     self.merge_m.setSuffix(' m')
     self.merge_m.setValue(round(self.film['highlights', 'merge distance']))
     self.merge_m.setEnabled(self.merge_box.isChecked())
-    row.addSpacing(16)
     for x in (self.merge_box, self.merge_m):
         x.setToolTip('Events whose clips overlap in time, with the same car or cars this close on track,\n'
                      'play as one clip instead of going back for each. The camera moves from one to the next.\n'
@@ -4518,11 +4805,13 @@ def _build_rules_tab(self):
     self.merge_m.valueChanged.connect(self.merge_changed)
     row.addStretch(1)
     left.addLayout(row)
+    self.tune_box = room.Tall(box, 160, self)
+    column.addWidget(self.tune_box)
+    left = column                        # from here on always in sight
     # the clips of the video as a list (render_auto writes it)
     self.r_out = QPlainTextEdit()
     self.r_out.setReadOnly(True)
     self.r_out.setToolTip('Click a line: the play button at the bottom starts the video from it.\nDouble-click a line: plays from it at once.\n\n'
-                          'Score = type weight, x boost for focus cars; the first lap always goes in first.\n'
                           'Camera: * = a camera you set; list = more cameras, own list = yours.')
     self.r_out.viewport().setCursor(Qt.PointingHandCursor)
     self.r_out.viewport().installEventFilter(self)
@@ -4533,8 +4822,10 @@ def _build_rules_tab(self):
     left.addWidget(self.r_out, 1)
 
     # the right side: the focus cars (fill_rule_cars makes the tick boxes)
-    right = QVBoxLayout()
-    outer.addLayout(right, 1)
+    self.focus_box = QWidget()
+    right = QVBoxLayout(self.focus_box)
+    right.setContentsMargins(0, 0, 0, 0)
+    outer.addWidget(self.focus_box, 1)
     self.r_fhead = QLabel('<b>Focus cars</b> (tick drivers to favour)')
     right.addWidget(self.r_fhead)
     row = QHBoxLayout()
@@ -4557,7 +4848,26 @@ def _build_rules_tab(self):
     right.addWidget(sa, 1)
     self.r_focus_box = sa
     self.r_cars = {}
+    self.show_tune(bool(load_settings().get('auto_tune')), keep=False)
     return w
+
+
+def _show_tune(self, on, keep=True):
+    """Opens or folds everything on the page Studio picks but the length, the button and the list."""
+    self.tune_box.setVisible(on)
+    self.focus_box.setVisible(on)
+    self.tune_words()
+    if keep:
+        save_settings(auto_tune=on)
+
+
+def _tune_words(self):
+    """The words on the button. Folded, they say when drivers are ticked there: that changes the video, and it would not be seen."""
+    n = sum(b.isChecked() for b in getattr(self, 'r_cars', {}).values())
+    self.tune_btn.setText(('\u25be  Fine-tune' if not self.tune_box.isHidden() else '\u25b8  Fine-tune: first lap, events, cameras, drivers to favour') + ('   (%d driver%s favoured)' % (n, '' if n == 1 else 's') if n else ''))
+
+
+Main.show_tune, Main.tune_words = _show_tune, _tune_words
 
 
 def _fill_rule_cars(self):
@@ -4585,6 +4895,7 @@ def _fill_rule_cars(self):
         self.r_cars[cid] = cb
         self.r_cars_box.addWidget(cb)
     self.r_cars_box.addStretch(1)
+    self.tune_words()
 
 
 def _save_rules(self, *_):
@@ -4603,6 +4914,7 @@ def _save_rules(self, *_):
         (focus.add if cb.isChecked() else focus.discard)(cb.property('key'))
     if focus != set(old['focus']):
         save_settings(rules=dict(load_settings().get('rules') or {}, focus=sorted(focus)))
+        self.tune_words()
     now = self.rule_values()
     new = {k: v for k, v in now.items() if v != self.rules_shown.get(k)}
     if not new:
@@ -4801,7 +5113,7 @@ def _auto_pick(self):
 def _set_reel(self, cuts, what):
     """The checked cuts become the ticks in the Video column. Asks before it replaces any. cuts: [(event, pick)] of
     directing.check; what: who made them, for the Log. False: the user said no. The ticks of before are kept in
-    .picks.before.json, one time back; no button brings them back."""
+    .picks.before.json too, one time back, also after Studio was closed; Undo brings them back before that."""
     if self.picks() and QMessageBox.question(self, 'Pick the clips',
             'Replace the %d events now ticked for the video?' % len(self.picks())) != QMessageBox.Yes:
         return False
@@ -4818,6 +5130,7 @@ def _set_reel(self, cuts, what):
         pass
     except OSError as x:                     # no reason to stop: it is only the way back
         self.say('the ticks of before could not be kept: %s' % savefile.why(x))
+    self.keep_past()
     p.clear()
     p.update(d)
     write_json(self.pfile(), p, ensure_ascii=False, indent=1)
@@ -4850,6 +5163,21 @@ def _all_words(self):
 Main.race_view, Main.plan, Main.film_merge, Main.set_reel, Main.place_moments, Main.all_words = _race_view, _plan, _film_merge, _set_reel, _place_moments, _all_words
 
 
+def _clip_kind(self, e):
+    """What a clip shows, in the lists of the video: a "moment" (a time the rules or a script chose) at the finish of its car is the finish."""
+    if e['kind'] != 'moment':
+        return e['kind']
+    return 'finish' if any(x['kind'] == 'finish' and x['car'] == e['car'] and abs(x['t'] - e['t']) < 1 for x in self.base_events) else 'own moment'
+
+
+def _clip_text(self, e):
+    """An event in the lists of the video: without the notes of the detection, which are in the list of events."""
+    return re.sub(r' \((\?|no record for them)\)', '', self.event_text(e))
+
+
+Main.clip_kind, Main.clip_text = _clip_kind, _clip_text
+
+
 def _render_auto(self, limit=None):
     """The video (ticked events) as a list, one line per clip, in play order. limit: the length that was asked for (s), for
     the first line. r_lines: {_key: number of its line}, for the clicks and the yellow line."""
@@ -4863,7 +5191,7 @@ def _render_auto(self, limit=None):
             rows.append((e, 0 if k else g['b'] - g['a'], p[_key(e)].get('auto')))
     used = sum(r[1] for r in rows)
     out = ['%d clips%s, %.0f s%s' % (len(clips), ' with %d events' % len(rows) if len(rows) > len(clips) else '', used, (' of %.0f s' % limit) if limit else ''),
-           '%-8s %7s  %-10s %-6s %-18s %s' % ('Time', 'Length', 'Type', 'Score', 'Camera', 'Event   (point at the list for what the columns mean)')]
+           '%-8s %7s  %-12s %-18s %s' % ('Time', 'Length', 'What', 'Camera', 'Event')]
     self.r_lines = {}
     green = next((e['t'] for e in self.events if e['kind'] == 'start'), 0.0)
     for e, ln, score in rows:
@@ -4872,10 +5200,9 @@ def _render_auto(self, limit=None):
         cam = CAM_ICON[e.get('part_cam') or c['camera']].split('  ')[1] + (' *' if mine else '')
         if c and c['shots']:
             cam = ('own list (%d)' if self.own_shots(e) else 'list (%d)') % len(c['shots'])
-        out.append('%-8s %s  %-10s %-6s %-18s %s' % (raceread.clock(e['at'] - green) if 'at' in e else e['clock'], '%5.1f s' % ln if ln else ' merged', e['kind'],
-                   'always' if e['kind'] == 'first lap' else ('' if score is None else '%g' % score),
+        out.append('%-8s %s  %-12s %-18s %s' % (raceread.clock(e['at'] - green) if 'at' in e else e['clock'], '%5.1f s' % ln if ln else ' merged', self.clip_kind(e),
                    cam,
-                   ('rejoins: ' if e.get('part') == 'out' else '') + self.event_text(e)))
+                   ('rejoins: ' if e.get('part') == 'out' else '') + self.clip_text(e)))
     self.r_out.setPlainText('\n'.join(out))
     self.r_out.setLineWrapMode(QPlainTextEdit.NoWrap)
     self.mark_auto_line(self.loop['e'] if self.loop and self.loop.get('reel') else None)
@@ -4989,13 +5316,16 @@ WHAT = (('video', 'Video (ticked events)', 'The events ticked in the Video colum
         ('event', 'Open event, looped', 'The event that is open in the Events list, again and again.'),
         ('laps', 'Hot laps (ticked)', 'The laps ticked in the Hot laps tab, one after the other, in the order of the list "Will play" there.'),
         ('rf2', 'rF2 only (no cameras)', 'Lets the replay in rF2 run on from where it is. Studio chooses no cameras and no clips.'))
+PLAYS = dict(video='the video', list='the listed events', event='one event', laps='the hot laps', rf2='rF2 only')          # WHAT on its button
 FROM = (('start', 'the start'), ('here', 'the open event'), ('stopped', 'where it stopped'))
 VIDEO_TABS = ('Auto highlights', 'Scripted highlights', 'Overlay', 'Telemetry', 'Record')      # on these, Play means the video
-GO_STYLE = {False: 'QPushButton { font-weight:bold; padding:7px 22px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#6b7280; }',
+# The main button is the one that makes the video: on 30 Dec 2026 Play was pressed for Play and record, and ten minutes were lost. So Play is filled only
+# where nothing can be recorded; False: it can be pressed, 'quiet': beside Play and record, True: it is Stop now
+GO_STYLE = {'quiet': 'QPushButton { padding:7px 14px; border:1px solid #2ed573; color:#7be3a6; } QPushButton:disabled { border-color:#3b414c; color:#9aa3b2; }', False: 'QPushButton { font-weight:bold; padding:7px 22px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#9aa3b2; }',
             True: 'QPushButton { font-weight:bold; padding:7px 22px; background:#ff6b6b; color:#10141a; }'}
 NOW_STYLE = {'play': 'color:#f6c343; font-weight:600;', 'no': 'color:#ffa94d;', 'hint': 'color:#9aa3b2;', 'good': 'color:#4bd07a; font-weight:600;'}
-REC_STYLE = ('QPushButton{background:#5c1f26; color:#ffd9dc; font-weight:600; padding:6px 12px; border-radius:5px;}'
-             'QPushButton:hover{background:#7a2932;} QPushButton:disabled{background:#2a2d35; color:#6b7280;}')
+REC_STYLE = ('QPushButton{background:#c0303c; color:#ffffff; font-weight:bold; padding:7px 22px; border-radius:6px;}'
+             'QPushButton:hover{background:#d63d4a;} QPushButton:disabled{background:#2a2d35; color:#9aa3b2;}')
 
 
 def _name(e, n=48):
@@ -5021,9 +5351,9 @@ def _build_transport(self, bar):
     self.note, self._video, self._go, self.reel = ('', 0.0), None, None, None
     self.video_clips = []
     self.note_kind, self.loop_hold, self.rf2_fails = 'no', 0.0, 0
+    self.stop_till = 0.0                       # a key was pressed that would end a recording: until then the second press does it
     self.go_btn = QPushButton('\u25b6 Play')
-    self.go_btn.setMinimumWidth(240)
-    self.go_btn.setToolTip('Plays in rF2 what is chosen under "Play what \u25be" beside it. While it plays, this button stops it and pauses rF2.\n'
+    self.go_btn.setToolTip('Plays in rF2 what the button "Plays: ..." beside it says, and records nothing. While it plays, this button stops it and pauses rF2.\n'
                            'To keep the video, press "Play and record" beside it.\n'
                            'Keys: Space = play or stop, Esc = stop.')
     self.go_btn.clicked.connect(lambda *_: self.transport_go())
@@ -5040,17 +5370,20 @@ def _build_transport(self, bar):
         self.what_box.setItemData(self.what_box.count() - 1, tip, Qt.ToolTipRole)
     for k, text in FROM:
         self.from_box.addItem(text, k)
-    self.what_box.setToolTip('What the play button plays. It follows what you do: Auto highlights and Scripted highlights choose\n'
+    self.what_box.setToolTip('What the play button plays. It follows what you do: Studio picks and Script choose\n'
                              'the video, opening or playing an event chooses that event, the Hot laps page chooses the hot laps.\n'
                              'Overlay, Telemetry and Record go by the video chosen at the top; without that choice ticked laps stay chosen there.')
     self.from_box.setToolTip('Where it starts: at the start, at the event that is open (or the line you clicked\n'
-                             'in Auto highlights), or where the last video was stopped.')
+                             'in Studio picks), or where the last video was stopped.')
     self.now_lbl = QLabel('')
     self.now_lbl.setTextFormat(Qt.PlainText)
     self.now_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)      # a long text is cut off, it does not widen the window
     self.now_lbl.setMinimumWidth(80)
-    bar.addWidget(self.go_btn)
+    self.rec_btn.setMinimumWidth(210)
+    for b, style in ((self.hot_tab.rec_btn, REC_STYLE), (self.hot_tab.go_btn, GO_STYLE['quiet'])):        # the same pair, under the list of the laps
+        b.setStyleSheet(style.replace('22px', '12px'))
     bar.addWidget(self.rec_btn)
+    bar.addWidget(self.go_btn)
     # what to play and from where: seldom changed by hand, as it follows the page and the job. Beside the switches there is no room for it in the bar
     self.what_pop = QFrame(self, Qt.Popup)
     self.what_pop.setObjectName('what')
@@ -5059,9 +5392,9 @@ def _build_transport(self, bar):
     for r, (a, b) in enumerate(((QLabel('Play:'), self.what_box), (self.from_lbl, self.from_box))):
         g.addWidget(a, r, 0)
         g.addWidget(b, r, 1)
-    self.what_btn = QPushButton('Play what \u25be')
+    self.what_btn = QPushButton('Plays: the video \u25be')
     self.what_btn.setToolTip('Another thing to play, or another place to start')
-    self.what_btn.setFocusPolicy(Qt.NoFocus)
+    self.what_btn.setFocusPolicy(Qt.TabFocus)
     self.what_btn.clicked.connect(lambda *_: (self.what_pop.adjustSize(), self.what_pop.move(self.what_btn.mapToGlobal(QPoint(0, -self.what_pop.height()))), self.what_pop.show()))
     bar.addWidget(self.what_btn)
     # which overlay, and where: beside the play buttons, as it decides what is recorded with them
@@ -5317,6 +5650,9 @@ def _show_transport(self, *_):
         self.shown.follow('laps' if self.what_box.currentData() == 'laps' else 'race',
                           None if not self.busy() else 'laps' if R and R.get('mode') == 'laps' or L and L.get('lap') else 'race')
     t, now = self.transport(), self.playing()
+    # the race director plays nothing with this bar. It is there as soon as something plays, is recorded or has to be told: Stop is in it
+    self.play_bar.setVisible(not self.director or self.busy() or self.rec.held() or self.rec.on or self.helper.pending
+                             or time.monotonic() < self.note[1] and self.tabs.currentWidget() is not self.inc_tab)
     if self.hot_tab.isVisible():
         self.hot_tab.show_play()             # its own two buttons, under the list of what will play
     if now and self.rec.reel is not None:
@@ -5331,22 +5667,36 @@ def _show_transport(self, *_):
     if self.tab_late and not hold and not self.busy():
         self.tab_late = False
         return self.tab_shown(self.tabs.currentIndex())
-    state = (t['text'], not t['why'], t['stop'], now, kind, listing, hold)
+    text, what = t['text'], self.what_box.currentData()
+    if self.tabs.currentWidget() is self.rec_tab:            # the page to record on: what this one does not do is in its name
+        text = text.replace('Play video', 'Preview only').replace('Play hot laps', 'Preview only')
+    if not now and not listing and kind == 'hint':
+        now = 'To record, choose the video under "Plays".'
+    if self.rec.reel is not None and time.monotonic() < self.stop_till:
+        now, kind = 'Press it once more to stop the RECORDING', 'no'
+    at = self.from_box.currentText() if listing and self.from_box.currentData() != 'start' else ''
+    plays = 'Plays: %s%s \u25be' % (PLAYS[what], ', from ' + at if at else '')
+    look = True if t['stop'] else 'quiet' if listing else False
+    own = self.tabs.currentWidget() is self.hot_tab and not t['stop'] and not hold        # that page has the two buttons under its list: not a second pair here
+    state = (text, not t['why'], look, now, kind, listing, hold, plays, own)
     if state == self._go:
         return
     self._go = state
-    self.go_btn.setText(t['text'])
+    self.go_btn.setText(text)
     self.go_btn.setEnabled(not t['why'])
-    if self.go_btn.property('stop') != t['stop']:
-        self.go_btn.setProperty('stop', t['stop'])
-        self.go_btn.setStyleSheet(GO_STYLE[t['stop']])
+    self.what_btn.setText(plays)
+    if self.go_btn.property('look') != look:
+        self.go_btn.setProperty('look', look)
+        self.go_btn.setStyleSheet(GO_STYLE[look])
     self.now_lbl.setText(now)
     self.now_lbl.setToolTip(now + ('\n\nA jump right after loading can crash rF2, so Studio waits 30 seconds.' if t['why'] and t.get('kind') == 'wait' else ''))
     self.now_lbl.setStyleSheet(NOW_STYLE[kind])
     for x in (self.from_lbl, self.from_box):
         x.setVisible(listing)
-    self.rec_btn.setVisible(listing and not t['stop'])
-    self.rec_btn.setEnabled(not t['why'] and not hold)
+    self.rec_btn.setVisible(not t['stop'] and not own)
+    self.go_btn.setVisible(not own)
+    self.what_btn.setVisible(not own)
+    self.rec_btn.setEnabled(listing and not t['why'] and not hold)
 
 
 def _why_not(self, t):
@@ -5393,12 +5743,16 @@ def _typing(self):
 
 def _key_go(self):
     """Space. With the keyboard on a tick box, a button, a drop-down or a list of another kind it
-    keeps its usual meaning there (tick, press, open): it plays only from the events list or from nothing.
+    keeps its usual meaning there (tick, press, open), and in the list of events it ticks the line, as in the list of hot laps; Enter plays it.
+    While something plays it is Stop there too: a tick then would change the cards of a video that is recorded.
     The shortcut is off while the key is sent on: Qt would give the same key to it again, without end."""
     if self.typing():
         return
     x = QApplication.focusWidget()
-    if x is not None and x is not self.go_btn and x is not self.table and isinstance(x, (QAbstractButton, QComboBox, QSlider, QAbstractItemView)):
+    here = self.tabs.currentWidget() is self.inc_tab and not isinstance(x, (QAbstractButton, QComboBox))
+    if here and not self.busy():
+        return self.inc_tab.toggle()         # the picture of this page: the video had begun to play in rF2
+    if not here and x is not None and x is not self.go_btn and x is not self.table and isinstance(x, (QAbstractButton, QComboBox, QSlider, QAbstractItemView)):
         self.keys[0].setEnabled(False)       # the key itself, to that box: the shortcut had taken it
         try:
             for kind in (QEvent.KeyPress, QEvent.KeyRelease):
@@ -5406,7 +5760,21 @@ def _key_go(self):
         finally:
             self.keys[0].setEnabled(True)
         return
-    self.transport_go()
+    e = self.event_now() if x is self.table else None
+    if e is not None and not self.busy() and not self.rec.held() and not self.helper.pending:       # as in the list of hot laps. While something plays it is Stop
+        return self.pick_event(e, _key(e) not in self.picks())
+    if self.sure_to_stop():
+        self.transport_go()
+
+
+def _sure_to_stop(self):
+    """A key that would end a recording: only when it is pressed twice within 2 s. One touch of Space cost the rest of the file. The button Stop asks nothing."""
+    if self.rec.reel is None or not (self.rec.on or self.loop_hold == float('inf')) or time.monotonic() < self.stop_till:
+        self.stop_till = 0.0
+        return True
+    self.stop_till = time.monotonic() + 2
+    self.show_transport()
+    return False
 
 
 def _key_stop(self):
@@ -5421,7 +5789,7 @@ def _key_stop(self):
                 QApplication.sendEvent(x, QKeyEvent(kind, Qt.Key_Escape, Qt.NoModifier))
         finally:
             self.keys[1].setEnabled(True)
-    elif not self.typing() and (self.busy() or self.what_box.currentData() == 'rf2' or self.inc_tab.watching()):
+    elif not self.typing() and (self.busy() or self.what_box.currentData() == 'rf2' or self.inc_tab.watching()) and self.sure_to_stop():
         self.stop_loop()
         self.inc_tab.draw()
 
@@ -5429,10 +5797,10 @@ def _key_stop(self):
 Main.build_transport, Main.pick_what, Main.pick_from, Main.from_changed, Main.set_here, Main.set_stopped = _build_transport, _pick_what, _pick_from, _from_changed, _set_here, _set_stopped
 Main.what_changed, Main.set_lap_stopped, Main.can_go_on = _what_changed, _set_lap_stopped, _can_go_on
 Main.why_not, Main.show_rf2 = _why_not, _show_rf2
-Main.tab_late, Main.map_asked = False, False         # see _tab_shown, _ask_map_check
+Main.tab_late = False                    # see _tab_shown
 Main.forget_place, Main.tab_shown, Main.video_stale, Main.video_info, Main.busy, Main.rf2_why = _forget_place, _tab_shown, _video_stale, _video_info, _busy, _rf2_why
 Main.transport, Main.playing, Main.show_transport, Main.tell, Main.transport_go, Main.play_video = _transport, _playing, _show_transport, _tell, _transport_go, _play_video
-Main.typing, Main.key_go, Main.key_stop = _typing, _key_go, _key_stop
+Main.typing, Main.key_go, Main.key_stop, Main.sure_to_stop = _typing, _key_go, _key_stop, _sure_to_stop
 Main.mark_auto_line = _mark_auto_line
 Main.rules, Main.make_first_lap, Main.first_lap_shots = _rules, _make_first_lap, _first_lap_shots
 Main.build_rules_tab, Main.fill_rule_cars, Main.save_rules, Main.auto_pick = _build_rules_tab, _fill_rule_cars, _save_rules, _auto_pick
@@ -5441,23 +5809,27 @@ Main.build_rules_tab, Main.fill_rule_cars, Main.save_rules, Main.auto_pick = _bu
 
 
 def _ask_map_check(self):
-    """A track whose map and corners you have not checked: show the Corners tab and ask (user 2026-12-18)."""
+    """A track whose map and corners you have not checked: ask (user 2026-12-18). On the Corners page the question is open; over the other pages
+    of a race video a line says so (_show_map_bar). Until 1 Jan 2027 Studio went to that page by itself: a first video began with homework."""
     track = self.race['track']
     if (load_settings().get('map_checked') or {}).get(track) or not self.tmap:
         self.map_check.hide()
         return
     n = len(getattr(self, 'corners', []) or [])
     self.map_check_text.setText(
-        '<b>Please check the map of %s before you go on</b> (Studio uses it for corner names, passes on the inside or outside, braking zones):<br>'
+        '<b>Please check the map of %s</b> (Studio uses it for corner names, passes on the inside or outside, braking zones):<br>'
         '1. Is the map the right way round? Rotate it and use Mirror until it looks like the real track.<br>'
         '2. %s<br>'
         '3. Then press the button: Studio does not ask again for this track.' % (
             track, ('The corner names come from CrewChief. ' if getattr(self, 'corners_from', '') else '') + 'Each yellow dot is the apex of a corner: drag it to the right place, click the track to add a missing one, right-click a dot to rename or remove it.' if n else
             'There are no corners yet: click the track at each apex to add it (number and name), press From CrewChief if you have that program, or press Copy AI prompt and paste the answer on the right.'))
     self.map_check.show()
-    self.map_asked = self.helper.job != 'laps'         # hot laps need no names and no comments: asked when the video becomes one of the race (set_job)
-    if self.map_asked:
-        self.tabs.setCurrentWidget(self.corners_page)
+
+
+def _show_map_bar(self, f):
+    """At each tick of the helper. Hot laps and the race director need no names. f: its facts."""
+    self.map_bar.setVisible(bool(f.race and f.map_ask and f.job != 'laps' and not f.director and not f.playing and 'map' not in f.skipped
+                                 and f.front not in ('Corners', 'Replays')))
 
 
 def _map_checked(self):
@@ -5471,7 +5843,7 @@ def _map_checked(self):
         stepbar.go_step(self, 2)
 
 
-Main.ask_map_check, Main.map_checked = _ask_map_check, _map_checked
+Main.ask_map_check, Main.map_checked, Main.show_map_bar = _ask_map_check, _map_checked, _show_map_bar
 
 # ------------------------------------------------------------- event rules (user 2026-12-18)
 # A Python program that decides what is an event (core/eventrules.py runs it, in the thread of Loader). The box on the
@@ -5623,6 +5995,7 @@ def main():
         pass
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'skr.ico')))
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)        # also on a PC in the light mode of Windows: what Qt draws itself goes by it
     app.setStyle(tips.Quick(app.style().objectName()))
     app.setStyleSheet(STYLE)
     w = Main()

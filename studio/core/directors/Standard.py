@@ -1,9 +1,24 @@
 """Standard: by event weight.
 
-The first lap and the finish (the winner of every class at the line) go in
-first. Then the events with the highest weight in the
+The first lap and the finish (the winner at the line) go in first. Winners of
+the other classes follow as long as the finish stays within FINISH of the
+length, the largest class first: with six classes in a short race they had
+taken half of the video. Then the events with the highest weight in the
 filming style, earliest first, until the reel is full. Cameras are shared out
 by the style's camera mix, or are the ones set per kind of event."""
+
+FINISH = .2          # of the length: the most that the winners at the line may take together. The winner of the race always goes in
+
+
+def winners(r, limit):
+    """The winner of the race, and those of the other classes that there is room for."""
+    cuts = r.finishes()
+    size = lambda c: sum(r.group(x) == r.group(c['film']) for x in r.cars)
+    out = cuts[:1]
+    for c in sorted(cuts[1:], key=lambda c: -size(c)):
+        if r.seconds(out + [c]) <= FINISH * limit:
+            out.append(c)
+    return sorted(out, key=lambda c: c['at'])
 
 
 def direct(r):
@@ -15,7 +30,7 @@ def direct(r):
         chosen.append((r.first_lap, opening, None))
         used = opening[1] - opening[0]
 
-    finish = r.finishes()
+    finish = winners(r, limit)
     end = [(c['at'] - c['before'], c['at'] + c['after']) for c in finish]
     used += r.seconds(finish)
 

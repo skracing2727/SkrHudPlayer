@@ -40,10 +40,10 @@ import pitstops
 import radar
 import raceread
 
-NAMES = dict(contact='Contact', possible='Possible contact', lapping='Lapping', weave='Weaving')
+NAMES = dict(contact='Contact', possible='Possible contact', lapping='Lapping', weave='Changes of direction', offline='Off the racing line')
 GUESS = 'no record for them'                  # in the text of a contact of which rF2 recorded one car only (raceread took the nearest other one)
 NAMES.update({'pass': 'Overtake', 'side by side': 'Side by side'})
-SHIPPED = next(p for p in (os.path.join(getattr(sys, '_MEIPASS', None) or '', 'stewardrules'), os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stewardrules')) if os.path.isdir(p))
+SHIPPED = next(p for p in (os.path.join(getattr(sys, '_MEIPASS', None) or os.path.dirname(os.path.abspath(__file__)), 'stewardrules'), os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stewardrules')) if os.path.isdir(p))
 STEP = .02            # s between two readings of a Scene: rF2 writes the car of this PC every 0.01 s, the others every 0.01 to 0.07 s
 SCAN = .2             # s between two looks when the whole race is searched
 HOLE = .4             # s without a record of a car: nothing is drawn or said across it. The usual pause of a remote car is 0.07 s, in a race of 24 cars over 12 hours 0.26 s
@@ -52,6 +52,10 @@ FAR = 25.0            # m from the middle of the road: a car this far away has n
 ACROSS, STANDS = 45.0, 5.0      # degrees away from the road, m/s: a car like this just before a contact had no turn-in and could not give room
 SLIDES = 15.0         # degrees between where a car points and where it goes: the same. MEASURED 31 Dec 2026, ten races: 95 % of cars that race are below 3.4
 CHAIN = 3.0           # s: a car that another one hit so shortly before was not in control either
+CELL = 10.0            # m of the lap for each number of a usual line and of the racing line
+ALONE = 40.0           # m to the next car in front and behind: who has that much room drives the line they want
+LIFT = .4              # s with the foot off the throttle
+FEW = 12               # readings a piece of the racing line needs, about one for each time a car goes by
 JUMP = 150.0          # m/s from one record to the next: rF2 put the car somewhere else, it did not drive there (moments.TOW has the same number)
 
 
@@ -119,6 +123,22 @@ class Line:
             u = self.seg / self.size[:, None]
             self.edge = np.array([(self.road[:, k] - self.p[:, 0]) * u[:, 1] - (self.road[:, k + 1] - self.p[:, 1]) * u[:, 0] for k in (1, 3)])   # off of the left and right edge
         self.bends = bends.bends(tmap)       # [from, to, degrees]: below 0 = to the right, see bend()
+        self.flat = None                     # where everybody is flat out: True for each CELL m, see Field.flat_out
+        self.guide = None                    # the racing line: metres to the right of the middle, one for every CELL m of the lap, see Field.racing_line
+
+    def beside(self, s, off):
+        """Metres to the right of the racing line, below 0 = to the left. Only with a guide."""
+        n = len(self.guide)
+        at = np.asarray(s, float) / self.length * n
+        return off - np.interp(at - .5, np.arange(-1, n + 1), np.r_[self.guide[-1], self.guide, self.guide[0]])
+
+    def guide_way(self):
+        """The racing line as places, (n, 2), for the picture."""
+        s, d = (np.arange(len(self.guide)) + .5) * self.length / len(self.guide), np.r_[self.d, self.d[0] + self.length]
+        q = np.where(s < self.d[0], s + self.length, s)
+        i = np.clip(np.searchsorted(d, q, 'right') - 1, 0, len(self.d) - 1)
+        u = self.seg[i] / self.size[i, None]
+        return self.p[i] + self.seg[i] * ((q - self.d[i]) / np.maximum(self.step[i], 1e-6))[:, None] + np.stack([u[:, 1], -u[:, 0]], 1) * self.guide[:, None]
 
     def put(self, x, z):
         """(s, off) of places: arrays of x and z. Beside a bend the nearest piece of the line counts."""
@@ -169,9 +189,12 @@ class Line:
         return abs(math.degrees(math.remainder(d, 2 * math.pi)))
 
 
-def line(race):
+def line(race, guide=None):
     m = race.get('tmap')
-    return Line(m) if m and bends.shape(m) else None
+    ln = Line(m) if m and bends.shape(m) else None
+    if ln:
+        ln.guide = guide
+    return ln
 
 
 # ------------------------------------------------------------------ the readings
@@ -211,6 +234,8 @@ class Scene:
             if line_:
                 d['s'], d['off'] = line_.put(d['x'], d['z'])
                 d['way'] = _on(d['s'], line_.length)
+                if line_.guide is not None:
+                    d['beside'] = line_.beside(d['s'], d['off'])
             self.cars[c] = d
 
     def at(self, t):
@@ -219,9 +244,23 @@ class Scene:
 
     def corners(self, c, i):
         """The four corners of the car's box at moment i: front right, front left, rear left, rear right, as (x, z)."""
-        d, (w, l) = self.cars[c], self.size[c]
-        ux, uz = math.sin(d['yaw'][i]), math.cos(d['yaw'][i])
-        return [(d['x'][i] + ux * l * a + uz * w * b, d['z'][i] + uz * l * a - ux * w * b) for a, b in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
+        d = self.cars[c]
+        return self.box(c, d['x'][i], d['z'][i], d['yaw'][i])
+
+    def box(self, c, x, z, yaw):
+        """The same for a car that stands there."""
+        (w, l), ux, uz = self.size[c], math.sin(yaw), math.cos(yaw)
+        return [(x + ux * l * a + uz * w * b, z + uz * l * a - ux * w * b) for a, b in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
+
+    def place(self, c, t):
+        """(x, z, yaw) at any moment, for the pictures only: between two readings in proportion, so that a car does not hop from one to the next (1.2 m at
+        220 km/h). Where one of the two is missing: the nearest reading, as everywhere else."""
+        d, n = self.cars[c], min(max((t - self.t[0]) / STEP, 0), len(self.t) - 1)
+        i = min(int(n), len(self.t) - 2)
+        f, a, b = n - i, *((float(d['x'][k]), float(d['z'][k]), float(d['yaw'][k])) for k in (i, i + 1))
+        if math.isfinite(a[0]) and math.isfinite(b[0]):
+            return tuple(u + (v - u) * f for u, v in zip(a, b))
+        return b if f > .5 else a
 
     def gap(self, a, b):
         """Metres between the boxes of two cars at every moment; below 0 = they overlap by that much. By the separating axes: beside a corner it reads a little too small."""
@@ -433,12 +472,14 @@ def measure(race, sc, kind, a, b, t, events=(), **more):
       touched             a pass: s since the last recorded contact of these two, within 10 s; touched_guess: rF2 recorded only one of them
       off                 {car: (from, to, metres)} all 4 wheels past the edge meanwhile
       push, how, records  a contact: what rF2 recorded of the push on each car, see pushes(). askew: degrees by which the two miss being opposite
+      metres, secs        off the racing line: how far at most, + = to its right, and for how long; behind, ahead, towards, left: see off_line
+      lift                off the racing line on a straight: when the car behind took its foot off the throttle, see lifted
       state               a contact: [(car, a few words, a sentence)]: what was special about one of the two just before: it slid, stood ...
       jolt                {car: (m/s2, degrees/s)} round t: how suddenly its speed and its turning changed. Only used to find contacts that rF2 did not record"""
     S = settings()
     p = dict(kind=kind, t=t, a=a, b=b, attacker=None, defender=None, hitter=None, closing=None, gap=None, gap_t=None, where=None, bend=None, side=None, turn_t=None,
              overlap=None, best=None, along=None, clear=None, shift={}, room={}, width={}, off={}, trouble=None, wild=None, lead=None, share=None, tail=False, pit=False, skip=None, back=None, touched=None,
-             push={}, how=None, records=0, askew=None, state=[], room_t={}, touched_guess=False, jolt={}, unsure=[])
+             lift=None, push={}, how=None, records=0, askew=None, state=[], room_t={}, touched_guess=False, jolt={}, unsure=[])
     p.update(more)
     i = sc.at(t)
     name = lambda c: drivers.at(race, c, t)
@@ -491,8 +532,8 @@ def measure(race, sc, kind, a, b, t, events=(), **more):
     was = _val(ahead, sc.at(t - 1.5))
     if kind in ('pass', 'lapping'):
         p['attacker'], p['defender'] = a, b
-    elif kind == 'weave':
-        p['attacker'], p['defender'] = b, a                    # a weaves, b wants to get by
+    elif kind in ('weave', 'offline'):
+        p['attacker'], p['defender'] = b, a                    # a weaves or is off the line, b is behind it
     elif was is not None:
         p['attacker'], p['defender'] = (b, a) if was > 0 else (a, b)
     att, dfn = p['attacker'], p['defender']
@@ -548,6 +589,8 @@ def measure(race, sc, kind, a, b, t, events=(), **more):
     if s is not None:
         b_ = sc.line.bend(s)
         p['where'] = 'bend' if b_ else 'braking' if (_val(D['brake'], i) or 0) > 10 and sc.line.bend(s, 150) else 'straight'
+    if kind == 'offline' and p['where'] == 'straight':
+        p['lift'] = lifted(sc, att, more['left'], more['until'] + .5)
     turn = turn_in(sc, dfn, i)
     if turn:
         k, b_ = turn
@@ -558,7 +601,7 @@ def measure(race, sc, kind, a, b, t, events=(), **more):
         p['best'] = max(0.0, float(np.nanmax(w))) if np.isfinite(w).any() else None
     elif b_:
         p['bend'] = b_[2]
-        if p['where'] == 'bend' and not p['trouble'] and kind != 'weave':
+        if p['where'] == 'bend' and not p['trouble'] and kind not in ('weave', 'offline'):
             p['unsure'].append('when %s turned in cannot be read' % name(dfn))
     for f, to, c, _, m in race.get('off') or ():
         if c in two and f < max(p['clear'] or t, t) + 1 and to > min(p['along'] or t, t) - .5:
@@ -611,7 +654,7 @@ class Field:
         self.ids = [c for c in raw['track'] if c in race['roster'] and not race['roster'][c].get('safetyCar') and len(raw['track'][c]) > 50]
         self.t = np.arange(start, race['length'], SCAN)
         n, m = len(self.ids), len(self.t)
-        self.x, self.z, self.v, self.brake, self.s, self.off = (np.full((n, m), np.nan, np.float32) for _ in range(6))
+        self.x, self.z, self.v, self.brake, self.gas, self.s, self.off = (np.full((n, m), np.nan, np.float32) for _ in range(7))
         _, ends = raceread.finish(race)
         gone = {}
         for e in events:
@@ -626,7 +669,7 @@ class Field:
                 ok &= ~((self.t >= a) & (self.t <= b))
             of = lambda v: np.where(ok, np.interp(self.t, t[:h], np.asarray(v[:h], float)), np.nan)
             x, z = of(tr.col(1)), of(tr.col(2))
-            self.x[k], self.z[k], self.v[k], self.brake[k] = x, z, of(dr.col(0)) / 3.6, of(dr.col(3))
+            self.x[k], self.z[k], self.v[k], self.brake[k], self.gas[k] = x, z, of(dr.col(0)) / 3.6, of(dr.col(3)), of(dr.col(2))
             if ln:
                 self.s[k], self.off[k] = ln.put(x, z)
             if progress:
@@ -638,6 +681,57 @@ class Field:
         for a, b, c in shaken:
             if c in self.ids:
                 self.calm[self.ids.index(c)] &= (self.t < a - 1) | (self.t > b + 10)
+        self._near = None
+
+    def near(self):
+        """(back, who, front): for each car and moment the metres to the next car behind it on the lap, its number, and the metres to the next one in front. inf = none."""
+        if self._near is None:
+            n, L = len(self.ids), self.line.length
+            back, who, front = np.full(self.s.shape, np.inf, np.float32), np.full(self.s.shape, -1, np.int16), np.full(self.s.shape, np.inf, np.float32)
+            for a in range(n):
+                for b in range(n):
+                    if a != b:
+                        d = (self.s[a] - self.s[b]) % L
+                        ok = np.isfinite(d)
+                        k = ok & (d < back[a])
+                        back[a][k], who[a][k] = d[k], b
+                        k = ok & (L - d < front[a])
+                        front[a][k] = (L - d)[k]
+            self._near = back, who, front
+        return self._near
+
+    def racing_line(self):
+        """The line that the cars of this race drive when they have room: for every CELL m the middle value of all cars, metres to the right of the middle of the road.
+        Only readings with ALONE m of room in front and behind, not in the first minute, not after a spin or a hit. None: too few to tell.
+        MEASURED 1 Jan 2027, six races: half of all readings with that room are within 0.3 to 0.7 m of it, 90 % within 1.3 to 2.4 m."""
+        out = self._alone(self.off, np.median)
+        if out is None:
+            return None
+        n, ok = len(out), np.isfinite(out)
+        if ok.mean() < .9:
+            return None
+        k = np.arange(n)
+        out = np.interp(k, k[ok], out[ok], period=n)
+        return (np.roll(out, 1) + 2 * out + np.roll(out, -1)) / 4
+
+    def flat_out(self):
+        """For every CELL m: do nine of ten cars with room keep the throttle down there and on the next 50 m? None: too few to tell."""
+        v = self._alone(self.gas, lambda x: np.percentile(x, 10))
+        if v is None:
+            return None
+        with np.errstate(invalid='ignore'):
+            return np.all([np.roll(v, -k) >= 90 for k in range(6)], 0)
+
+    def _alone(self, v, what):
+        """what(readings) of v for every CELL m, of all cars that had room there; nan where there are less than FEW."""
+        if not self.line or not len(self.ids):
+            return None
+        back, _, front = self.near()
+        n = max(1, int(self.line.length // CELL))
+        good = np.isfinite(self.s) & np.isfinite(v) & (self.v > 15) & self.calm & (back > ALONE) & (front > ALONE) & (self.t > self.t[0] + 60)
+        cell, v = (self.s[good] / self.line.length * n).astype(int) % n, v[good]
+        o = np.argsort(cell, kind='stable')
+        return np.array([what(x) if len(x) >= FEW else np.nan for x in np.split(v[o], np.searchsorted(cell[o], np.arange(1, n)))])
 
     def _usual(self):
         """The middle value of each car's distance from the middle of the road, for every 10 m of the lap; where it has fewer than 4 readings that of all cars."""
@@ -703,16 +797,11 @@ def weaving(F):
     S, out = settings(), []
     if not F.line or not len(F.ids):
         return out
-    n, L = len(F.ids), F.line.length
+    n = len(F.ids)
     free = np.stack([F.straight(F.s[k]) for k in range(n)]) & (F.v > S['WEAVE_KMH'] / 3.6) & F.calm
     alone, late = [], []                                       # (how often, s) of each car
     for a in range(n):
-        back, who = np.full(len(F.t), np.inf, np.float32), np.full(len(F.t), -1, np.int16)
-        for b in range(n):
-            if a != b:
-                d = (F.s[a] - F.s[b]) % L                      # metres b is behind a
-                near = np.isfinite(d) & (d < back)
-                back[near], who[near] = d[near], b
+        back, who = F.near()[0][a], F.near()[1][a]             # metres to the next car behind a, and its number
         num = secs = 0
         for i, j in _runs(free[a] & (back > 100)):
             if (j - i) * SCAN >= 1:
@@ -730,6 +819,48 @@ def weaving(F):
         num, secs = alone[a] if own else all_
         out.append(dict(w, alone=num / secs * 3600 if secs >= 180 else None, alone_all=not own, alone_n=num, alone_secs=secs))
     return out
+
+
+def off_line(race, F, limit):
+    """[dict(a, b, t, start, end, metres, behind, ahead, towards, left, until, secs)]: a car is `limit` m or more beside the racing line for LINE_SECS, with another one at most LINE_BEHIND m
+    behind it. t: when it was furthest off. metres: + = to the right of the line. towards: it left the line to the side on which the other was then. ahead: metres to the
+    next car in front, None = more than LINE_BEHIND: who tries to go by that one leaves the line as well.
+    Not on the first lap, where nobody has room to drive the line. With nobody near it is no finding: that is a mistake, or a driver's own way."""
+    S, out = settings(), []
+    if not F.line or F.line.guide is None:
+        return out
+    back, who, front = F.near()
+    for a in range(len(F.ids)):
+        r = F.line.beside(F.s[a], F.off[a])
+        with np.errstate(invalid='ignore'):
+            ok = (abs(r) >= limit) & (back[a] <= S['LINE_BEHIND']) & (back[a] > moments.CLEAR) & (F.v[a] > 15) & F.calm[a]
+        for i, j in _runs(ok):
+            k = i + int(abs(r[i:j + 1]).argmax())
+            side = np.sign(r[k])
+            if (j - i + 1) * SCAN < S['LINE_SECS'] or (np.sign(r[i:j + 1]) != side).any() or raceread.lap_at(race, F.ids[a], float(F.t[k])) == 1:
+                continue
+            b = int(np.bincount(who[a, i:j + 1]).argmax())
+            n = i
+            while n > max(0, i - 15) and side * r[n] > 1:              # where it left the line: at most 3 s before
+                n -= 1
+            x = float(F.off[b, n] - F.off[a, n])
+            out.append(dict(a=F.ids[a], b=F.ids[b], t=float(F.t[k]), start=float(F.t[i]), end=float(F.t[j]), metres=float(r[k]), behind=float(back[a, i:j + 1].min()),
+                            ahead=float(front[a, k]) if front[a, k] <= S['LINE_BEHIND'] else None, towards=bool(math.isfinite(x) and abs(x) > .7 and np.sign(x) == side), left=float(F.t[n]), until=float(F.t[j]), secs=(j - i + 1) * SCAN))
+    return out
+
+
+def lifted(sc, c, t0, t1):
+    """(moment, % before, % after) when car c takes its foot off the throttle between t0 and t1: from 80 % or more to less than half within 0.5 s, for LIFT s or
+    longer (a change of gear is a dip of 0.1 to 0.2 s), at a place where drivers with room stay flat out: else it is only the next bend. None = it does not."""
+    v, i, j, flat = sc.cars[c]['throttle'], sc.at(t0), sc.at(t1), sc.line.flat
+    if flat is None:
+        return None
+    w, long = round(.5 / STEP), round(LIFT / STEP)
+    for n in range(i, j + 1):
+        s = sc.cars[c]['s'][n]
+        if (v[n:n + long] < 50).all() and math.isfinite(s) and flat[int(s / sc.line.length * len(flat)) % len(flat)] and np.isfinite(v[max(0, n - w):n + 1]).all() and v[max(0, n - w):n].max(initial=0) >= 80:
+            return float(sc.t[n]), float(v[max(0, n - w):n].max()), float(np.nanmin(v[n:n + w]))
+    return None
 
 
 def brake_moves(F):
@@ -865,9 +996,9 @@ def _join(found):
     return out
 
 
-def find(race, events, full, crn=(), progress=None):
+def find(race, events, full, crn=(), progress=None, off=None):
     """The incidents of a race. events: the list as the Events page has it, without the user's copies. full: fulltrace.load(path). crn: the corners,
-    [(m along the lap, name)]. progress(share, words) may raise an error to stop it."""
+    [(m along the lap, name)]. progress(share, words) may raise an error to stop it. off: metres off the racing line, None = LINE_OFF of the limits file. Gives a Found."""
     say = progress or (lambda share, words: None)
     S, ln = settings(), line(race)
     safe = {c for c, r in race['roster'].items() if r.get('safetyCar')}
@@ -892,6 +1023,9 @@ def find(race, events, full, crn=(), progress=None):
             add('pass', e['car'], e['other'], e['t'] if t is None else t, record=e.get('text'), event_t=e['t'])
         elif e['kind'] == 'side by side':
             add('side by side', e['other'], e['car'], (e['t'] + e.get('end', e['t'])) / 2, e['t'], e.get('end', e['t']), record=e.get('text'))
+    say(.42, 'Looking for the racing line')
+    if ln:
+        ln.guide, ln.flat = F.racing_line(), F.flat_out()
     say(.45, 'Looking for weaving')
     for w in weaving(F):
         add('weave', w['a'], w['b'], w['t'], w['start'], w['end'], moves=w['moves'], behind=w['behind'], **{k: w[k] for k in ('alone', 'alone_all', 'alone_n', 'alone_secs')})
@@ -907,12 +1041,27 @@ def find(race, events, full, crn=(), progress=None):
     out, groups = [], sorted(_join(found), key=lambda g: g['a'])
     for n, g in enumerate(groups):
         if not n % 10:
-            say(.75 + .25 * n / len(groups), 'Measuring %d incidents' % len(groups))
+            say(.75 + .2 * n / len(groups), 'Measuring %d incidents' % len(groups))
         out.append(build(race, told, full, ln, g, crn))
-    out.sort(key=lambda i: i['t'])
-    for n, i in enumerate(out):
-        i['id'] = n
-    return out
+
+    def lines(limit, say=lambda share, words: None):
+        """All incidents, with those off the racing line by `limit` m. Each is an incident of its own: another limit then changes nothing else on the page."""
+        got = []
+        for n, w in enumerate(todo := off_line(race, F, limit)):
+            if not n % 10:
+                say(n / len(todo), 'Off the racing line')
+            f = dict(kind='offline', a=w['a'], b=w['b'], t=w['t'], start=w['start'], end=w['end'], more={k: w[k] for k in ('metres', 'secs', 'behind', 'ahead', 'towards', 'left', 'until')})
+            got.append(build(race, told, full, ln, dict(a=w['start'], b=w['end'], cars={w['a'], w['b']}, kinds={'offline'}, found=[f]), crn))
+        return Found(sorted(out + got, key=lambda i: i['t']), lines, ln.guide if ln else None)
+    return lines(S['LINE_OFF'] if off is None else off, lambda share, words: say(.95 + .05 * share, words))
+
+
+class Found(list):
+    """The incidents. lines(limit, say): the same with another number of metres off the racing line, without going through the whole race again."""
+
+    def __init__(self, got, lines, guide=None):
+        super().__init__(got)
+        self.lines, self.guide = lines, guide
 
 
 def together(race, full, e):
@@ -946,9 +1095,9 @@ def build(race, events, full, ln, g, crn=()):
     sc = Scene(race, full, sorted(g['cars']), g['a'] - BACK, g['b'] + S['AFTER'], ln)
     parts = [measure(race, sc, f['kind'], f['a'], f['b'], f['t'], events, **f['more']) for f in sorted(g['found'], key=lambda f: f['t'])]
     s = raceread.lap_dist(race, race.get('tmap'), lead['a'], t) if ln else None
-    i = dict(t=t, a=g['a'], b=g['b'], cars=sorted(g['cars'], key=lambda c: (c not in (lead['a'], lead['b']), c)), kinds=[k for k in NAMES if k in g['kinds']], parts=parts,
+    i = dict(t=t, a=g['a'], b=g['b'], cars=sorted(g['cars'], key=lambda c: (c not in (lead['a'], lead['b']), c != lead['a'], c)), kinds=[k for k in NAMES if k in g['kinds']], parts=parts,
              lap=raceread.lap_at(race, lead['a'], t), s=s, corner=min(crn, key=lambda c: min(abs(c[0] - s), ln.length - abs(c[0] - s)))[1] if crn and s is not None else None,
-             after=aftermath(events, g['cars'], t), first_lap=raceread.lap_at(race, lead['a'], t) == 1)
+             after=aftermath(events, g['cars'], t), first_lap=raceread.lap_at(race, lead['a'], t) == 1, guide=ln.guide if ln else None)
     return note(i)
 
 
@@ -1018,27 +1167,38 @@ def summary(race, i):
                         'With nobody behind, on the straights: %s did the same %s in %.0f minutes, that is about %.0f an hour' % (who, 'once' if p.get('alone_n') == 1 else '%d times' % p.get('alone_n', 0), p.get('alone_secs', 0) / 60, p['alone']))
         elif k == 'weave':
             rows.append('%s moves %.1f m over in front of %s while it brakes' % (name(a), p['braking'], name(b)))
+        elif k == 'offline':
+            rows.append('%s is up to %.1f m to the %s of the racing line for %.1f s, with %s %.0f m behind' % (name(a), abs(p['metres']), 'right' if p['metres'] > 0 else 'left', p['secs'], name(b), p['behind']))
+            rows.append('It left the line at %+.1f s%s' % (p['left'] - i['t'], ', to the side on which %s was' % name(b) if p['towards'] else ''))
+            if p['ahead'] is not None:
+                rows.append('Another car was %.0f m in front of it' % p['ahead'])
+            if p['lift'] and not any(n['words'] == 'Lift behind' for n in i['notes']):
+                rows.append('%s went from %.0f to %.0f %% throttle at %+.1f s' % (name(b), p['lift'][1], p['lift'][2], p['lift'][0] - i['t']))
+            rows.append('(the racing line: where the cars of this race drive when they have room)')
         elif k == 'side by side':
             rows.append('%s and %s run side by side and come out in the same order' % (name(a), name(b)))
         if p['closing'] is not None:
             v = round(p['closing']) + 0
             if k in ('contact', 'possible'):
                 rows.append('Closing speed: %d km/h just before' % v if v >= 0 else 'They were not closing just before: %d km/h apart' % -v)
-            elif k == 'weave':
+            elif k in ('weave', 'offline'):
                 rows.append('The car behind was %s' % ('as fast' if not v else '%d km/h %s' % (abs(v), 'faster' if v > 0 else 'slower')))
             else:
                 rows.append('Closing speed: %d km/h (%s was %s when they were level)' % (v, name(at), 'faster' if v > 0 else 'slower' if v < 0 else 'as fast'))
         if p['where']:
+            side = p['side']
+            if p['where'] == 'straight' and side in ('inside', 'outside') and p['bend']:       # a straight has no outside: it is the next bend's
+                side = '%s, the %s of the next bend' % ('right' if (side == 'inside') == (p['bend'] == 'right') else 'left', side)
             rows.append('Where: %s' % {'straight': 'on a straight', 'braking': 'braking for a bend', 'bend': 'in a %s-hand bend' % p['bend'] if p['bend'] else 'in a bend'}[p['where']]
-                        + (', %s %s %s' % (name(at), 'on the', p['side']) if p['side'] else ''))
-        if p['overlap'] is not None and k != 'weave':
+                        + (', %s %s %s' % (name(at), 'on the', side) if side else ''))
+        if p['overlap'] is not None and k not in ('weave', 'offline'):
             how = lambda x: 'none' if x <= 0 else '%.0f %% of the car' % (100 * x) if x <= 1 else '%s was in front' % name(at)
             if k == 'contact' and p['turn_t'] > p['t']:
                 rows.append('The contact was before %s turned in' % name(df))
             else:
                 rows.append('Overlap when %s turned in (%+.1f s): %s' % (name(df), p['turn_t'] - i['t'], how(p['overlap']))
                             + (', the most shortly before: %s' % how(p['best']) if p['best'] is not None and p['best'] > p['overlap'] + .1 and how(p['best']) != how(p['overlap']) else ''))
-        elif p['turn_t'] is None and k != 'weave' and p['where'] == 'straight':
+        elif p['turn_t'] is None and k not in ('weave', 'offline') and p['where'] == 'straight':
             rows.append('Overlap before turn-in: no bend here')
         if p['trouble'] and k not in ('contact', 'possible'):
             rows.append('About %s: %s' % (name(df), p['trouble']))

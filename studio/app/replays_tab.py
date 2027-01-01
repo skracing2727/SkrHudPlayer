@@ -25,6 +25,7 @@ import racecache
 import recinfo
 import skr2
 import replayfiles as files
+import room
 import split_dialog
 import vcrsplit
 
@@ -84,10 +85,11 @@ class ReplaysTab(QWidget):
         self.rows, self.items, self.turn, self.busy, self.shown_text, self.cache, self.looking = {}, {}, 0, False, '', {}, False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 10, 8, 8)
-        f = QHBoxLayout()
+        f = room.Flow(6)
         self.q = QLineEdit()
         self.q.setPlaceholderText('Find: name, track or mod…')
         self.q.setClearButtonEnabled(True)
+        self.q.setMinimumWidth(180)
         self.q.setToolTip('Lists only the replays with this in their name, track or mod.')
         self.kind, self.track, self.age, self.rec = QComboBox(), QComboBox(), QComboBox(), QComboBox()
         self.kind.addItems(TYPES)
@@ -105,26 +107,22 @@ class ReplaysTab(QWidget):
 
         def caption(text):                       # what the box beside it narrows the list by
             c = QLabel(text)
-            c.setStyleSheet('color:#9aa3b2; padding-left:8px')
-            f.addWidget(c)
-        caption('Find')
-        f.addWidget(self.q, 1)
+            c.setStyleSheet('color:#9aa3b2')
+            return c
+        f.addWidget(room.box(caption('Find'), self.q), 1)
         for w, text in ((self.kind, 'Type'), (self.track, 'Track'), (self.age, 'Date'), (self.rec, 'Recording')):
-            caption(text)
-            f.addWidget(w)
-        caption('Length')
+            f.addWidget(room.box(caption(text), w))
         self.than = QComboBox()
         self.than.addItems(['Longer than', 'Shorter than'])
         self.than.setToolTip('Lists only replays longer, or shorter, than the time beside it. 0 h 0 min = any length.')
         self.than.currentIndexChanged.connect(self.narrow)
-        f.addWidget(self.than)
         self.h, self.m = QSpinBox(), QSpinBox()
         for w, top, unit in ((self.h, 48, ' h'), (self.m, 59, ' min')):
             w.setRange(0, top)
             w.setSuffix(unit)
             w.setToolTip('0 h 0 min = any length.')
             w.valueChanged.connect(self.narrow)
-            f.addWidget(w)
+        f.addWidget(room.box(caption('Length'), self.than, self.h, self.m))
         self.all_btn = QPushButton('Show all')
         self.all_btn.setToolTip('Lists every replay again.')
         self.all_btn.clicked.connect(self.show_all)
@@ -136,6 +134,7 @@ class ReplaysTab(QWidget):
         for i, c in enumerate(COLS):
             t.horizontalHeaderItem(i).setToolTip(c[3])
         t.setAlternatingRowColors(True)
+        t.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)        # as the words under them
         t.verticalHeader().setVisible(False)
         t.verticalHeader().setDefaultSectionSize(30)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -163,9 +162,11 @@ class ReplaysTab(QWidget):
             s.activated.connect(do)
         lay.addWidget(t, 1)
 
-        b = QHBoxLayout()
+        b = room.Flow(6)
         self.count = QLabel('')
-        b.addWidget(self.count, 1)
+        self.count.setMinimumWidth(1)
+        lay.addWidget(self.count)
+        b.addStretch(1)
 
         def button(text, tip, do):
             w = QPushButton(text)
@@ -181,7 +182,7 @@ class ReplaysTab(QWidget):
         self.del_btn = button('Delete…', 'Sends the chosen replays and their recordings to the Recycle Bin. Asks first.', self.delete)
         self.other_btn = button('Open another file…', 'Choose a replay (.Vcr) from any folder.', self.browse)
         self.open_btn = button('Open', 'Reads the chosen replay. A double-click on its line does the same.', self.open)
-        self.open_btn.setStyleSheet('QPushButton { font-weight:bold; padding:8px 30px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#6b7280; }')
+        self.open_btn.setStyleSheet('QPushButton { font-weight:bold; padding:8px 30px; background:#2ed573; color:#10141a; } QPushButton:disabled { background:#2c313a; color:#9aa3b2; }')
         lay.addLayout(b)
         self.got.connect(self.found)
         self.read.connect(self.done)
@@ -295,7 +296,10 @@ class ReplaysTab(QWidget):
         if 'ready' in new and self.is_open(path):
             new['ready'] = 'open'
         change = {k for k, v in new.items() if k in K and r.get(k) != v}
+        first = 'type' in new and 'type' not in r
         r.update(new)
+        if first:
+            self.buttons()                           # how many are read
         if change:
             self.table.setSortingEnabled(False)
             i = self.items[path].row()
@@ -364,6 +368,10 @@ class ReplaysTab(QWidget):
         self.shown_text = '%d of %d replays, %s' % (n, len(self.rows), show('size', size))
         self.buttons()
 
+    def chose(self):
+        """Is the list narrowed by something that is only known when a replay has been read?"""
+        return bool(self.q.text().strip() or self.kind.currentIndex() or self.track.currentIndex() > 0 or self.rec.currentData() is not None or self.h.value() or self.m.value())
+
     def show_all(self):
         self.q.clear()
         for w in (self.kind, self.track, self.age, self.rec):
@@ -392,7 +400,8 @@ class ReplaysTab(QWidget):
         if not self.rows:
             self.count.setText('No replays found. Use "Open another file…" to look in another folder.')
         else:
-            self.count.setText(self.shown_text + ('   ·   %d chosen, %s' % (len(sel), show('size', sum(self.rows[p]['size'] for p in sel))) if sel
+            new = sum('type' not in r for r in self.rows.values())        # not read yet: a choice above leaves them out, and they looked as if they did not exist
+            self.count.setText((self.shown_text if not new else '%s   ·   Reading details: %d of %d%s' % (self.shown_text, len(self.rows) - new, len(self.rows), ', more may appear' if self.chose() else '')) + ('   ·   %d chosen, %s' % (len(sel), show('size', sum(self.rows[p]['size'] for p in sel))) if sel
                                                   else '   ·   Click a replay and press Open, or double-click it'))
 
     def menu(self, pos):

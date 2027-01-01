@@ -1,4 +1,4 @@
-# SKR Studio 2026.12.31.7 (in testing)
+# SKR Studio 2027.01.01.3 (in testing)
 
 The successor to SkrHudPlayer, built step by step from parts that have been
 checked against rF2 itself. A Qt window that reads an rF2 replay (.Vcr)
@@ -11,30 +11,32 @@ Questions, bugs or news: [join the SKR Discord](https://discord.gg/Q69mSPDjBm).
 
 The window leads through four steps: **Replay, Clips** (or **Laps**)**, Overlay, Record**.
 A line at the top says what comes next, with the button for it. You choose what to
-make: race highlights or hot laps. Everything else is under **More**.
+make: race highlights or hot laps, or the race director, which makes no video. Everything
+else is under **More**, and the manual too (Ctrl+M).
 
 - **Replays**: every replay on the PC, with its track, session, length and size.
   Splits a replay that is too long for rF2, and cleans up old ones.
 
-- **Events**: race start lights, passes (only when one car is fully ahead),
+- **I pick (events)**: race start lights, passes (only when one car is fully ahead),
   contacts (with who hit whom), wall and kerb hits, spins, cars off the track, lost wheels
   and wings, pit stops, places won in the pits, driver changes, cars that retire
   and cars that rejoin after a tow, each with the raw record it came from. The
   rules that find them are a Python file you can change.
   Per-event clip start/end and camera, duplicates, hide, verdict buttons.
 - **Race director**: the incidents between cars, one after the other: contacts, moves while
-  braking, weaving, overtakes. The cars from above with their lines, throttle and brake,
+  braking, changes of direction, overtakes, and cars far from the racing line with another one
+  close behind. The cars from above with their lines, throttle and brake,
   graphs of speed, pedals and place across the road, and the measured facts in words, with
   a button that takes rF2 to the moment. It gives no verdict: that is up to the race
-  director. The limits it measures with are a file you can change.
+  director. Tick what you have seen, and copy the facts or the picture. The limits it measures with are a file you can change.
 - **Cameras**: test which rF2 views work for each car and track.
 - **Corners**: corner names per track. They come from CrewChief by themselves if it is
   installed; or click the map, or paste a list.
-- **Auto highlights**: rules choose the clips. *Standard* goes by weights per
+- **Studio picks** (automatic highlights): rules choose the clips. *Standard* goes by weights per
   event type, *Everyone* gives each driver a fair share of the screen. Rules
   are small Python programs you can change or have an AI change. Load only
   rules you trust: they run on your PC.
-- **Scripted highlights**: a script (JSON) says which clip comes when, which
+- **Script**: a script (JSON) says which clip comes when, which
   car and camera, and what the cards say. Write in plain words what video you
   want, copy the prompt into an AI of your choice, answer its questions, and
   drag its script back in. Studio checks it and lists mistakes for the AI.
@@ -54,7 +56,7 @@ make: race highlights or hot laps. Everything else is under **More**.
   replay, for every car. **Driving lines** show the road from above with the line of each car, coloured by
   pedals or by how much faster or slower it is than the lap it is compared with. Tyre temperatures, suspension and the rest come from a telemetry
   file of your own car: a `.skrtel` from the plugin in `telemetry-plugin/`, or a MoTeC `.ld`.
-- **Play video** plays the whole reel in rF2. **Play and record** also starts and
+- **Play video** plays the whole video in rF2. **Play and record** also starts and
   stops the recording in OBS by itself (OBS's WebSocket server, port 4455, no
   password).
 - **Hot laps**: every lap of the replay in a list. Tick laps, or each driver's best with one
