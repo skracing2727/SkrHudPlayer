@@ -1660,7 +1660,7 @@ def told(text):
 # The fixed parts of the prompt. They are here, not in the prompt files, so that no change of a prompt can
 # break a script. _WHAT is also used for rule sets (prompt_rules) and has one %s: the shortest view. What it
 # says about Studio has to stay true: 80 m is SEEN_FROM_BEHIND in main.py, the 5 s are the filming style's.
-_WHAT = '''SKR Studio plays a recorded rFactor 2 race again and makes a highlights video from it. It drives the game's replay: for each cut it jumps to the moment, puts a camera on a car and plays, with a TV overlay on top (positions, timing, and a comment card that speaks about the event on screen). It plays the cuts in race order, and goes back in time only when two cuts overlap (see THE SCRIPT).
+_WHAT = '''SKR rF2 Studio plays a recorded rFactor 2 race again and makes a highlights video from it. It drives the game's replay: for each cut it jumps to the moment, puts a camera on a car and plays, with a TV overlay on top (positions, timing, and a comment card that speaks about the event on screen). It plays the cuts in race order, and goes back in time only when two cuts overlap (see THE SCRIPT).
 
 CAMERAS: outside (TV cameras along the track), on board (from the car, looking forward), swing arm (chase camera on the car), car behind (from the car behind, looking forward), always behind (passes only: from the passing car until the pass, then from the car it passed). More than one camera in a cut: instead of "camera" write "shots", a list in the order they are shown, like "shots": [{"camera": "on board", "seconds": 6}, {"camera": "outside", "seconds": 8, "film": "car 20"}, {"camera": "swing arm"}]: each normally at least 5 seconds, the last one without "seconds" stays to the end of the cut, and "film" is only for a camera on another car than the cut's.
 
@@ -1810,7 +1810,7 @@ After the code block, tell me in a few sentences which stories you chose.
 ''' % (json.dumps(title, ensure_ascii=False), json.dumps(name, ensure_ascii=False)) + race_text(r, title, list(who), size) + '''
 
 That was the race.
-REMEMBER, also after my answers: the result is a script for SKR Studio, one JSON code block with "race", "prompt" and "cuts" as shown in THE SCRIPT. Never an article, a race report or a summary: a program reads your answer, and it can only read that. Use only the drivers in the DRIVERS list and only what is in the data.
+REMEMBER, also after my answers: the result is a script for SKR rF2 Studio, one JSON code block with "race", "prompt" and "cuts" as shown in THE SCRIPT. Never an article, a race report or a summary: a program reads your answer, and it can only read that. Use only the drivers in the DRIVERS list and only what is in the data.
 End every question you ask me with this line, so that neither of us forgets: (After the questions and the plan: the script, as one JSON code block with "cuts": event, at, film, camera, before, after, comment.)
 Now start with the first step of HOW TO WORK. If it tells you to ask me something, do only that, with your first question, and wait for my answer.
 '''
@@ -1834,7 +1834,7 @@ def _help():
 def prompt_better(text, wish):
     """The text that asks an AI to improve a prompt file. text: the prompt, wish: what should be better.
     It says that Studio adds the length. That is old: since 13 Dec 2026 the AI asks for the length."""
-    return '''Below is a prompt. A program (SKR Studio) gives it to an AI together with the data of a car race, and the AI then writes the script of a highlights video. Make the prompt better in the way I ask, and keep what works.
+    return '''Below is a prompt. A program (SKR rF2 Studio) gives it to an AI together with the data of a car race, and the AI then writes the script of a highlights video. Make the prompt better in the way I ask, and keep what works.
 
 WHAT SHOULD BE BETTER
 ''' + (wish.strip() or 'Find its weak points yourself, and tell me what you changed and why.') + '''
@@ -1854,7 +1854,7 @@ def prompt_rules(source, wish):
     """The text that asks an AI to write or change a rule set. source: the one to start from. It is at the
     same time the full description of what a rule set gets and gives. The list of kinds of
     events in it is written by hand: add a new kind here too."""
-    return '''You are writing a rule set for SKR Studio: a small Python program that directs the highlights of any race.
+    return '''You are writing a rule set for SKR rF2 Studio: a small Python program that directs the highlights of any race.
 
 WHAT STUDIO DOES WITH IT
 ''' + _WHAT % 'the time set in the filming style (normally 5 s)' + '''

@@ -1,4 +1,4 @@
-# SKR Studio 2027.01.01.3 (in testing)
+# SKR rF2 Studio 2027.01.01.4 (in testing)
 
 The successor to SkrHudPlayer, built step by step from parts that have been
 checked against rF2 itself. A Qt window that reads an rF2 replay (.Vcr)

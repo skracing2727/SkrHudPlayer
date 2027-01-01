@@ -205,7 +205,7 @@ def _obs(f):
     s = lambda *a: Step('obs', 'OBS', *a)
     again = 'Check again', 'ask_obs'
     if not f.server:
-        return s('do', 'The overlay cannot start: is another SKR Studio open? Close it and start this one again.', '', '', 'Skip', 'skip:obs')
+        return s('do', 'The overlay cannot start: is another SKR rF2 Studio open? Close it and start this one again.', '', '', 'Skip', 'skip:obs')
     if f.obs_why:
         return s('do', f.obs_why, *again, 'Skip', 'skip:obs')
     if f.obs is None:

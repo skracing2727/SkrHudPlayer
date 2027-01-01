@@ -916,7 +916,7 @@ class PromptDialog(QDialog):
         m = re.search(r'```[^\n]*\n(.*)\n\s*```', t, re.S)
         t = (m[1] if m else t).strip()
         # too short, a script, or the text for the AI itself that is still in the clipboard
-        if len(t) < 40 or len(t) > directing.MAX or t.startswith('{') or 'Below is a prompt. A program (SKR Studio)' in QApplication.clipboard().text():
+        if len(t) < 40 or len(t) > directing.MAX or t.startswith('{') or 'Below is a prompt. A program (SKR rF2 Studio)' in QApplication.clipboard().text():
             return self.msg.setText('What you copied is not a prompt. Copy the AI\'s whole answer first.')
         if self.may_drop():
             self.keep(self.name, t, 'Saved as "%s". It is the prompt in use now. Read it once before you use it.')
@@ -945,7 +945,7 @@ class CloseGuard(QObject):
         if o is self.main and e.type() == QEvent.Close and 'closeEvent' not in vars(type(o)):
             todo = self.unsaved()
             if todo:
-                n = choice(o, 'SKR Studio', 'Not saved: %s.' % ' and '.join(x for _, x in todo), 'Close without saving')
+                n = choice(o, 'SKR rF2 Studio', 'Not saved: %s.' % ' and '.join(x for _, x in todo), 'Close without saving')
                 if n < 0:
                     o.tabs.setCurrentWidget(todo[0][0])
                     e.ignore()

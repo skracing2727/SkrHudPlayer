@@ -47,7 +47,7 @@ The **user guide** ([docs/SkrHudPlayer-guide.html](docs/SkrHudPlayer-guide.html)
 
 | Document | For |
 |---|---|
-| [SKR Studio manual](docs/SKR-Studio-manual.html) | SKR Studio, the successor app: from a replay to a finished video, step by step with pictures |
+| [SKR rF2 Studio manual](docs/SKR-Studio-manual.html) | SKR rF2 Studio, the successor app: from a replay to a finished video, step by step with pictures |
 | [User guide](docs/SkrHudPlayer-guide.html) | Using it: install, record, play back, live mode, OBS |
 | [Reference](docs/README.html) | Everything the code does: player, page and recorder, file formats, endpoints, code map |
 
@@ -58,7 +58,7 @@ All are single HTML files. GitHub shows HTML files as source code: download them
 | Folder | What |
 |---|---|
 | `player/` | SkrHudPlayer: the Python player, the HUD page (`hud_template.html`) and the PyInstaller spec |
-| `studio/` | SKR Studio 2027.01.01.3, the successor app, in testing: see `studio/README.md` |
+| `studio/` | SKR rF2 Studio 2027.01.01.4, the successor app, in testing: see `studio/README.md` |
 | `recorder/` | rF2SkrRecorder: the C++ plugin source and its build script |
 | `telemetry-plugin/` | rF2SkrTelemetry: a plugin that records your own car's telemetry, see its README |
 | `sdk/` | Where you put Studio 397's SDK headers to build the two plugins (git ignores both) |

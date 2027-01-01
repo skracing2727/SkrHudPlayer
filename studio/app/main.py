@@ -1,4 +1,4 @@
-"""SKR Studio: the main window (Qt, PySide6), and the start of the program.
+"""SKR rF2 Studio: the main window (Qt, PySide6), and the start of the program.
 
     python app/main.py [replay.Vcr]
 
@@ -142,11 +142,11 @@ import overlay_tab                     # before QApplication: Qt's web view need
 import telemetry_tab
 
 # Raised at every build: year.month.day.number of that day. README.md has it too, changed by hand.
-VERSION = '2027.01.01.3'
+VERSION = '2027.01.01.4'
 MANUAL = 'SKR-Studio-manual.html'              # in the exe as well (build/SkrStudio.spec)
 # page -> the chapter of the manual that is about it (the ids in manual/manual.html); every other page: 'tabs'
 MANUAL_AT = {'Replays': 's1', 'Corners': 's2', 'Events': 's3', 'Auto highlights': 's4', 'Overlay': 's5', 'Record': 's7', 'Scripted highlights': 'ai', 'Telemetry': 'tele', 'Race director': 'director'}
-DISCORD = 'https://discord.gg/FJsNPwcYCG'      # never expires; it dies if the invite or its channel (#simagenda) is deleted in Discord, and it is in every exe
+DISCORD = 'https://discord.gg/FJsNPwcYCG'      # never expires; do not delete this invite in Discord: it is in every exe
 # corners.json    {track: [[metres from the start line, name]]}
 # cameras.json    which of rF2's views work: see _cams
 # settings.json   everything else that is kept between two starts
@@ -425,9 +425,9 @@ class Main(QMainWindow):
         _mine.clear()
         _blind, _building = False, True
         load_settings()
-        self.setWindowTitle('SKR Studio %s' % VERSION)
+        self.setWindowTitle('SKR rF2 Studio %s' % VERSION)
         if psutil:
-            self.used.connect(lambda s: self.setWindowTitle('SKR Studio %s   |   %s' % (VERSION, s)))
+            self.used.connect(lambda s: self.setWindowTitle('SKR rF2 Studio %s   |   %s' % (VERSION, s)))
             threading.Thread(target=usage, args=(self.used.emit,), daemon=True).start()
         self.resize(1250, 780)
         # race: what racecache.load gave: a dict with path, length (s), track, roster {slot: car}, raw (the records), tmap ...
@@ -723,7 +723,7 @@ class Main(QMainWindow):
         self.explain()
         self.show_rules()
         self.film_tab.refresh()
-        self.say('SKR Studio %s. Only checked records are read; see core/raceread.py.' % VERSION)
+        self.say('SKR rF2 Studio %s. Only checked records are read; see core/raceread.py.' % VERSION)
         _building = False
         _mine.clear()                    # what the window itself saved while it was built is no choice of the user
 
@@ -872,7 +872,7 @@ class Main(QMainWindow):
         def ask():
             try:
                 got = update.newer(VERSION)
-                self.update_told.emit(got, 'SKR Studio %s is out: %s' % got if got else 'this is the newest version')
+                self.update_told.emit(got, 'SKR rF2 Studio %s is out: %s' % got if got else 'this is the newest version')
             except Exception as e:                       # no internet, GitHub busy: never in the way
                 try:
                     self.update_told.emit(None, 'could not ask GitHub for a newer version (%s)' % e)
@@ -901,7 +901,7 @@ class Main(QMainWindow):
         """In the window's thread: the answer of ask_update. got: (version, page) or None; said: for the Log."""
         self.say(said)
         if got:
-            self.update_lbl.setText('<b>SKR Studio %s is out.</b> You have %s. &nbsp; <a style="color:#8ec5ff" href="%s">See what is new and download it</a> &nbsp; <a style="color:#8ec5ff" href="%s">Ask on Discord</a>' % (got[0], VERSION, got[1], DISCORD))
+            self.update_lbl.setText('<b>SKR rF2 Studio %s is out.</b> You have %s. &nbsp; <a style="color:#8ec5ff" href="%s">See what is new and download it</a> &nbsp; <a style="color:#8ec5ff" href="%s">Ask on Discord</a>' % (got[0], VERSION, got[1], DISCORD))
             self.update_bar.show()
 
     def say(self, s):
@@ -986,7 +986,7 @@ class Main(QMainWindow):
         b = self.fail_box = QMessageBox(QMessageBox.Warning, title, text, QMessageBox.Ok, self)
         c = b.addButton('Copy details', QMessageBox.ActionRole)
         c.setToolTip('Copies the technical part, to paste on Discord')
-        c.clicked.connect(lambda *_: QApplication.clipboard().setText('SKR Studio %s\n%s' % (VERSION, more)))
+        c.clicked.connect(lambda *_: QApplication.clipboard().setText('SKR rF2 Studio %s\n%s' % (VERSION, more)))
         b.show()
 
     def loaded(self, race, ev, secs):
@@ -1681,7 +1681,7 @@ def _look_after_files(self):
 def _may_close(self):
     """Studio is about to close (script_tab.CloseGuard): everything to the disk now. When a file cannot be written the user
     is asked. False: he wants to stay. A replay that is being written is given up as the program ends (HotLapsTab.end), not here: he can still stay."""
-    if self.hot_tab.working and script_tab.choice(self, 'SKR Studio', 'A replay with your hot laps is being written. When you close Studio now, it is not made.',
+    if self.hot_tab.working and script_tab.choice(self, 'SKR rF2 Studio', 'A replay with your hot laps is being written. When you close Studio now, it is not made.',
                                                   'Close without the replay') < 0:
         return False
     self.typed()
@@ -1691,7 +1691,7 @@ def _may_close(self):
         self.tele.write()
     self.read_again()
     while not savefile.again() or savefile.REFUSED:
-        n = script_tab.choice(self, 'SKR Studio', '%s\n\nWhen you close Studio now, this is lost.' % '\n'.join(
+        n = script_tab.choice(self, 'SKR rF2 Studio', '%s\n\nWhen you close Studio now, this is lost.' % '\n'.join(
             ['Not saved: %s (%s)' % (p, savefile.WHY.get(p, '?')) for p in savefile.LATER]
             + ['Not saved, because the file cannot be read: %s (%s)' % (p, savefile.UNREAD[p][0]) for p in savefile.REFUSED]), 'Try again', 'Close without saving')
         if n:

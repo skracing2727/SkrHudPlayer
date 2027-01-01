@@ -338,10 +338,10 @@ def prompt(text, wish=''):
     for s, (why, rr) in SETTINGS.items():
         rows += ['', '[%s] %s' % (s, why.replace('\n', ' '))]
         rows += ['- %s: %s. Standard: %s.%s' % (k, t.hint(), t.show(d), ' ' + note[0].upper() + note[1:] + '.' if note else '') for k, t, d, note in rr]
-    return '''You are helping me edit a "filming style" for SKR Studio.
+    return '''You are helping me edit a "filming style" for SKR rF2 Studio.
 
 WHAT IT DOES
-SKR Studio plays a recorded rFactor 2 race again and makes a highlights reel from it. It already knows every event of the race (passes, contacts, cars off the track, pit stops and so on) from the replay file. The filming style below decides which events go into the reel, how long each clip is and which camera films it. Studio then drives the game's replay: it jumps to each clip, puts the right camera on the right car and plays it.
+SKR rF2 Studio plays a recorded rFactor 2 race again and makes a highlights reel from it. It already knows every event of the race (passes, contacts, cars off the track, pit stops and so on) from the replay file. The filming style below decides which events go into the reel, how long each clip is and which camera films it. Studio then drives the game's replay: it jumps to each clip, puts the right camera on the right car and plays it.
 
 How the reel is made:
 1. The first lap goes in first, if it is switched on.

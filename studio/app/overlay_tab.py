@@ -548,7 +548,7 @@ class OverlayTab(QWidget):
         except OSError as e:
             self.srv = None
             v = QVBoxLayout(self)
-            v.addWidget(QLabel('The overlay needs port %d and it is in use (%s).\nIs another SKR Studio open? '
+            v.addWidget(QLabel('The overlay needs port %d and it is in use (%s).\nIs another SKR rF2 Studio open? '
                                'Close it and start this one again.' % (overlayserver.PORT, e)))
             return
         self.logo_dir = self.srv.logo_dir = os.path.join(self.dir, 'logos')
